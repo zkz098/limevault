@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+audio-cpal = ["vault-media/audio-cpal"]
+
 [dependencies]
 chrono.workspace = true
 lru.workspace = true

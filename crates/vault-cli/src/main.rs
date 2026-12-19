@@ -1,3 +1,4 @@
+mod organize_cmd;
 mod remote;
 
 use std::path::PathBuf;
@@ -10,7 +11,10 @@ use vault_crypto::{Argon2Params, RecoveryKey};
 use vault_store::Vault;
 use vault_sync::{SyncEngine, clone_from_remote, save_remote_config};
 
-use crate::remote::RemoteArgs;
+use crate::{
+    organize_cmd::{AlbumAction, TagAction, run_album, run_tag},
+    remote::RemoteArgs,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -96,6 +100,25 @@ enum Command {
         #[command(flatten)]
         remote: RemoteArgs,
     },
+    /// Manage virtual albums
+    Album {
+        #[command(subcommand)]
+        action: AlbumAction,
+    },
+    /// Manage file tags
+    Tag {
+        #[command(subcommand)]
+        action: TagAction,
+    },
+    /// Mark or unmark a file as favorite
+    Fav {
+        vault_dir: PathBuf,
+        file_id: Uuid,
+        #[arg(long, default_value_t = false)]
+        unset: bool,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -164,6 +187,22 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             password,
             remote,
         } => cmd_clone_remote(&dest_vault_dir, &password, remote),
+        Command::Album { action } => run_album(action),
+        Command::Tag { action } => run_tag(action),
+        Command::Fav {
+            vault_dir,
+            file_id,
+            unset,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            vault.set_favorite(file_id, !unset)?;
+            println!(
+                "{} favorite on {file_id}",
+                if unset { "Removed" } else { "Set" }
+            );
+            Ok(())
+        }
     }
 }
 

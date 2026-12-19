@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod crdt;
+pub mod crdt_organize;
 pub mod crypto_log;
 pub mod engine;
 pub mod error;
@@ -176,5 +177,75 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, SyncError::Crypto(_)));
+    }
+
+    #[tokio::test]
+    async fn concurrent_offline_tags_favorites_and_albums_merge_cleanly() {
+        let tmp = tempdir().unwrap();
+        let remote_cfg = RemoteConfig::Fs {
+            root: tmp.path().join("remote-org"),
+        };
+
+        // Device A initializes with P1 and album "Trip"
+        let (vault_a, _) = Vault::init(
+            tmp.path().join("dev-a"),
+            b"org-sync-pw",
+            Argon2Params::fast_for_tests(),
+        )
+        .unwrap();
+        let vault_a = Arc::new(vault_a);
+        let p1 = vault_a
+            .import_reader("/p1.jpg", "image/jpeg", &b"p1"[..])
+            .unwrap();
+        let album = vault_a.create_album("Trip", "").unwrap();
+        vault_a.add_file_to_album(album.uuid(), p1.uuid()).unwrap();
+
+        let eng_a = SyncEngine::from_config(Arc::clone(&vault_a), &remote_cfg).unwrap();
+        eng_a.sync().await.unwrap();
+
+        // Device B clones
+        let (vault_b, _) = clone_from_remote(tmp.path().join("dev-b"), b"org-sync-pw", &remote_cfg)
+            .await
+            .unwrap();
+        let eng_b = SyncEngine::from_config(Arc::clone(&vault_b), &remote_cfg).unwrap();
+
+        // Offline concurrent edits on BOTH devices to the SAME photo & album:
+        // - Device A adds tag "Night", renames album to "Japan 2026", adds P2 to album
+        vault_a.add_tag(p1.uuid(), "Night").unwrap();
+        vault_a.rename_album(album.uuid(), "Japan 2026").unwrap();
+        let p2 = vault_a
+            .import_reader("/p2.jpg", "image/jpeg", &b"p2"[..])
+            .unwrap();
+        vault_a.add_file_to_album(album.uuid(), p2.uuid()).unwrap();
+
+        // - Device B adds tag "City", marks P1 favorite, adds P3 to album
+        vault_b.add_tag(p1.uuid(), "City").unwrap();
+        vault_b.set_favorite(p1.uuid(), true).unwrap();
+        let p3 = vault_b
+            .import_reader("/p3.jpg", "image/jpeg", &b"p3"[..])
+            .unwrap();
+        vault_b.add_file_to_album(album.uuid(), p3.uuid()).unwrap();
+
+        // Sync A -> B -> A
+        eng_a.sync().await.unwrap();
+        eng_b.sync().await.unwrap();
+        eng_a.sync().await.unwrap();
+
+        // Both devices must have BOTH tags {"night", "city"}, favorite == true,
+        // renamed album "Japan 2026", and ALL 3 album members {p1, p2, p3}!
+        for v in [&vault_a, &vault_b] {
+            let ann = v.get_annotation(p1.uuid()).unwrap();
+            assert!(ann.favorite);
+            assert!(ann.tags.contains_key("night"), "missing tag 'night'");
+            assert!(ann.tags.contains_key("city"), "missing tag 'city'");
+
+            let alb = v.get_album(album.uuid()).unwrap().expect("album exists");
+            assert_eq!(alb.name, "Japan 2026");
+            let members = v.list_album_file_ids(album.uuid()).unwrap();
+            assert_eq!(members.len(), 3);
+            assert!(members.contains(&p1.uuid()));
+            assert!(members.contains(&p2.uuid()));
+            assert!(members.contains(&p3.uuid()));
+        }
     }
 }

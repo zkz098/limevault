@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+
 export struct GalleryItem {
     index: int,
     file-id: string,
@@ -8,12 +9,34 @@ export struct GalleryItem {
     is-image: bool,
     is-video: bool,
     has-thumb: bool,
+    favorite: bool,
+    selected: bool,
     thumbnail: image,
     thumb-loaded: bool,
 }
 
 export struct GalleryRow {
     items: [GalleryItem],
+}
+
+export struct AlbumEntry {
+    album-id: string,
+    name: string,
+    count: int,
+    active: bool,
+}
+
+export struct TagEntry {
+    normalized: string,
+    display-name: string,
+    count: int,
+    active: bool,
+}
+
+export struct LightboxAlbumEntry {
+    album-id: string,
+    name: string,
+    member: bool,
 }
 
 export component FilterChip inherits Rectangle {

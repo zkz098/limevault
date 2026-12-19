@@ -5,11 +5,18 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+# Enable native OS audio playback via cpal (WASAPI / CoreAudio / ALSA) with sample-accurate Audio Master Clock.
+audio-cpal = ["dep:cpal"]
+
 [dependencies]
 chrono.workspace = true
+cpal = { workspace = true, optional = true }
 fast_image_resize.workspace = true
 image.workspace = true
 kamadak-exif.workspace = true
+ringbuf.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

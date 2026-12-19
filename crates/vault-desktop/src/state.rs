@@ -1,16 +1,18 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
 
-use slint::{ComponentHandle, Image};
+use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use uuid::Uuid;
 use vault_media::{RgbaImageBuf, decode_rgba_for_display, decode_thumbhash_rgba};
 use vault_store::{FileRecord, Vault};
 
 use crate::{
-    MainWindow,
+    AlbumEntry, LightboxAlbumEntry, MainWindow, TagEntry,
     cache::{CacheKey, ImageTier, RgbaCache},
     gallery_model::{GalleryRowModel, format_bytes, format_timestamp, rgba_to_slint_image},
     video_ui::VideoPlayerController,
@@ -19,6 +21,10 @@ use crate::{
 pub struct AppState {
     pub vault: Arc<Mutex<Option<Arc<Vault>>>>,
     pub all_records: RefCell<Vec<FileRecord>>,
+    pub selected_album: RefCell<Option<Uuid>>,
+    pub selected_tags: RefCell<HashSet<String>>,
+    pub favorites_only: RefCell<bool>,
+    pub selected_files: RefCell<HashSet<Uuid>>,
     pub cache: Arc<RgbaCache>,
     pub gallery_model: Rc<GalleryRowModel>,
     pub generation: Arc<AtomicU64>,
@@ -45,9 +51,13 @@ impl AppState {
                     )
                     .into(),
                 );
+                self.refresh_sidebar(ui, &vault);
                 let query = ui.get_search_query().to_string();
                 let filter = ui.get_media_filter();
                 self.apply_filter(ui, &query, filter);
+                if ui.get_lightbox_open() {
+                    self.refresh_lightbox_org(ui);
+                }
             }
             (Err(e), _) | (_, Err(e)) => {
                 ui.set_status_text(format!("Failed to read vault index: {e}").into());
@@ -55,18 +65,141 @@ impl AppState {
         }
     }
 
+    pub fn refresh_sidebar(&self, ui: &MainWindow, vault: &Vault) {
+        let fav_ids: HashSet<Uuid> = vault
+            .list_favorite_ids()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        ui.set_favorites_count(fav_ids.len() as i32);
+        self.gallery_model.set_favorites(fav_ids);
+
+        let active_album = *self.selected_album.borrow();
+        let album_rows: Vec<AlbumEntry> = vault
+            .list_albums()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(alb, count)| {
+                let aid = alb.uuid();
+                AlbumEntry {
+                    album_id: aid.to_string().into(),
+                    name: alb.name.into(),
+                    count: count as i32,
+                    active: active_album == Some(aid),
+                }
+            })
+            .collect();
+        ui.set_sidebar_albums(ModelRc::new(VecModel::from(album_rows)));
+
+        let active_tags = self.selected_tags.borrow();
+        let tag_rows: Vec<TagEntry> = vault
+            .list_tags()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| TagEntry {
+                active: active_tags.contains(&t.normalized),
+                normalized: t.normalized.into(),
+                display_name: t.display_name.into(),
+                count: t.file_count as i32,
+            })
+            .collect();
+        ui.set_sidebar_tags(ModelRc::new(VecModel::from(tag_rows)));
+    }
+
     pub fn apply_filter(&self, ui: &MainWindow, query: &str, media_filter: i32) {
         let q = query.trim().to_ascii_lowercase();
+        let allowed_ids = self.compute_allowed_id_set();
+
         let filtered: Vec<FileRecord> = self
             .all_records
             .borrow()
             .iter()
-            .filter(|rec| matches_filter(rec, &q, media_filter))
+            .filter(|rec| {
+                if let Some(allowed) = &allowed_ids {
+                    if !allowed.contains(&rec.uuid()) {
+                        return false;
+                    }
+                }
+                matches_filter(rec, &q, media_filter)
+            })
             .cloned()
             .collect();
 
         ui.set_total_filtered_items(filtered.len() as i32);
         self.gallery_model.set_records(filtered);
+    }
+
+    fn compute_allowed_id_set(&self) -> Option<HashSet<Uuid>> {
+        let vault = self.vault.lock().ok().and_then(|g| g.clone())?;
+        let mut allowed: Option<HashSet<Uuid>> = None;
+
+        if *self.favorites_only.borrow() {
+            let favs: HashSet<Uuid> = vault
+                .list_favorite_ids()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            allowed = Some(intersect_opt(allowed, favs));
+        }
+
+        if let Some(album_id) = *self.selected_album.borrow() {
+            let members: HashSet<Uuid> = vault
+                .list_album_file_ids(album_id)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            allowed = Some(intersect_opt(allowed, members));
+        }
+
+        let tags: Vec<String> = self.selected_tags.borrow().iter().cloned().collect();
+        if !tags.is_empty() {
+            let tagged: HashSet<Uuid> = vault
+                .list_file_ids_with_all_tags(&tags)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            allowed = Some(intersect_opt(allowed, tagged));
+        }
+
+        allowed
+    }
+
+    pub fn refresh_lightbox_org(&self, ui: &MainWindow) {
+        let idx = ui.get_lightbox_index();
+        if idx < 0 {
+            return;
+        }
+        let Some(rec) = self.gallery_model.record_at(idx as usize) else {
+            return;
+        };
+        let Some(vault) = self.vault.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+
+        let ann = vault.get_annotation(rec.uuid()).unwrap_or_default();
+        ui.set_lightbox_is_favorite(ann.favorite);
+        let tags: Vec<SharedString> = ann.tags.values().cloned().map(SharedString::from).collect();
+        ui.set_lightbox_tags(ModelRc::new(VecModel::from(tags)));
+
+        let member_set: HashSet<Uuid> = vault
+            .list_file_album_ids(rec.uuid())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let albums: Vec<LightboxAlbumEntry> = vault
+            .list_albums()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(alb, _)| {
+                let aid = alb.uuid();
+                LightboxAlbumEntry {
+                    album_id: aid.to_string().into(),
+                    name: alb.name.into(),
+                    member: member_set.contains(&aid),
+                }
+            })
+            .collect();
+        ui.set_lightbox_albums(ModelRc::new(VecModel::from(albums)));
     }
 
     pub fn open_lightbox(&self, ui: &MainWindow, index: i32, load_original: bool) {
@@ -78,6 +211,7 @@ impl AppState {
         };
         self.video_player.stop();
         configure_lightbox_header(ui, &rec, index);
+        self.refresh_lightbox_org(ui);
 
         if rec.is_video() {
             ui.set_lightbox_image(self.immediate_placeholder(&rec));
@@ -214,6 +348,13 @@ impl AppState {
                 }
             });
         }
+    }
+}
+
+fn intersect_opt(prev: Option<HashSet<Uuid>>, next: HashSet<Uuid>) -> HashSet<Uuid> {
+    match prev {
+        None => next,
+        Some(p) => p.intersection(&next).copied().collect(),
     }
 }
 

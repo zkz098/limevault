@@ -79,6 +79,8 @@ pub fn format_tile_meta(rec: &FileRecord) -> String {
 ///    `slint::invoke_from_event_loop` without blocking the UI thread.
 pub struct GalleryRowModel {
     records: RefCell<Vec<FileRecord>>,
+    favorites: RefCell<HashSet<Uuid>>,
+    selected: RefCell<HashSet<Uuid>>,
     columns: RefCell<usize>,
     notify: ModelNotify,
     cache: Arc<RgbaCache>,
@@ -96,6 +98,8 @@ impl GalleryRowModel {
     ) -> Rc<Self> {
         let rc = Rc::new(Self {
             records: RefCell::new(Vec::new()),
+            favorites: RefCell::new(HashSet::new()),
+            selected: RefCell::new(HashSet::new()),
             columns: RefCell::new(5),
             notify: ModelNotify::default(),
             cache,
@@ -114,6 +118,16 @@ impl GalleryRowModel {
             set.clear();
         }
         *self.records.borrow_mut() = records;
+        self.notify.reset();
+    }
+
+    pub fn set_favorites(&self, favorites: HashSet<Uuid>) {
+        *self.favorites.borrow_mut() = favorites;
+        self.notify.reset();
+    }
+
+    pub fn set_selected(&self, selected: HashSet<Uuid>) {
+        *self.selected.borrow_mut() = selected;
         self.notify.reset();
     }
 
@@ -297,6 +311,9 @@ impl Model for GalleryRowModel {
                 (Image::default(), true)
             };
 
+            let favorite = self.favorites.borrow().contains(&file_id);
+            let selected = self.selected.borrow().contains(&file_id);
+
             items.push(GalleryItem {
                 index: idx as i32,
                 file_id: file_id.to_string().into(),
@@ -306,6 +323,8 @@ impl Model for GalleryRowModel {
                 is_image,
                 is_video,
                 has_thumb,
+                favorite,
+                selected,
                 thumbnail,
                 thumb_loaded,
             });

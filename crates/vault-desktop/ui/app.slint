@@ -1,18 +1,19 @@
 import { Theme } from "theme.slint";
 import { LineEdit, ListView } from "std-widgets.slint";
-import { ActionButton, FilterChip, GalleryItem, GalleryRow } from "components.slint";
+import { ActionButton, AlbumEntry, FilterChip, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry } from "components.slint";
 import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
+import { Sidebar } from "sidebar.slint";
 import { SyncModal } from "sync_modal.slint";
 
-export { GalleryItem, GalleryRow }
+export { AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry }
 
 export component MainWindow inherits Window {
     title: "Private Vault — Encrypted Photo & File Safe";
-    min-width: 960px;
-    min-height: 640px;
-    preferred-width: 1280px;
-    preferred-height: 820px;
+    min-width: 1040px;
+    min-height: 660px;
+    preferred-width: 1360px;
+    preferred-height: 840px;
     background: Theme.c09090b;
 
     // Auth / Lock Screen state
@@ -25,6 +26,14 @@ export component MainWindow inherits Window {
     in-out property <string> auth-error: "";
     in-out property <bool> auth-busy: false;
     in-out property <string> created-recovery-key: "";
+
+    // Sidebar & Organization state
+    in-out property <bool> favorites-only: false;
+    in-out property <int> favorites-count: 0;
+    in-out property <[AlbumEntry]> sidebar-albums: [];
+    in-out property <[TagEntry]> sidebar-tags: [];
+    in-out property <int> selected-count: 0;
+    in-out property <string> batch-tag-input: "";
 
     // Gallery state
     in-out property <string> stats-summary: "";
@@ -60,7 +69,12 @@ export component MainWindow inherits Window {
     in-out property <bool> lightbox-is-original: false;
     in-out property <bool> lightbox-is-image: true;
     in-out property <bool> lightbox-is-video: false;
+    in-out property <bool> lightbox-is-favorite: false;
+    in-out property <[string]> lightbox-tags: [];
+    in-out property <[LightboxAlbumEntry]> lightbox-albums: [];
     in-out property <bool> video-playing: false;
+    in-out property <bool> video-muted: false;
+    in-out property <float> video-volume: 0.85;
     in-out property <int> video-position-ms: 0;
     in-out property <int> video-duration-ms: 0;
     in-out property <string> video-time-label: "00:00 / 00:00";
@@ -83,6 +97,19 @@ export component MainWindow inherits Window {
     callback filter-changed(string, int);
     callback viewport-width-changed(float);
     callback open-item(int);
+    callback toggle-select-item(string);
+
+    // Organization callbacks (Sidebar + Batch + Lightbox)
+    callback select-library-filter(int, bool);
+    callback select-album(string);
+    callback create-album(string);
+    callback delete-album(string);
+    callback toggle-tag-filter(string);
+    callback clear-tag-filters();
+    callback batch-add-tag(string);
+    callback batch-favorite();
+    callback batch-add-to-album(string);
+    callback batch-clear-selection();
 
     // Lightbox & Video callbacks
     callback close-lightbox();
@@ -91,9 +118,15 @@ export component MainWindow inherits Window {
     callback lightbox-load-original();
     callback lightbox-export();
     callback lightbox-delete();
+    callback lightbox-toggle-favorite();
+    callback lightbox-add-tag(string);
+    callback lightbox-remove-tag(string);
+    callback lightbox-toggle-album(string);
     callback video-toggle-play();
     callback video-seek-ratio(float);
     callback video-skip-ms(int);
+    callback video-toggle-mute();
+    callback video-set-volume(float);
 
     FocusScope {
         width: 100%;
@@ -104,22 +137,11 @@ export component MainWindow inherits Window {
                 if (event.text == Key.Escape) { root.close-lightbox(); return accept; }
                 if (event.text == Key.LeftArrow) { root.lightbox-prev(); return accept; }
                 if (event.text == Key.RightArrow) { root.lightbox-next(); return accept; }
-                if (event.text == " " && root.lightbox-is-video) {
-                    root.video-toggle-play();
-                    return accept;
-                }
-                if (event.text == "+" || event.text == "=") {
-                    root.lightbox-zoom = Math.min(4.0, root.lightbox-zoom + 0.25);
-                    return accept;
-                }
-                if (event.text == "-") {
-                    root.lightbox-zoom = Math.max(0.5, root.lightbox-zoom - 0.25);
-                    return accept;
-                }
-                if (event.text == "0") {
-                    root.lightbox-zoom = 1.0;
-                    return accept;
-                }
+                if (event.text == " " && root.lightbox-is-video) { root.video-toggle-play(); return accept; }
+                if ((event.text == "m" || event.text == "M") && root.lightbox-is-video) { root.video-toggle-mute(); return accept; }
+                if (event.text == "+" || event.text == "=") { root.lightbox-zoom = Math.min(4.0, root.lightbox-zoom + 0.25); return accept; }
+                if (event.text == "-") { root.lightbox-zoom = Math.max(0.5, root.lightbox-zoom - 0.25); return accept; }
+                if (event.text == "0") { root.lightbox-zoom = 1.0; return accept; }
             }
             reject
         }
@@ -138,197 +160,267 @@ export component MainWindow inherits Window {
             submit-recover => { root.submit-recover(); }
         }
 
-        if root.is-unlocked : VerticalLayout {
+        if root.is-unlocked : HorizontalLayout {
             width: 100%;
             height: 100%;
 
-            Rectangle {
-                height: 58px;
-                background: Theme.c18181b;
-                border-width: 1px;
-                border-color: Theme.c27272a;
-
-                HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    spacing: 12px;
-                    alignment: space-between;
-
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
-
-                        Text {
-                            text: "Private Vault";
-                            color: Theme.cfafafa;
-                            font-size: 16px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-
-                        LineEdit {
-                            width: 200px;
-                            placeholder-text: "Search files...";
-                            text <=> root.search-query;
-                            edited(txt) => { root.filter-changed(txt, root.media-filter); }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: center;
-                            FilterChip { label: "All"; active: root.media-filter == 0; clicked => { root.media-filter = 0; root.filter-changed(root.search-query, 0); } }
-                            FilterChip { label: "Photos"; active: root.media-filter == 1; clicked => { root.media-filter = 1; root.filter-changed(root.search-query, 1); } }
-                            FilterChip { label: "Videos"; active: root.media-filter == 2; clicked => { root.media-filter = 2; root.filter-changed(root.search-query, 2); } }
-                            FilterChip { label: "Other"; active: root.media-filter == 3; clicked => { root.media-filter = 3; root.filter-changed(root.search-query, 3); } }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-
-                        ActionButton { label: "+ Import"; primary: true; enabled: !root.busy; clicked => { root.import-files(); } }
-                        ActionButton { label: "Sync"; enabled: !root.busy; clicked => { root.open-sync-modal(); } }
-                        ActionButton { label: "Verify"; enabled: !root.busy; clicked => { root.verify-vault(); } }
-                        ActionButton { label: "Lock"; danger: true; clicked => { root.lock-vault(); } }
-                    }
-                }
+            Sidebar {
+                media-filter: root.media-filter;
+                favorites-only: root.favorites-only;
+                favorites-count: root.favorites-count;
+                albums: root.sidebar-albums;
+                tags: root.sidebar-tags;
+                select-library-filter(f, fav) => { root.select-library-filter(f, fav); }
+                select-album(id) => { root.select-album(id); }
+                create-album(name) => { root.create-album(name); }
+                delete-album(id) => { root.delete-album(id); }
+                toggle-tag-filter(t) => { root.toggle-tag-filter(t); }
+                clear-tag-filters => { root.clear-tag-filters(); }
             }
 
-            gallery-area := Rectangle {
-                vertical-stretch: 1;
-                background: Theme.c09090b;
+            VerticalLayout {
+                horizontal-stretch: 1;
 
-                changed width => { root.viewport-width-changed(self.width / 1px); }
+                // Top toolbar
+                Rectangle {
+                    height: 58px;
+                    background: Theme.c18181b;
+                    border-width: 1px;
+                    border-color: Theme.c27272a;
 
-                if root.total-filtered-items == 0 : VerticalLayout {
-                    alignment: center;
-                    spacing: 12px;
-                    Text { text: "No encrypted files to display"; color: Theme.ca1a1aa; font-size: 16px; horizontal-alignment: center; }
-                    Text { text: "Click '+ Import' to encrypt photos/videos or 'Sync' to pull from a remote vault."; color: Theme.c71717a; font-size: 13px; horizontal-alignment: center; }
-                }
-
-                if root.total-filtered-items > 0 : ListView {
-                    width: 100%;
-                    height: 100%;
-
-                    for row in root.gallery-rows : Rectangle {
-                        height: 238px;
-                        background: transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        alignment: space-between;
 
                         HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 12px;
+                            spacing: 10px;
                             alignment: start;
 
-                            for item in row.items : Rectangle {
-                                width: 196px;
-                                height: 222px;
-                                border-radius: 10px;
-                                background: tile-touch.has-hover ? Theme.c27272a : Theme.c18181b;
-                                border-width: 1px;
-                                border-color: tile-touch.has-hover ? Theme.c3b82f6 : Theme.c27272a;
-                                clip: true;
+                            Text { text: "Private Vault"; color: Theme.cfafafa; font-size: 16px; font-weight: 700; vertical-alignment: center; }
 
-                                VerticalLayout {
-                                    padding: 0px;
-                                    spacing: 0px;
+                            LineEdit {
+                                width: 240px;
+                                placeholder-text: "Search files...";
+                                text <=> root.search-query;
+                                edited(txt) => { root.filter-changed(txt, root.media-filter); }
+                            }
+                        }
 
-                                    Rectangle {
-                                        height: 168px;
-                                        background: Theme.c111113;
-                                        clip: true;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
 
-                                        if item.has-thumb : Image {
-                                            width: 100%;
-                                            height: 100%;
-                                            source: item.thumbnail;
-                                            image-fit: cover;
-                                        }
+                            ActionButton { label: "+ Import"; primary: true; enabled: !root.busy; clicked => { root.import-files(); } }
+                            ActionButton { label: "Sync"; enabled: !root.busy; clicked => { root.open-sync-modal(); } }
+                            ActionButton { label: "Verify"; enabled: !root.busy; clicked => { root.verify-vault(); } }
+                            ActionButton { label: "Lock"; danger: true; clicked => { root.lock-vault(); } }
+                        }
+                    }
+                }
 
-                                        if !item.has-thumb : VerticalLayout {
-                                            alignment: center;
-                                            Text {
-                                                text: item.is-video ? "VIDEO" : "FILE";
-                                                color: item.is-video ? Theme.c60a5fa : Theme.ca1a1aa;
-                                                font-size: 18px;
-                                                font-weight: 700;
-                                                horizontal-alignment: center;
-                                            }
-                                        }
+                // Batch multi-select bar
+                if root.selected-count > 0 : Rectangle {
+                    height: 46px;
+                    background: Theme.c27272a;
+                    border-width: 1px;
+                    border-color: Theme.c3b82f6;
 
-                                        if item.is-video : Rectangle {
-                                            x: parent.width - self.width - 8px;
-                                            y: parent.height - self.height - 8px;
-                                            width: 58px;
-                                            height: 20px;
-                                            border-radius: 4px;
-                                            background: Theme.c000000cc;
-                                            Text {
-                                                text: item.duration-label != "" ? item.duration-label : "VIDEO";
-                                                color: #ffffff;
-                                                font-size: 10px;
-                                                font-weight: 600;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                            }
-                                        }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 8px;
+                        alignment: space-between;
 
-                                        if item.has-thumb && !item.thumb-loaded : Rectangle {
-                                            x: 8px;
-                                            y: 8px;
-                                            width: 56px;
-                                            height: 18px;
-                                            border-radius: 4px;
-                                            background: Theme.c00000099;
-                                            Text {
-                                                text: "Decrypting";
-                                                color: Theme.ce4e4e7;
-                                                font-size: 9px;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        padding-top: 6px;
-                                        padding-bottom: 6px;
-                                        spacing: 2px;
-
-                                        Text { text: item.name; color: Theme.cf4f4f5; font-size: 12px; font-weight: 500; overflow: elide; }
-                                        Text { text: item.meta-label; color: Theme.ca1a1aa; font-size: 10px; overflow: elide; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: root.selected-count + " selected"; color: #ffffff; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                            ActionButton { label: "★ Star"; clicked => { root.batch-favorite(); } }
+                            LineEdit {
+                                width: 140px;
+                                placeholder-text: "Batch tag...";
+                                text <=> root.batch-tag-input;
+                                accepted => {
+                                    if (root.batch-tag-input != "") {
+                                        root.batch-add-tag(root.batch-tag-input);
+                                        root.batch-tag-input = "";
                                     }
                                 }
+                            }
+                            for alb in root.sidebar-albums : FilterChip {
+                                label: "+ " + alb.name;
+                                active: false;
+                                clicked => { root.batch-add-to-album(alb.album-id); }
+                            }
+                        }
 
-                                tile-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.open-item(item.index); }
+                        ActionButton { label: "Clear"; clicked => { root.batch-clear-selection(); } }
+                    }
+                }
+
+                // Virtualized photo/video grid
+                gallery-area := Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.c09090b;
+
+                    changed width => { root.viewport-width-changed(self.width / 1px); }
+
+                    if root.total-filtered-items == 0 : VerticalLayout {
+                        alignment: center;
+                        spacing: 12px;
+                        Text { text: "No encrypted files match current view"; color: Theme.ca1a1aa; font-size: 16px; horizontal-alignment: center; }
+                        Text { text: "Import photos/videos, sync from remote, or adjust sidebar filters."; color: Theme.c71717a; font-size: 13px; horizontal-alignment: center; }
+                    }
+
+                    if root.total-filtered-items > 0 : ListView {
+                        width: 100%;
+                        height: 100%;
+
+                        for row in root.gallery-rows : Rectangle {
+                            height: 238px;
+                            background: transparent;
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                spacing: 12px;
+                                alignment: start;
+
+                                for item in row.items : Rectangle {
+                                    width: 196px;
+                                    height: 222px;
+                                    border-radius: 10px;
+                                    background: tile-touch.has-hover ? Theme.c27272a : Theme.c18181b;
+                                    border-width: item.selected ? 2px : 1px;
+                                    border-color: item.selected ? Theme.c60a5fa : (tile-touch.has-hover ? Theme.c3b82f6 : Theme.c27272a);
+                                    clip: true;
+
+                                    VerticalLayout {
+                                        padding: 0px;
+                                        spacing: 0px;
+
+                                        Rectangle {
+                                            height: 168px;
+                                            background: Theme.c111113;
+                                            clip: true;
+
+                                            if item.has-thumb : Image { width: 100%; height: 100%; source: item.thumbnail; image-fit: cover; }
+
+                                            if !item.has-thumb : VerticalLayout {
+                                                alignment: center;
+                                                Text {
+                                                    text: item.is-video ? "VIDEO" : "FILE";
+                                                    color: item.is-video ? Theme.c60a5fa : Theme.ca1a1aa;
+                                                    font-size: 18px;
+                                                    font-weight: 700;
+                                                    horizontal-alignment: center;
+                                                }
+                                            }
+
+                                            if item.favorite : Rectangle {
+                                                x: parent.width - 28px;
+                                                y: 6px;
+                                                width: 22px;
+                                                height: 22px;
+                                                border-radius: 11px;
+                                                background: Theme.c000000cc;
+                                                Text { text: "★"; color: Theme.cfbbf24; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                                            }
+
+                                            if item.is-video : Rectangle {
+                                                x: parent.width - self.width - 8px;
+                                                y: parent.height - self.height - 8px;
+                                                width: 58px;
+                                                height: 20px;
+                                                border-radius: 4px;
+                                                background: Theme.c000000cc;
+                                                Text {
+                                                    text: item.duration-label != "" ? item.duration-label : "VIDEO";
+                                                    color: #ffffff;
+                                                    font-size: 10px;
+                                                    font-weight: 600;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            if item.has-thumb && !item.thumb-loaded : Rectangle {
+                                                x: 8px;
+                                                y: parent.height - 26px;
+                                                width: 56px;
+                                                height: 18px;
+                                                border-radius: 4px;
+                                                background: Theme.c00000099;
+                                                Text { text: "Decrypting"; color: Theme.ce4e4e7; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            padding-top: 6px;
+                                            padding-bottom: 6px;
+                                            spacing: 2px;
+
+                                            Text { text: item.name; color: Theme.cf4f4f5; font-size: 12px; font-weight: 500; overflow: elide; }
+                                            Text { text: item.meta-label; color: Theme.ca1a1aa; font-size: 10px; overflow: elide; }
+                                        }
+                                    }
+
+                                    tile-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.open-item(item.index); }
+                                    }
+
+                                    // Top-left selection toggle checkbox
+                                    Rectangle {
+                                        x: 8px;
+                                        y: 8px;
+                                        width: 22px;
+                                        height: 22px;
+                                        border-radius: 5px;
+                                        background: item.selected ? Theme.c3b82f6 : Theme.c00000099;
+                                        border-width: 1px;
+                                        border-color: item.selected ? Theme.c60a5fa : Theme.cd4d4d8;
+                                        opacity: (item.selected || tile-touch.has-hover || check-touch.has-hover) ? 1.0 : 0.0;
+
+                                        Text {
+                                            text: item.selected ? "✓" : "";
+                                            color: #ffffff;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+
+                                        check-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-select-item(item.file-id); }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            Rectangle {
-                height: 28px;
-                background: Theme.c18181b;
-                border-width: 1px;
-                border-color: Theme.c27272a;
+                Rectangle {
+                    height: 28px;
+                    background: Theme.c18181b;
+                    border-width: 1px;
+                    border-color: Theme.c27272a;
 
-                HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    alignment: space-between;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        alignment: space-between;
 
-                    Text { text: root.status-text; color: Theme.ca1a1aa; font-size: 11px; vertical-alignment: center; }
-                    Text { text: root.stats-summary; color: Theme.c71717a; font-size: 11px; vertical-alignment: center; }
+                        Text { text: root.status-text; color: Theme.ca1a1aa; font-size: 11px; vertical-alignment: center; }
+                        Text { text: root.stats-summary; color: Theme.c71717a; font-size: 11px; vertical-alignment: center; }
+                    }
                 }
             }
         }
@@ -337,9 +429,7 @@ export component MainWindow inherits Window {
             width: 100%;
             height: 100%;
             background: Theme.c000000cc;
-
             TouchArea { }
-
             Rectangle {
                 width: 560px;
                 height: rec-box.preferred-height;
@@ -353,7 +443,6 @@ export component MainWindow inherits Window {
                 rec-box := VerticalLayout {
                     padding: 24px;
                     spacing: 14px;
-
                     Text { text: "Save Your Recovery Key"; color: Theme.cfbbf24; font-size: 18px; font-weight: 700; }
                     Text {
                         text: "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password.";
@@ -373,11 +462,7 @@ export component MainWindow inherits Window {
                     }
                     HorizontalLayout {
                         alignment: end;
-                        ActionButton {
-                            label: "I Have Saved It Safely";
-                            primary: true;
-                            clicked => { root.dismiss-recovery-modal(); }
-                        }
+                        ActionButton { label: "I Have Saved It Safely"; primary: true; clicked => { root.dismiss-recovery-modal(); } }
                     }
                 }
             }
@@ -410,7 +495,12 @@ export component MainWindow inherits Window {
             is-original: root.lightbox-is-original;
             is-image: root.lightbox-is-image;
             is-video: root.lightbox-is-video;
+            is-favorite: root.lightbox-is-favorite;
+            file-tags: root.lightbox-tags;
+            file-albums: root.lightbox-albums;
             video-playing: root.video-playing;
+            video-muted: root.video-muted;
+            video-volume: root.video-volume;
             video-position-ms: root.video-position-ms;
             video-duration-ms: root.video-duration-ms;
             video-time-label: root.video-time-label;
@@ -421,9 +511,15 @@ export component MainWindow inherits Window {
             load-original => { root.lightbox-load-original(); }
             export-file => { root.lightbox-export(); }
             delete-file => { root.lightbox-delete(); }
+            toggle-favorite => { root.lightbox-toggle-favorite(); }
+            add-tag(t) => { root.lightbox-add-tag(t); }
+            remove-tag(t) => { root.lightbox-remove-tag(t); }
+            toggle-album(id) => { root.lightbox-toggle-album(id); }
             video-toggle-play => { root.video-toggle-play(); }
             video-seek-ratio(r) => { root.video-seek-ratio(r); }
             video-skip-ms(delta) => { root.video-skip-ms(delta); }
+            video-toggle-mute => { root.video-toggle-mute(); }
+            video-set-volume(v) => { root.video-set-volume(v); }
         }
     }
 }

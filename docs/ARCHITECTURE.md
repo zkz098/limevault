@@ -6,11 +6,11 @@
 ## 1. Workspace 分层
 
 - `crates/vault-crypto`：100% 纯 Rust，零磁盘/网络 I/O。负责密钥派生、主密钥封装、`vault.header` 编解码、支持随机 Seek 的分块 XChaCha20-Poly1305 加解密流与内存安全擦除。
-- `crates/vault-store`：100% 纯 Rust。基于 `redb` 自定义 4 KiB 页级 AEAD `StorageBackend` 实现整库落盘加密，提供不可变内容寻址块存储（CAS）、媒体衍生资产引用计数 GC、EXIF 时间线索引、同步状态加密存储与文件导入/导出/校验。
-- `crates/vault-media`：纯安全 Rust 媒体管线——图片（EXIF 拍摄时间与方向矫正、`fast_image_resize` SIMD 缩略图/预览图生成、`ThumbHash` 编解码）+ 加密视频（导入时自动 `ffprobe` 提取时长/分辨率与关键帧加密封面；播放时通过 256-bit 随机令牌认证的本地回环 `EncryptedRangeServer` 直连 `EncryptedChunkStream`，实现**零明文落盘**的任意时间轴随机 Seek 流式解码）。
-- `crates/vault-sync`：100% 纯 Rust 跨设备同步引擎（Apache OpenDAL 支持本地/NAS 目录、WebDAV、S3/R2/MinIO/OSS；Loro CRDT Append-Only 加密增量日志 `meta/logs/<device_id>/<seq>.enc` 无冲突收敛）。
-- `crates/vault-desktop`：Slint 桌面端主程序（锁屏解锁/建库、基于 `ListView` 行模型的虚拟化相册网格、视频时长角标与加密封面、后台异步解密解码线程池、LRU 纹理缓存、ThumbHash 秒出占位图、Lightbox 大图预览缩放、内置零落盘加密视频播放器与进度条拖动/快进快退/空格播控、跨设备同步配置与一键同步）。
-- `crates/vault-cli`：命令行工具（`init` / `import` / `ls` / `export` / `delete` / `verify` / `passwd` / `sync` / `clone-remote`）。
+- `crates/vault-store`：100% 纯 Rust。基于 `redb` 自定义 4 KiB 页级 AEAD `StorageBackend` 实现整库落盘加密，提供不可变内容寻址块存储（CAS）、媒体衍生资产引用计数 GC、EXIF 时间线索引、**虚拟相册 / 收藏夹 / 多标签交集索引**、同步状态加密存储与文件导入/导出/校验。
+- `crates/vault-media`：纯安全 Rust 媒体管线——图片（EXIF 拍摄时间与方向矫正、`fast_image_resize` SIMD 缩略图/预览图生成、`ThumbHash` 编解码）+ 加密视频与伴音（导入时 `ffprobe` 自动提取时长/分辨率/音轨与关键帧加密封面；播放时通过 256-bit 随机令牌认证回环 `EncryptedRangeServer` 直连 `EncryptedChunkStream`，配合 `PcmAudioFeeder` (`ringbuf`) + `AudioMasterClock` 与 `audio-cpal` 原生伴音后端 / `ffplay` 零依赖回退，实现**零明文落盘**的精密音画同步流式播放）。
+- `crates/vault-sync`：100% 纯 Rust 跨设备同步引擎（Apache OpenDAL 支持本地/NAS 目录、WebDAV、S3/R2/MinIO/OSS；Loro CRDT 细粒度可合并容器 `files` / `albums` / `album_members` / `file_annotations(tags, favorite, note)`，通过 Append-Only 加密增量日志 `meta/logs/<device_id>/<seq>.enc` 实现多端离线并发编辑无冲突收敛）。
+- `crates/vault-desktop`：Slint 桌面端主程序（锁屏解锁/建库、左侧栏库视图/收藏夹/虚拟相册/多标签 AND 过滤、虚拟化相册网格与多选批量操作栏、视频时长角标与加密封面、LRU 纹理缓存、ThumbHash 秒出占位图、Lightbox 大图预览缩放与快捷标星/相册/标签编辑、内置零落盘加密视频与伴音播放器、跨设备同步配置与一键同步）。
+- `crates/vault-cli`：命令行工具（`init` / `import` / `ls` / `export` / `delete` / `verify` / `passwd` / `sync` / `clone-remote` / `album` / `tag` / `fav`）。
 - 质量保障：`warden.toml` + `.github/workflows/ci.yml` + Git `pre-commit`/`pre-push` 钩子接入 `cargo-warden`（分层 DAG 边界、复杂度、文件长度、代码卫生 `forbid_unsafe`、Manifest 一致性、CI Parity、Slint `theme.slint` 颜色规范及本地门禁 `cargo warden gate`）。
 
 ## 2. 密钥体系与域分离

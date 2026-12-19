@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
-import { ActionButton } from "components.slint";
+import { LineEdit } from "std-widgets.slint";
+import { ActionButton, FilterChip, LightboxAlbumEntry } from "components.slint";
 
 export component LightboxOverlay inherits Rectangle {
     in property <string> title-text;
@@ -9,7 +10,13 @@ export component LightboxOverlay inherits Rectangle {
     in property <bool> is-original: false;
     in property <bool> is-image: true;
     in property <bool> is-video: false;
+    in property <bool> is-favorite: false;
+    in property <[string]> file-tags: [];
+    in property <[LightboxAlbumEntry]> file-albums: [];
+    in-out property <string> new-tag-input: "";
     in property <bool> video-playing: false;
+    in property <bool> video-muted: false;
+    in property <float> video-volume: 0.85;
     in property <int> video-position-ms: 0;
     in property <int> video-duration-ms: 0;
     in property <string> video-time-label: "00:00 / 00:00";
@@ -21,9 +28,15 @@ export component LightboxOverlay inherits Rectangle {
     callback load-original();
     callback export-file();
     callback delete-file();
+    callback toggle-favorite();
+    callback add-tag(string);
+    callback remove-tag(string);
+    callback toggle-album(string);
     callback video-toggle-play();
     callback video-seek-ratio(float);
     callback video-skip-ms(int);
+    callback video-toggle-mute();
+    callback video-set-volume(float);
 
     width: 100%;
     height: 100%;
@@ -35,6 +48,7 @@ export component LightboxOverlay inherits Rectangle {
         width: 100%;
         height: 100%;
 
+        // Header bar
         Rectangle {
             height: 54px;
             background: Theme.c18181be6;
@@ -57,6 +71,11 @@ export component LightboxOverlay inherits Rectangle {
                     spacing: 8px;
                     alignment: end;
 
+                    ActionButton {
+                        label: root.is-favorite ? "★ Starred" : "☆ Star";
+                        primary: root.is-favorite;
+                        clicked => { root.toggle-favorite(); }
+                    }
                     if root.is-image : ActionButton {
                         label: "-";
                         clicked => { root.zoom = Math.max(0.5, root.zoom - 0.25); }
@@ -81,6 +100,52 @@ export component LightboxOverlay inherits Rectangle {
             }
         }
 
+        // Quick Tags & Albums bar
+        Rectangle {
+            height: 44px;
+            background: Theme.c111113;
+            border-width: 1px;
+            border-color: Theme.c27272a;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: start;
+
+                Text { text: "Tags:"; color: Theme.c71717a; font-size: 11px; vertical-alignment: center; }
+                for t in root.file-tags : FilterChip {
+                    label: "#" + t + " ×";
+                    active: true;
+                    clicked => { root.remove-tag(t); }
+                }
+                LineEdit {
+                    width: 130px;
+                    placeholder-text: "+ tag (Enter)";
+                    text <=> root.new-tag-input;
+                    accepted => {
+                        if (root.new-tag-input != "") {
+                            root.add-tag(root.new-tag-input);
+                            root.new-tag-input = "";
+                        }
+                    }
+                }
+
+                if root.file-albums.length > 0 : Text {
+                    text: "Albums:";
+                    color: Theme.c71717a;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                for alb in root.file-albums : FilterChip {
+                    label: (alb.member ? "✓ " : "+ ") + alb.name;
+                    active: alb.member;
+                    clicked => { root.toggle-album(alb.album-id); }
+                }
+            }
+        }
+
+        // Main media stage
         Rectangle {
             vertical-stretch: 1;
             clip: true;
@@ -146,7 +211,7 @@ export component LightboxOverlay inherits Rectangle {
             ActionButton { x: parent.width - self.width - 16px; y: (parent.height - self.height) / 2; label: ">"; clicked => { root.next(); } }
         }
 
-        // Video transport bar (only shown for videos)
+        // Video transport bar
         if root.is-video : Rectangle {
             height: 56px;
             background: Theme.c18181be6;
@@ -164,16 +229,9 @@ export component LightboxOverlay inherits Rectangle {
                     primary: true;
                     clicked => { root.video-toggle-play(); }
                 }
-                ActionButton {
-                    label: "-5s";
-                    clicked => { root.video-skip-ms(-5000); }
-                }
-                ActionButton {
-                    label: "+5s";
-                    clicked => { root.video-skip-ms(5000); }
-                }
+                ActionButton { label: "-5s"; clicked => { root.video-skip-ms(-5000); } }
+                ActionButton { label: "+5s"; clicked => { root.video-skip-ms(5000); } }
 
-                // Interactive Seek Bar
                 seek-track := Rectangle {
                     horizontal-stretch: 1;
                     height: 28px;
@@ -196,7 +254,7 @@ export component LightboxOverlay inherits Rectangle {
                         }
                     }
 
-                    seek-touch := TouchArea {
+                    TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
                             if (seek-track.width > 0px) {
@@ -206,11 +264,39 @@ export component LightboxOverlay inherits Rectangle {
                     }
                 }
 
-                Text {
-                    text: root.video-time-label;
-                    color: Theme.ce4e4e7;
-                    font-size: 12px;
-                    vertical-alignment: center;
+                Text { text: root.video-time-label; color: Theme.ce4e4e7; font-size: 12px; vertical-alignment: center; }
+                ActionButton { label: root.video-muted ? "Muted" : "Audio"; clicked => { root.video-toggle-mute(); } }
+
+                vol-track := Rectangle {
+                    width: 84px;
+                    height: 28px;
+                    background: transparent;
+
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 100%;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.c3f3f46;
+                        clip: true;
+
+                        Rectangle {
+                            height: 100%;
+                            width: root.video-muted
+                                ? 0px
+                                : parent.width * Math.clamp(root.video-volume, 0.0, 1.0);
+                            background: Theme.c60a5fa;
+                        }
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (vol-track.width > 0px) {
+                                root.video-set-volume(Math.clamp(self.mouse-x / vol-track.width, 0.0, 1.0));
+                            }
+                        }
+                    }
                 }
             }
         }

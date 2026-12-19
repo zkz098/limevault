@@ -1,6 +1,47 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use vault_crypto::{FileCryptoContext, FileDek};
+
+/// Virtual album record stored inside the page-encrypted `redb` database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlbumRecord {
+    pub album_id: [u8; 16],
+    pub name: String,
+    pub description: String,
+    pub cover_file_id: Option<[u8; 16]>,
+    pub created_at_unix: i64,
+    pub updated_at_unix: i64,
+}
+
+impl AlbumRecord {
+    pub fn uuid(&self) -> Uuid {
+        Uuid::from_bytes(self.album_id)
+    }
+}
+
+/// Per-file user annotations (favorite star, encrypted note, normalized -> display tags).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileAnnotation {
+    pub favorite: bool,
+    pub note: String,
+    pub tags: BTreeMap<String, String>,
+}
+
+impl FileAnnotation {
+    pub fn is_empty(&self) -> bool {
+        !self.favorite && self.note.is_empty() && self.tags.is_empty()
+    }
+}
+
+/// Aggregated tag summary for sidebar display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagSummary {
+    pub normalized: String,
+    pub display_name: String,
+    pub file_count: u64,
+}
 
 /// Reference to an encrypted derivative media blob (e.g., 320px thumbnail or 1600px preview)
 /// stored in the same content-addressed `ChunkStore` with its own isolated DEK.

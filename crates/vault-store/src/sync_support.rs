@@ -8,11 +8,11 @@ use crate::{
     cas::ChunkStore,
     error::StoreError,
     model::FileRecord,
-    util::write_atomic,
-    vault::{
-        CHUNK_REFCOUNT_TABLE, FILES_TABLE, HEADER_FILENAME, SYNC_META_TABLE,
-        SYNC_PEER_CURSOR_TABLE, TIMELINE_TABLE, Vault,
+    tables::{
+        CHUNK_REFCOUNT_TABLE, FILES_TABLE, SYNC_META_TABLE, SYNC_PEER_CURSOR_TABLE, TIMELINE_TABLE,
     },
+    util::write_atomic,
+    vault::{HEADER_FILENAME, Vault},
 };
 
 const KEY_DEVICE_ID: &str = "device_id";

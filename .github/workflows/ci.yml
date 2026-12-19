@@ -16,14 +16,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Install Linux GUI dependencies for Slint
+      - name: Install Linux GUI & Audio dependencies for Slint / cpal
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libfreetype-dev libx11-dev libwayland-dev libxkbcommon-dev
+          sudo apt-get install -y libfontconfig1-dev libfreetype-dev libx11-dev libwayland-dev libxkbcommon-dev libasound2-dev ffmpeg
       - name: Format & Clippy
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
+          cargo check -p vault-media -p vault-desktop --features audio-cpal
       - name: Test Core & Sync Crates
         run: cargo test -p vault-crypto -p vault-store -p vault-media -p vault-sync
       - name: Test CLI & Desktop Crates

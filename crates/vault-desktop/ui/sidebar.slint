@@ -1,0 +1,200 @@
+import { Theme } from "theme.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { ActionButton, AlbumEntry, FilterChip, TagEntry } from "components.slint";
+
+component SidebarNavRow inherits Rectangle {
+    in property <string> label;
+    in property <int> badge: -1;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 6px;
+    background: active ? Theme.c2563eb : (nav-touch.has-hover ? Theme.c27272a : transparent);
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: space-between;
+
+        Text {
+            text: root.label;
+            color: active ? #ffffff : Theme.cd4d4d8;
+            font-size: 12px;
+            font-weight: active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.badge >= 0 : Text {
+            text: root.badge;
+            color: active ? Theme.ce4e4e7 : Theme.c71717a;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+
+    nav-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <int> media-filter: 0;
+    in property <bool> favorites-only: false;
+    in property <int> favorites-count: 0;
+    in property <[AlbumEntry]> albums: [];
+    in property <[TagEntry]> tags: [];
+    in-out property <string> new-album-name: "";
+
+    callback select-library-filter(int, bool); // (media_filter, favorites_only)
+    callback select-album(string);
+    callback create-album(string);
+    callback delete-album(string);
+    callback toggle-tag-filter(string);
+    callback clear-tag-filters();
+
+    width: 224px;
+    background: Theme.c111113;
+    border-width: 1px;
+    border-color: Theme.c27272a;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 14px;
+            alignment: start;
+
+            // Library section
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "LIBRARY"; color: Theme.c71717a; font-size: 10px; font-weight: 700; }
+                SidebarNavRow {
+                    label: "All Files";
+                    active: !root.favorites-only && root.media-filter == 0;
+                    clicked => { root.select-library-filter(0, false); }
+                }
+                SidebarNavRow {
+                    label: "Photos";
+                    active: !root.favorites-only && root.media-filter == 1;
+                    clicked => { root.select-library-filter(1, false); }
+                }
+                SidebarNavRow {
+                    label: "Videos";
+                    active: !root.favorites-only && root.media-filter == 2;
+                    clicked => { root.select-library-filter(2, false); }
+                }
+                SidebarNavRow {
+                    label: "Other Files";
+                    active: !root.favorites-only && root.media-filter == 3;
+                    clicked => { root.select-library-filter(3, false); }
+                }
+                SidebarNavRow {
+                    label: "★ Favorites";
+                    badge: root.favorites-count;
+                    active: root.favorites-only;
+                    clicked => { root.select-library-filter(0, true); }
+                }
+            }
+
+            // Virtual Albums section
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "VIRTUAL ALBUMS"; color: Theme.c71717a; font-size: 10px; font-weight: 700; }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        placeholder-text: "New album...";
+                        text <=> root.new-album-name;
+                        accepted => {
+                            if (root.new-album-name != "") {
+                                root.create-album(root.new-album-name);
+                                root.new-album-name = "";
+                            }
+                        }
+                    }
+                    ActionButton {
+                        label: "+";
+                        primary: true;
+                        clicked => {
+                            if (root.new-album-name != "") {
+                                root.create-album(root.new-album-name);
+                                root.new-album-name = "";
+                            }
+                        }
+                    }
+                }
+
+                for alb in root.albums : HorizontalLayout {
+                    spacing: 4px;
+                    SidebarNavRow {
+                        horizontal-stretch: 1;
+                        label: alb.name;
+                        badge: alb.count;
+                        active: alb.active;
+                        clicked => { root.select-album(alb.album-id); }
+                    }
+                    Rectangle {
+                        width: 24px;
+                        height: 32px;
+                        border-radius: 6px;
+                        background: del-touch.has-hover ? Theme.c991b1b : transparent;
+                        Text {
+                            text: "×";
+                            color: del-touch.has-hover ? #ffffff : Theme.c71717a;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        del-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.delete-album(alb.album-id); }
+                        }
+                    }
+                }
+            }
+
+            // Tags section
+            VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "TAGS (AND)"; color: Theme.c71717a; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    if root.tags.length > 0 : Rectangle {
+                        width: 44px;
+                        height: 18px;
+                        Text {
+                            text: "Clear";
+                            color: Theme.c60a5fa;
+                            font-size: 10px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.clear-tag-filters(); }
+                        }
+                    }
+                }
+
+                if root.tags.length == 0 : Text {
+                    text: "No tags yet";
+                    color: Theme.c71717a;
+                    font-size: 11px;
+                }
+
+                for tag in root.tags : FilterChip {
+                    label: "#" + tag.display-name + " (" + tag.count + ")";
+                    active: tag.active;
+                    clicked => { root.toggle-tag-filter(tag.normalized); }
+                }
+            }
+        }
+    }
+}

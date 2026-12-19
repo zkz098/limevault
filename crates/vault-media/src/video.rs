@@ -9,6 +9,8 @@ use vault_store::Vault;
 
 use crate::{
     MediaError,
+    audio::AudioGainState,
+    audio_player::AudioPlaybackHandle,
     image_pipe::{RgbaImageBuf, fit_dimensions},
     range_server::EncryptedRangeServer,
 };
@@ -28,6 +30,7 @@ pub struct VideoProbe {
     pub height: u32,
     pub duration_ms: u64,
     pub fps: f64,
+    pub has_audio: bool,
 }
 
 /// Configuration controlling decoded playback frame size and cadence.
@@ -72,6 +75,22 @@ impl EncryptedVideoSession {
 
     pub fn probe(&self) -> VideoProbe {
         self.probe
+    }
+
+    pub fn stream_url(&self) -> String {
+        self.server.url()
+    }
+
+    /// Start audio accompaniment synchronized to `start_ms` if the video contains an audio track.
+    pub fn spawn_audio_from(
+        &self,
+        start_ms: u64,
+        gain: Arc<AudioGainState>,
+    ) -> Option<AudioPlaybackHandle> {
+        if !self.probe.has_audio {
+            return None;
+        }
+        AudioPlaybackHandle::start(&self.server.url(), start_ms, gain).ok()
     }
 
     /// Start streaming decoded RGBA frames starting from `start_ms` (instant random seek).
@@ -204,6 +223,7 @@ struct FfprobeJson {
 
 #[derive(Debug, Deserialize)]
 struct FfprobeStream {
+    codec_type: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
     r_frame_rate: Option<String>,
@@ -220,10 +240,8 @@ fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
         .args([
             "-v",
             "error",
-            "-select_streams",
-            "v:0",
             "-show_entries",
-            "stream=width,height,r_frame_rate,duration:format=duration",
+            "stream=codec_type,width,height,r_frame_rate,duration:format=duration",
             "-of",
             "json",
             input,
@@ -240,8 +258,14 @@ fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
         .map_err(|e| MediaError::Video(format!("invalid ffprobe json: {e}")))?;
     let stream = parsed
         .streams
-        .first()
+        .iter()
+        .find(|s| s.codec_type.as_deref() == Some("video"))
+        .or_else(|| parsed.streams.first())
         .ok_or_else(|| MediaError::Video("no video stream found".into()))?;
+    let has_audio = parsed
+        .streams
+        .iter()
+        .any(|s| s.codec_type.as_deref() == Some("audio"));
 
     let width = stream.width.unwrap_or(640).max(2);
     let height = stream.height.unwrap_or(360).max(2);
@@ -266,6 +290,7 @@ fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
         height,
         duration_ms: (dur_secs * 1000.0).round() as u64,
         fps,
+        has_audio,
     })
 }
 

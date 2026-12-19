@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
+use redb::{Database, ReadableTable, ReadableTableMetadata};
 use uuid::Uuid;
 use vault_crypto::{
     Argon2Params, DEFAULT_CHUNK_SIZE, EncryptedChunkStream, FileCryptoContext, FileDek,
@@ -15,26 +15,15 @@ use crate::{
     encrypted_backend::EncryptedPageBackend,
     error::StoreError,
     model::{DerivativeInput, EncryptedAssetRef, FileRecord, ImportOptions, MediaMeta, VaultStats},
+    tables::{
+        CHUNK_REFCOUNT_TABLE, FILES_TABLE, TIMELINE_TABLE, cleanup_file_org_tables, init_all_tables,
+    },
     util::{guess_mime, normalize_virtual_path, read_chunk_exact, unix_now, write_atomic},
 };
 
 pub(crate) const HEADER_FILENAME: &str = "vault.header";
 const INDEX_FILENAME: &str = "index.redb.enc";
 const CHUNKS_DIRNAME: &str = "chunks";
-
-/// `file_id (16B) -> postcard(FileRecord)`
-pub(crate) const FILES_TABLE: TableDefinition<&[u8; 16], &[u8]> = TableDefinition::new("files");
-/// `(-sort_timestamp, file_id) -> ()` for fast descending timeline scans
-pub(crate) const TIMELINE_TABLE: TableDefinition<(i64, &[u8; 16]), ()> =
-    TableDefinition::new("timeline_idx");
-/// `chunk_id (32B) -> reference count` for safe chunk GC
-pub(crate) const CHUNK_REFCOUNT_TABLE: TableDefinition<&[u8; 32], u64> =
-    TableDefinition::new("chunk_refcount");
-/// Encrypted sync metadata (`device_id`, `local_seq`, `crdt_snapshot`, `remote_config`)
-pub(crate) const SYNC_META_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("sync_meta");
-/// Per-peer sync cursor (`peer_device_id -> last_applied_seq`)
-pub(crate) const SYNC_PEER_CURSOR_TABLE: TableDefinition<&[u8; 16], u64> =
-    TableDefinition::new("sync_peer_cursor");
 
 struct EncryptedBlobMeta {
     dek: FileDek,
@@ -82,7 +71,7 @@ impl Vault {
 
         let chunks = ChunkStore::new(root.join(CHUNKS_DIRNAME))?;
         let db = open_encrypted_db(root.join(INDEX_FILENAME), keys.local_db_key().clone())?;
-        init_tables(&db)?;
+        init_all_tables(&db)?;
 
         Ok((
             Self {
@@ -122,7 +111,7 @@ impl Vault {
     ) -> Result<Self, StoreError> {
         let chunks = ChunkStore::new(root.join(CHUNKS_DIRNAME))?;
         let db = open_encrypted_db(root.join(INDEX_FILENAME), keys.local_db_key().clone())?;
-        init_tables(&db)?;
+        init_all_tables(&db)?;
         Ok(Self {
             root,
             header,
@@ -462,6 +451,7 @@ impl Vault {
         let Some(record) = self.get_file(file_id)? else {
             return Ok(false);
         };
+        cleanup_file_org_tables(&self.db, file_id, -record.sort_timestamp())?;
 
         let all_chunk_ids = record.all_chunk_ids();
         let mut chunks_to_delete = Vec::new();
@@ -538,17 +528,4 @@ fn load_header(root: &Path) -> Result<VaultHeader, StoreError> {
 fn open_encrypted_db(path: PathBuf, key: vault_crypto::LocalDbKey) -> Result<Database, StoreError> {
     let backend = EncryptedPageBackend::open_or_create(path, key)?;
     Ok(Database::builder().create_with_backend(backend)?)
-}
-
-fn init_tables(db: &Database) -> Result<(), StoreError> {
-    let write_txn = db.begin_write()?;
-    {
-        let _ = write_txn.open_table(FILES_TABLE)?;
-        let _ = write_txn.open_table(TIMELINE_TABLE)?;
-        let _ = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
-        let _ = write_txn.open_table(SYNC_META_TABLE)?;
-        let _ = write_txn.open_table(SYNC_PEER_CURSOR_TABLE)?;
-    }
-    write_txn.commit()?;
-    Ok(())
 }

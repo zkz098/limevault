@@ -5,6 +5,10 @@
 //! - Videos: `ffprobe` metadata + poster keyframe thumbnail extraction on import, and
 //!   memory-only `EncryptedRangeServer` + seeking `EncryptedVideoSession` playback.
 
+pub mod audio;
+#[cfg(feature = "audio-cpal")]
+pub mod audio_cpal;
+pub mod audio_player;
 pub mod image_pipe;
 pub mod range_server;
 pub mod video;
@@ -15,6 +19,11 @@ use std::path::Path;
 use thiserror::Error;
 use vault_store::{FileRecord, ImportOptions, StoreError, Vault, guess_mime};
 
+pub use audio::{
+    AUDIO_CHANNELS, AUDIO_SAMPLE_RATE, AudioGainState, AudioMasterClock, FrameSyncAction,
+    PcmAudioFeeder,
+};
+pub use audio_player::AudioPlaybackHandle;
 pub use image_pipe::{
     PREVIEW_MAX_EDGE, ProcessedImage, RgbaImageBuf, THUMBNAIL_MAX_EDGE, decode_rgba_for_display,
     decode_thumbhash_rgba, fit_dimensions, is_supported_image_mime, process_image_bytes,
@@ -320,5 +329,94 @@ mod tests {
         let fs = seek_reader.next_frame().expect("seeked frame");
         assert!(fs.pts_ms >= 1000);
         assert_eq!((fs.rgba.width, fs.rgba.height), (320, 240));
+    }
+
+    #[test]
+    fn audio_master_clock_and_pcm_feeder_stream_from_encrypted_video() {
+        // 1. Unit-test AudioMasterClock A/V sync decisions & gain state
+        let clock = AudioMasterClock::new(48_000, 2);
+        assert!(clock.clock_ms().is_none());
+        clock.reset(1000, true);
+        assert_eq!(clock.clock_ms(), Some(1000));
+        // Advance 0.5 seconds (48000 stereo frames * 2 channels / 2 = 48000 interleaved samples)
+        clock.advance_samples(48_000);
+        assert_eq!(clock.clock_ms(), Some(1500));
+        assert_eq!(clock.sync_decision(1502), Some(FrameSyncAction::PresentNow));
+        assert!(matches!(
+            clock.sync_decision(1550),
+            Some(FrameSyncAction::Wait(_))
+        ));
+        assert_eq!(clock.sync_decision(1400), Some(FrameSyncAction::DropFrame));
+
+        let gain = AudioGainState::new(0.75, false);
+        assert!((gain.effective_gain() - 0.75).abs() < 1e-6);
+        gain.set_muted(true);
+        assert_eq!(gain.effective_gain(), 0.0);
+
+        // 2. End-to-end PCM audio feeder test over an encrypted MP4 with 440Hz sine audio track
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            return;
+        }
+        let dir = tempdir().unwrap();
+        let mp4_path = dir.path().join("av_sample.mp4");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=1:size=160x120:rate=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-movflags",
+                "+faststart",
+                "-y",
+            ])
+            .arg(&mp4_path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let (vault, _) = Vault::init(
+            dir.path().join("vault"),
+            b"av-pw",
+            Argon2Params::fast_for_tests(),
+        )
+        .unwrap();
+        let vault = Arc::new(vault);
+        let rec = import_media_file(&vault, &mp4_path, None).unwrap();
+
+        let session = EncryptedVideoSession::open(Arc::clone(&vault), rec.uuid()).unwrap();
+        assert!(session.probe().has_audio, "audio stream should be detected");
+
+        let (_feeder, mut cons) = PcmAudioFeeder::spawn(&session.stream_url(), 0).unwrap();
+        use ringbuf::traits::Consumer;
+        let mut collected = Vec::new();
+        for _ in 0..200 {
+            while let Some(s) = cons.try_pop() {
+                collected.push(s);
+            }
+            if collected.len() >= 4096 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            collected.len() >= 4096,
+            "expected decoded PCM samples from encrypted stream, got {}",
+            collected.len()
+        );
+        assert!(
+            collected.iter().any(|s| s.abs() > 0.01),
+            "expected non-silent 440Hz sine PCM waveform"
+        );
     }
 }

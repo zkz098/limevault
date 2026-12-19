@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Weak};
 use uuid::Uuid;
-use vault_media::{EncryptedVideoSession, VideoFrame, VideoStreamConfig, format_duration_ms};
+use vault_media::{
+    AudioGainState, AudioPlaybackHandle, EncryptedVideoSession, FrameSyncAction, VideoFrame,
+    VideoStreamConfig, format_duration_ms,
+};
 use vault_store::Vault;
 
 use crate::{MainWindow, gallery_model::rgba_to_slint_image};
@@ -20,12 +23,13 @@ struct PlaybackShared {
     playing: Arc<AtomicBool>,
     position_ms: Arc<AtomicU64>,
     duration_ms: Arc<AtomicU64>,
+    gain: Arc<AudioGainState>,
 }
 
-/// Manages live encrypted video playback without writing plaintext to disk.
+/// Manages live encrypted video + audio playback without writing plaintext to disk.
 ///
-/// Uses an ephemeral loopback `EncryptedVideoSession` and wall-clock paced RGBA frame
-/// streaming into Slint's `MainWindow::lightbox_image`.
+/// Uses an ephemeral loopback `EncryptedVideoSession` with Audio Master Clock A/V sync
+/// (when `audio-cpal` is active) and automatic wall-clock fallback for silent videos.
 pub struct VideoPlayerController {
     shared: PlaybackShared,
 }
@@ -40,6 +44,7 @@ impl VideoPlayerController {
                 playing: Arc::new(AtomicBool::new(false)),
                 position_ms: Arc::new(AtomicU64::new(0)),
                 duration_ms: Arc::new(AtomicU64::new(0)),
+                gain: Arc::new(AudioGainState::default()),
             },
         }
     }
@@ -62,6 +67,8 @@ impl VideoPlayerController {
 
         ui.set_lightbox_loading(true);
         ui.set_video_playing(true);
+        ui.set_video_muted(self.shared.gain.is_muted());
+        ui.set_video_volume(self.shared.gain.volume());
         ui.set_video_position_ms(0);
         ui.set_video_duration_ms(known_duration_ms as i32);
         ui.set_video_time_label(format_time_pair(0, known_duration_ms).into());
@@ -100,6 +107,24 @@ impl VideoPlayerController {
         self.spawn_from(ui, pos, false);
     }
 
+    pub fn toggle_mute(&self, ui: &MainWindow) {
+        let next_muted = !self.shared.gain.is_muted();
+        self.shared.gain.set_muted(next_muted);
+        ui.set_video_muted(next_muted);
+        self.restart_if_non_live_gain(ui);
+    }
+
+    pub fn set_volume(&self, ui: &MainWindow, volume: f32) {
+        let clamped = volume.clamp(0.0, 1.0);
+        self.shared.gain.set_volume(clamped);
+        if clamped > 0.0 && self.shared.gain.is_muted() {
+            self.shared.gain.set_muted(false);
+            ui.set_video_muted(false);
+        }
+        ui.set_video_volume(clamped);
+        self.restart_if_non_live_gain(ui);
+    }
+
     pub fn seek_ratio(&self, ui: &MainWindow, ratio: f32) {
         let dur = self.shared.duration_ms.load(Ordering::SeqCst);
         if dur == 0 {
@@ -127,13 +152,21 @@ impl VideoPlayerController {
         self.spawn_from(ui, clamped, !is_playing);
     }
 
-    /// Stop active decoding, kill `ffmpeg`, and shut down the loopback Range server.
+    /// Stop active decoding, kill audio/video streams, and shut down the loopback Range server.
     pub fn stop(&self) {
         self.shared.session_gen.fetch_add(1, Ordering::SeqCst);
         self.shared.stream_gen.fetch_add(1, Ordering::SeqCst);
         self.shared.playing.store(false, Ordering::SeqCst);
         if let Ok(mut guard) = self.shared.session.lock() {
             *guard = None;
+        }
+    }
+
+    fn restart_if_non_live_gain(&self, ui: &MainWindow) {
+        if !AudioPlaybackHandle::supports_live_gain() && self.shared.playing.load(Ordering::SeqCst)
+        {
+            let pos = self.shared.position_ms.load(Ordering::SeqCst);
+            self.spawn_from(ui, pos, false);
         }
     }
 
@@ -234,6 +267,12 @@ fn run_frame_loop(
         return;
     };
 
+    let audio = if single_frame_only {
+        None
+    } else {
+        session.spawn_audio_from(start_ms, Arc::clone(&shared.gain))
+    };
+
     let mut pacing_origin: Option<Instant> = None;
 
     while shared.stream_gen.load(Ordering::SeqCst) == expected_gen {
@@ -244,9 +283,17 @@ fn run_frame_loop(
             break;
         };
 
-        let origin = *pacing_origin.get_or_insert_with(Instant::now);
-        let target_offset = Duration::from_millis(frame.pts_ms.saturating_sub(start_ms));
-        if !sleep_until_interruptible(origin + target_offset, expected_gen, &shared.stream_gen) {
+        if !pace_frame(
+            &audio,
+            frame.pts_ms,
+            start_ms,
+            &mut pacing_origin,
+            expected_gen,
+            &shared.stream_gen,
+        ) {
+            continue;
+        }
+        if shared.stream_gen.load(Ordering::SeqCst) != expected_gen {
             break;
         }
 
@@ -255,6 +302,34 @@ fn run_frame_loop(
             break;
         }
     }
+    drop(audio);
+}
+
+/// Returns `true` if frame should be presented, `false` if frame should be dropped or aborted.
+fn pace_frame(
+    audio: &Option<AudioPlaybackHandle>,
+    frame_pts_ms: u64,
+    start_ms: u64,
+    pacing_origin: &mut Option<Instant>,
+    expected_gen: u64,
+    stream_gen: &AtomicU64,
+) -> bool {
+    if let Some(action) = audio
+        .as_ref()
+        .and_then(|a| a.clock().sync_decision(frame_pts_ms))
+    {
+        return match action {
+            FrameSyncAction::PresentNow => true,
+            FrameSyncAction::DropFrame => false,
+            FrameSyncAction::Wait(wait) => {
+                sleep_until_interruptible(Instant::now() + wait, expected_gen, stream_gen)
+            }
+        };
+    }
+
+    let origin = *pacing_origin.get_or_insert_with(Instant::now);
+    let target_offset = Duration::from_millis(frame_pts_ms.saturating_sub(start_ms));
+    sleep_until_interruptible(origin + target_offset, expected_gen, stream_gen)
 }
 
 fn handle_stream_eof(shared: &PlaybackShared, ui_weak: &Weak<MainWindow>) {

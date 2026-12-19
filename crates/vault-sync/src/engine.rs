@@ -9,7 +9,7 @@ use vault_store::{FileRecord, Vault, encode_hex};
 
 use crate::{
     config::RemoteConfig,
-    crdt::VaultCrdt,
+    crdt::{ConvergedVaultState, LocalVaultState, VaultCrdt},
     crypto_log::{decrypt_log_blob, encrypt_log_blob},
     error::SyncError,
 };
@@ -70,9 +70,9 @@ impl SyncEngine {
         let mut report = SyncReport::default();
 
         // Phase 1: Push local state (upload chunks first, then publish encrypted delta)
-        let local_records = self.vault.list_files()?;
-        if let Some(delta) = crdt.reconcile_local_and_export_delta(&local_records)? {
-            report.uploaded_chunks += self.upload_missing_chunks(&local_records).await?;
+        let local_state = self.collect_local_state()?;
+        if let Some(delta) = crdt.reconcile_local_and_export_delta(&local_state)? {
+            report.uploaded_chunks += self.upload_missing_chunks(&local_state.files).await?;
             self.push_encrypted_delta(&device_id, &delta).await?;
             report.pushed_logs += 1;
         }
@@ -97,7 +97,7 @@ impl SyncEngine {
 
         // Phase 3: Project converged CRDT state onto local encrypted redb + local CAS
         if report.pulled_logs > 0 {
-            let converged = crdt.extract_records()?;
+            let converged = crdt.extract_state()?;
             self.project_converged_state(&converged, &mut report)
                 .await?;
         }
@@ -211,13 +211,32 @@ impl SyncEngine {
         Ok(pending)
     }
 
+    fn collect_local_state(&self) -> Result<LocalVaultState, SyncError> {
+        let files = self.vault.list_files()?;
+        let albums = self
+            .vault
+            .list_albums()?
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect();
+        let album_members = self.vault.all_album_memberships()?;
+        let annotations = self.vault.all_annotations()?;
+        Ok(LocalVaultState {
+            files,
+            albums,
+            album_members,
+            annotations,
+        })
+    }
+
     async fn project_converged_state(
         &self,
-        converged: &std::collections::HashMap<uuid::Uuid, FileRecord>,
+        converged: &ConvergedVaultState,
         report: &mut SyncReport,
     ) -> Result<(), SyncError> {
         // 1. Download any missing chunks referenced by converged records before touching redb
         let missing_chunks: Vec<[u8; 32]> = converged
+            .files
             .values()
             .flat_map(FileRecord::all_chunk_ids)
             .filter(|cid| !self.vault.chunk_store().has_chunk(cid))
@@ -244,23 +263,52 @@ impl SyncEngine {
             .await?;
         report.downloaded_chunks += downloaded.into_iter().sum::<u64>();
 
-        // 2. Upsert active records
-        for rec in converged.values() {
+        // 2. Upsert active files & delete tombstoned files
+        for rec in converged.files.values() {
             if self.vault.upsert_synced_record(rec)? {
                 report.upserted_files += 1;
             }
         }
-
-        // 3. Delete records tombstoned in CRDT (also GCs unreferenced chunks)
-        let local_after = self.vault.list_files()?;
-        for local_rec in local_after {
-            if !converged.contains_key(&local_rec.uuid())
+        for local_rec in self.vault.list_files()? {
+            if !converged.files.contains_key(&local_rec.uuid())
                 && self.vault.delete_file(local_rec.uuid())?
             {
                 report.deleted_files += 1;
             }
         }
 
+        // 3. Project virtual albums, memberships, and per-file annotations (tags/favorites)
+        self.project_organization(converged)?;
+        Ok(())
+    }
+
+    fn project_organization(&self, converged: &ConvergedVaultState) -> Result<(), SyncError> {
+        for album in converged.albums.values() {
+            self.vault.upsert_synced_album(album)?;
+        }
+        for (local_album, _) in self.vault.list_albums()? {
+            if !converged.albums.contains_key(&local_album.uuid()) {
+                self.vault.delete_album(local_album.uuid())?;
+            }
+        }
+
+        let local_members: HashSet<(uuid::Uuid, uuid::Uuid)> =
+            self.vault.all_album_memberships()?.into_iter().collect();
+        for &(aid, fid) in &converged.album_members {
+            if !local_members.contains(&(aid, fid)) {
+                self.vault.add_file_to_album(aid, fid)?;
+            }
+        }
+        for &(aid, fid) in &local_members {
+            if !converged.album_members.contains(&(aid, fid)) {
+                self.vault.remove_file_from_album(aid, fid)?;
+            }
+        }
+
+        for fid in converged.files.keys() {
+            let target_ann = converged.annotations.get(fid).cloned().unwrap_or_default();
+            self.vault.upsert_synced_annotation(*fid, &target_ann)?;
+        }
         Ok(())
     }
 }

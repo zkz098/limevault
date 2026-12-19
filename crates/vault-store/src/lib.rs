@@ -7,7 +7,9 @@ pub mod cas;
 pub mod encrypted_backend;
 pub mod error;
 pub mod model;
+pub mod organize;
 pub mod sync_support;
+pub mod tables;
 pub mod util;
 pub mod vault;
 pub mod verify;
@@ -16,9 +18,10 @@ pub use cas::{CasFileChunkSource, ChunkStore, encode_hex};
 pub use encrypted_backend::EncryptedPageBackend;
 pub use error::StoreError;
 pub use model::{
-    DerivativeInput, EncryptedAssetRef, FileRecord, ImportOptions, MediaMeta, VaultStats,
-    VerifyFailure, VerifyReport,
+    AlbumRecord, DerivativeInput, EncryptedAssetRef, FileAnnotation, FileRecord, ImportOptions,
+    MediaMeta, TagSummary, VaultStats, VerifyFailure, VerifyReport,
 };
+pub use organize::normalize_tag;
 pub use util::guess_mime;
 pub use vault::Vault;
 
@@ -275,5 +278,53 @@ mod tests {
         for cid in &older_chunks {
             assert!(!cas.has_chunk(cid), "derivative or original chunk leaked");
         }
+    }
+
+    #[test]
+    fn virtual_albums_favorites_tags_and_cascade_cleanup() {
+        let dir = tempdir().unwrap();
+        let (vault, _) =
+            Vault::init(dir.path(), b"org-pw", Argon2Params::fast_for_tests()).unwrap();
+
+        let p1 = vault
+            .import_reader("/trip/tokyo.jpg", "image/jpeg", &b"p1"[..])
+            .unwrap();
+        let p2 = vault
+            .import_reader("/trip/kyoto.jpg", "image/jpeg", &b"p2"[..])
+            .unwrap();
+
+        let album = vault.create_album("Japan 2026", "Spring trip").unwrap();
+        assert!(vault.add_file_to_album(album.uuid(), p1.uuid()).unwrap());
+        assert!(vault.add_file_to_album(album.uuid(), p2.uuid()).unwrap());
+        assert_eq!(vault.list_album_file_ids(album.uuid()).unwrap().len(), 2);
+
+        vault.set_favorite(p1.uuid(), true).unwrap();
+        vault.add_tag(p1.uuid(), "Travel").unwrap();
+        vault.add_tag(p1.uuid(), "Night").unwrap();
+        vault.add_tag(p2.uuid(), "travel").unwrap(); // normalized match
+
+        assert_eq!(vault.list_favorite_ids().unwrap(), vec![p1.uuid()]);
+        let both_tags = vault
+            .list_file_ids_with_all_tags(&["Travel".into(), "Night".into()])
+            .unwrap();
+        assert_eq!(both_tags, vec![p1.uuid()]);
+        let travel_files = vault
+            .list_file_ids_with_all_tags(&["TRAVEL".into()])
+            .unwrap();
+        assert_eq!(travel_files.len(), 2);
+
+        // Deleting an album must NOT delete the underlying files
+        assert!(vault.delete_album(album.uuid()).unwrap());
+        assert!(vault.get_file(p1.uuid()).unwrap().is_some());
+
+        // Deleting p1 cascades cleanup of its favorites and tags
+        assert!(vault.delete_file(p1.uuid()).unwrap());
+        assert!(vault.list_favorite_ids().unwrap().is_empty());
+        assert_eq!(
+            vault
+                .list_file_ids_with_all_tags(&["travel".into()])
+                .unwrap(),
+            vec![p2.uuid()]
+        );
     }
 }

@@ -34,9 +34,11 @@ thiserror = "2.0"
 
 # Pure-Rust Media Pipeline
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+cpal = "0.15"
 fast_image_resize = { version = "5.1", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 kamadak-exif = "0.6"
+ringbuf = "0.4"
 thumbhash = "0.1"
 
 # Pure-Rust Cross-Device Sync

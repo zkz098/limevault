@@ -1,11 +1,13 @@
 mod auth_ui;
 mod cache;
 mod gallery_model;
+mod organize_ui;
 mod state;
 mod sync_ui;
 mod video_ui;
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
@@ -21,6 +23,7 @@ use crate::{
     auth_ui::wire_auth_callbacks,
     cache::RgbaCache,
     gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
+    organize_ui::wire_organize_callbacks,
     state::{AppState, register_app_state, trigger_refresh_on_ui},
     sync_ui::wire_sync_callbacks,
     video_ui::VideoPlayerController,
@@ -51,6 +54,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let state = Rc::new(AppState {
         vault: Arc::clone(&vault_slot),
         all_records: RefCell::new(Vec::new()),
+        selected_album: RefCell::new(None),
+        selected_tags: RefCell::new(HashSet::new()),
+        favorites_only: RefCell::new(false),
+        selected_files: RefCell::new(HashSet::new()),
         cache,
         gallery_model,
         generation,
@@ -61,6 +68,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     wire_auth_callbacks(&ui, Arc::clone(&vault_slot));
     wire_sync_callbacks(&ui, vault_slot);
+    wire_organize_callbacks(&ui, Rc::clone(&state));
     wire_gallery_callbacks(&ui, Rc::clone(&state));
     wire_lightbox_callbacks(&ui, state);
 
@@ -198,9 +206,18 @@ fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>) {
         }
         state.cache.clear();
         state.all_records.borrow_mut().clear();
+        *state.selected_album.borrow_mut() = None;
+        state.selected_tags.borrow_mut().clear();
+        *state.favorites_only.borrow_mut() = false;
+        state.selected_files.borrow_mut().clear();
+        state.gallery_model.set_selected(HashSet::new());
+        state.gallery_model.set_favorites(HashSet::new());
         state.gallery_model.set_records(Vec::new());
 
         if let Some(ui) = ui_weak.upgrade() {
+            ui.set_selected_count(0);
+            ui.set_favorites_only(false);
+            ui.set_favorites_count(0);
             ui.set_sync_modal_open(false);
             ui.set_lightbox_open(false);
             ui.set_lightbox_image(Image::default());
@@ -301,9 +318,27 @@ fn wire_video_callbacks(ui: &MainWindow, state: Rc<AppState>) {
     }
     {
         let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
         ui.on_video_skip_ms(move |delta| {
             if let Some(ui) = ui_weak.upgrade() {
-                state.video_player.skip_ms(&ui, delta);
+                state_ref.video_player.skip_ms(&ui, delta);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_video_toggle_mute(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state_ref.video_player.toggle_mute(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_video_set_volume(move |vol| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.video_player.set_volume(&ui, vol);
             }
         });
     }
