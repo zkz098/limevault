@@ -1,0 +1,27 @@
+[package]
+name = "vault-mobile-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "vault_mobile_ffi"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+
+[dependencies]
+tokio.workspace = true
+thiserror.workspace = true
+uniffi.workspace = true
+uuid.workspace = true
+vault-crypto = { path = "../vault-crypto" }
+vault-media = { path = "../vault-media" }
+vault-store = { path = "../vault-store" }
+vault-sync = { path = "../vault-sync" }
+
+[dev-dependencies]
+tempfile.workspace = true

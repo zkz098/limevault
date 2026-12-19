@@ -1,0 +1,273 @@
+package com.privatevault.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import uniffi.vault_mobile_ffi.RemoteSyncConfig
+
+private enum class LockTab { PASSWORD, RECOVERY, CLONE }
+
+@Composable
+fun LockScreen(
+    state: VaultUiState,
+    onCreateVault: (String) -> Unit,
+    onUnlockPassword: (String) -> Unit,
+    onUnlockRecovery: (String) -> Unit,
+    onUnlockBiometric: () -> Unit,
+    onCloneRemote: (String, RemoteSyncConfig) -> Unit,
+) {
+    var activeTab by remember { mutableStateOf(LockTab.PASSWORD) }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var recoveryKey by remember { mutableStateOf("") }
+
+    // WebDAV clone fields
+    var endpoint by remember { mutableStateOf("https://") }
+    var username by remember { mutableStateOf("") }
+    var remotePassword by remember { mutableStateOf("") }
+    var remoteRoot by remember { mutableStateOf("/vault") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Lock,
+            contentDescription = null,
+            modifier = Modifier.size(56.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Private Vault",
+            style = MaterialTheme.typography.headlineMedium,
+        )
+        Text(
+            text = if (state.hasExistingVault) "输入主密码解锁加密保管库" else "创建本地加密保管库或从远端克隆",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (state.pendingShareCount > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "已收到 ${state.pendingShareCount} 个分享文件，解锁后将自动加密入库",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+
+        if (state.hasExistingVault) {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = activeTab == LockTab.PASSWORD,
+                    onClick = { activeTab = LockTab.PASSWORD },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                ) { Text("主密码") }
+                SegmentedButton(
+                    selected = activeTab == LockTab.RECOVERY,
+                    onClick = { activeTab = LockTab.RECOVERY },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                ) { Text("恢复密钥") }
+            }
+        } else {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = activeTab != LockTab.CLONE,
+                    onClick = { activeTab = LockTab.PASSWORD },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                ) { Text("新建保管库") }
+                SegmentedButton(
+                    selected = activeTab == LockTab.CLONE,
+                    onClick = { activeTab = LockTab.CLONE },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                ) { Text("远端克隆") }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        when {
+            !state.hasExistingVault && activeTab == LockTab.CLONE -> {
+                OutlinedTextField(
+                    value = endpoint,
+                    onValueChange = { endpoint = it },
+                    label = { Text("WebDAV 服务器地址") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = remoteRoot,
+                    onValueChange = { remoteRoot = it },
+                    label = { Text("远端目录") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("用户名") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = remotePassword,
+                        onValueChange = { remotePassword = it },
+                        label = { Text("服务密码") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("保管库主密码") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = {
+                        onCloneRemote(
+                            password,
+                            RemoteSyncConfig.WebDav(endpoint, username, remotePassword, remoteRoot),
+                        )
+                    },
+                    enabled = !state.isBusy && password.isNotEmpty() && endpoint.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null)
+                    Spacer(Modifier.size(8.dp))
+                    Text("从远端克隆并解锁")
+                }
+            }
+
+            state.hasExistingVault && activeTab == LockTab.RECOVERY -> {
+                OutlinedTextField(
+                    value = recoveryKey,
+                    onValueChange = { recoveryKey = it },
+                    label = { Text("32 字节 Base32 恢复密钥") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = { onUnlockRecovery(recoveryKey) },
+                    enabled = !state.isBusy && recoveryKey.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("使用恢复密钥解锁")
+                }
+            }
+
+            else -> {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("主密码") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!state.hasExistingVault) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it },
+                        label = { Text("确认主密码") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = {
+                        if (state.hasExistingVault) {
+                            onUnlockPassword(password)
+                        } else if (password == confirmPassword && password.isNotEmpty()) {
+                            onCreateVault(password)
+                        }
+                    },
+                    enabled = !state.isBusy && password.isNotEmpty() &&
+                        (state.hasExistingVault || password == confirmPassword),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (state.hasExistingVault) "解锁" else "创建保管库")
+                }
+
+                if (state.hasExistingVault && state.canBiometricUnlock && state.isBiometricEnrolled) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onUnlockBiometric,
+                        enabled = !state.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Fingerprint, contentDescription = null)
+                        Spacer(Modifier.size(8.dp))
+                        Text("指纹 / 面容解锁")
+                    }
+                }
+            }
+        }
+
+        if (state.isBusy) {
+            Spacer(Modifier.height(16.dp))
+            CircularProgressIndicator()
+        }
+
+        state.errorMessage?.let { err ->
+            Spacer(Modifier.height(12.dp))
+            Text(text = err, color = MaterialTheme.colorScheme.error)
+        }
+
+        if (!state.hasExistingVault && password.isNotEmpty() && confirmPassword.isNotEmpty() && password != confirmPassword) {
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = {}) {
+                Text("两次输入的主密码不一致", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}

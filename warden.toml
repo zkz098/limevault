@@ -6,6 +6,7 @@ roots = [
     "crates/vault-crypto/src",
     "crates/vault-desktop/src",
     "crates/vault-media/src",
+    "crates/vault-mobile-ffi/src",
     "crates/vault-store/src",
     "crates/vault-sync/src",
 ]
@@ -31,7 +32,7 @@ allow = ["crypto", "store"]
 
 [[dag.workspace.layers]]
 name = "apps"
-crates = ["vault-cli", "vault-desktop"]
+crates = ["vault-cli", "vault-desktop", "vault-mobile-ffi"]
 allow = ["crypto", "store", "services"]
 
 [ci_parity]
@@ -98,5 +99,5 @@ features = []
 
 [[gate.test_groups]]
 name = "apps"
-packages = ["vault-cli", "vault-desktop"]
+packages = ["vault-cli", "vault-desktop", "vault-mobile-ffi"]
 features = []

@@ -9,3 +9,9 @@
 /fuzz/target
 /fuzz/corpus
 /fuzz/artifacts
+/android/.gradle
+/android/build
+/android/app/build
+/android/local.properties
+/android/app/src/main/jniLibs/
+/android/app/src/main/java/uniffi/
