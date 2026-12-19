@@ -1,9 +1,9 @@
+import { Theme } from "theme.slint";
 import { LineEdit, ListView } from "std-widgets.slint";
 import { ActionButton, FilterChip, GalleryItem, GalleryRow } from "components.slint";
 import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
 import { SyncModal } from "sync_modal.slint";
-import { Theme } from "theme.slint";
 
 export { GalleryItem, GalleryRow }
 
@@ -50,7 +50,7 @@ export component MainWindow inherits Window {
     in-out property <string> sync-remote-root: "/";
     in-out property <string> sync-error: "";
 
-    // Lightbox state
+    // Lightbox & Video Player state
     in-out property <bool> lightbox-open: false;
     in-out property <int> lightbox-index: -1;
     in-out property <string> lightbox-title: "";
@@ -59,6 +59,11 @@ export component MainWindow inherits Window {
     in-out property <bool> lightbox-loading: false;
     in-out property <bool> lightbox-is-original: false;
     in-out property <bool> lightbox-is-image: true;
+    in-out property <bool> lightbox-is-video: false;
+    in-out property <bool> video-playing: false;
+    in-out property <int> video-position-ms: 0;
+    in-out property <int> video-duration-ms: 0;
+    in-out property <string> video-time-label: "00:00 / 00:00";
     in-out property <float> lightbox-zoom: 1.0;
 
     // Auth callbacks
@@ -79,13 +84,16 @@ export component MainWindow inherits Window {
     callback viewport-width-changed(float);
     callback open-item(int);
 
-    // Lightbox callbacks
+    // Lightbox & Video callbacks
     callback close-lightbox();
     callback lightbox-prev();
     callback lightbox-next();
     callback lightbox-load-original();
     callback lightbox-export();
     callback lightbox-delete();
+    callback video-toggle-play();
+    callback video-seek-ratio(float);
+    callback video-skip-ms(int);
 
     FocusScope {
         width: 100%;
@@ -96,6 +104,10 @@ export component MainWindow inherits Window {
                 if (event.text == Key.Escape) { root.close-lightbox(); return accept; }
                 if (event.text == Key.LeftArrow) { root.lightbox-prev(); return accept; }
                 if (event.text == Key.RightArrow) { root.lightbox-next(); return accept; }
+                if (event.text == " " && root.lightbox-is-video) {
+                    root.video-toggle-play();
+                    return accept;
+                }
                 if (event.text == "+" || event.text == "=") {
                     root.lightbox-zoom = Math.min(4.0, root.lightbox-zoom + 0.25);
                     return accept;
@@ -164,26 +176,10 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             spacing: 6px;
                             alignment: center;
-                            FilterChip {
-                                label: "All";
-                                active: root.media-filter == 0;
-                                clicked => { root.media-filter = 0; root.filter-changed(root.search-query, 0); }
-                            }
-                            FilterChip {
-                                label: "Photos";
-                                active: root.media-filter == 1;
-                                clicked => { root.media-filter = 1; root.filter-changed(root.search-query, 1); }
-                            }
-                            FilterChip {
-                                label: "Videos";
-                                active: root.media-filter == 2;
-                                clicked => { root.media-filter = 2; root.filter-changed(root.search-query, 2); }
-                            }
-                            FilterChip {
-                                label: "Other";
-                                active: root.media-filter == 3;
-                                clicked => { root.media-filter = 3; root.filter-changed(root.search-query, 3); }
-                            }
+                            FilterChip { label: "All"; active: root.media-filter == 0; clicked => { root.media-filter = 0; root.filter-changed(root.search-query, 0); } }
+                            FilterChip { label: "Photos"; active: root.media-filter == 1; clicked => { root.media-filter = 1; root.filter-changed(root.search-query, 1); } }
+                            FilterChip { label: "Videos"; active: root.media-filter == 2; clicked => { root.media-filter = 2; root.filter-changed(root.search-query, 2); } }
+                            FilterChip { label: "Other"; active: root.media-filter == 3; clicked => { root.media-filter = 3; root.filter-changed(root.search-query, 3); } }
                         }
                     }
 
@@ -209,7 +205,7 @@ export component MainWindow inherits Window {
                     alignment: center;
                     spacing: 12px;
                     Text { text: "No encrypted files to display"; color: Theme.ca1a1aa; font-size: 16px; horizontal-alignment: center; }
-                    Text { text: "Click '+ Import' to encrypt photos/files or 'Sync' to pull from a remote vault."; color: Theme.c71717a; font-size: 13px; horizontal-alignment: center; }
+                    Text { text: "Click '+ Import' to encrypt photos/videos or 'Sync' to pull from a remote vault."; color: Theme.c71717a; font-size: 13px; horizontal-alignment: center; }
                 }
 
                 if root.total-filtered-items > 0 : ListView {
@@ -246,14 +242,14 @@ export component MainWindow inherits Window {
                                         background: Theme.c111113;
                                         clip: true;
 
-                                        if item.is-image : Image {
+                                        if item.has-thumb : Image {
                                             width: 100%;
                                             height: 100%;
                                             source: item.thumbnail;
                                             image-fit: cover;
                                         }
 
-                                        if !item.is-image : VerticalLayout {
+                                        if !item.has-thumb : VerticalLayout {
                                             alignment: center;
                                             Text {
                                                 text: item.is-video ? "VIDEO" : "FILE";
@@ -264,7 +260,24 @@ export component MainWindow inherits Window {
                                             }
                                         }
 
-                                        if item.is-image && !item.thumb-loaded : Rectangle {
+                                        if item.is-video : Rectangle {
+                                            x: parent.width - self.width - 8px;
+                                            y: parent.height - self.height - 8px;
+                                            width: 58px;
+                                            height: 20px;
+                                            border-radius: 4px;
+                                            background: Theme.c000000cc;
+                                            Text {
+                                                text: item.duration-label != "" ? item.duration-label : "VIDEO";
+                                                color: #ffffff;
+                                                font-size: 10px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        if item.has-thumb && !item.thumb-loaded : Rectangle {
                                             x: 8px;
                                             y: 8px;
                                             width: 56px;
@@ -396,6 +409,11 @@ export component MainWindow inherits Window {
             loading: root.lightbox-loading;
             is-original: root.lightbox-is-original;
             is-image: root.lightbox-is-image;
+            is-video: root.lightbox-is-video;
+            video-playing: root.video-playing;
+            video-position-ms: root.video-position-ms;
+            video-duration-ms: root.video-duration-ms;
+            video-time-label: root.video-time-label;
             zoom <=> root.lightbox-zoom;
             close => { root.close-lightbox(); }
             prev => { root.lightbox-prev(); }
@@ -403,6 +421,9 @@ export component MainWindow inherits Window {
             load-original => { root.lightbox-load-original(); }
             export-file => { root.lightbox-export(); }
             delete-file => { root.lightbox-delete(); }
+            video-toggle-play => { root.video-toggle-play(); }
+            video-seek-ratio(r) => { root.video-seek-ratio(r); }
+            video-skip-ms(delta) => { root.video-skip-ms(delta); }
         }
     }
 }

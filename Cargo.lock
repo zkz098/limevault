@@ -6348,11 +6348,15 @@ dependencies = [
  "fast_image_resize",
  "image",
  "kamadak-exif",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "thumbhash",
+ "uuid",
  "vault-crypto",
  "vault-store",
+ "zeroize",
 ]
 
 [[package]]

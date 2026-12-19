@@ -36,6 +36,8 @@ impl EncryptedAssetRef {
 pub struct MediaMeta {
     pub width: u32,
     pub height: u32,
+    /// Duration in milliseconds for video/audio files (`None` for still photos).
+    pub duration_ms: Option<u64>,
     /// Compact ~25-byte ThumbHash for instant zero-I/O placeholder rendering.
     pub thumbhash: Option<Vec<u8>>,
     /// Encrypted ~320px thumbnail blob.
@@ -58,6 +60,7 @@ pub struct DerivativeInput {
 pub struct ImportOptions {
     pub captured_at_unix: Option<i64>,
     pub media_dimensions: Option<(u32, u32)>,
+    pub duration_ms: Option<u64>,
     pub thumbhash: Option<Vec<u8>>,
     pub thumbnail: Option<DerivativeInput>,
     pub preview: Option<DerivativeInput>,

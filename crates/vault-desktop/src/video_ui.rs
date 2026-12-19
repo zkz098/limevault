@@ -1,0 +1,314 @@
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use slint::{ComponentHandle, Weak};
+use uuid::Uuid;
+use vault_media::{EncryptedVideoSession, VideoFrame, VideoStreamConfig, format_duration_ms};
+use vault_store::Vault;
+
+use crate::{MainWindow, gallery_model::rgba_to_slint_image};
+
+#[derive(Clone)]
+struct PlaybackShared {
+    session: Arc<Mutex<Option<Arc<EncryptedVideoSession>>>>,
+    session_gen: Arc<AtomicU64>,
+    stream_gen: Arc<AtomicU64>,
+    playing: Arc<AtomicBool>,
+    position_ms: Arc<AtomicU64>,
+    duration_ms: Arc<AtomicU64>,
+}
+
+/// Manages live encrypted video playback without writing plaintext to disk.
+///
+/// Uses an ephemeral loopback `EncryptedVideoSession` and wall-clock paced RGBA frame
+/// streaming into Slint's `MainWindow::lightbox_image`.
+pub struct VideoPlayerController {
+    shared: PlaybackShared,
+}
+
+impl VideoPlayerController {
+    pub fn new() -> Self {
+        Self {
+            shared: PlaybackShared {
+                session: Arc::new(Mutex::new(None)),
+                session_gen: Arc::new(AtomicU64::new(0)),
+                stream_gen: Arc::new(AtomicU64::new(0)),
+                playing: Arc::new(AtomicBool::new(false)),
+                position_ms: Arc::new(AtomicU64::new(0)),
+                duration_ms: Arc::new(AtomicU64::new(0)),
+            },
+        }
+    }
+
+    /// Open an encrypted video and immediately begin streaming from 0ms.
+    pub fn open_video(
+        &self,
+        ui: &MainWindow,
+        vault: Arc<Vault>,
+        file_id: Uuid,
+        known_duration_ms: u64,
+    ) {
+        self.stop();
+        let cur_session = self.shared.session_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.shared.position_ms.store(0, Ordering::SeqCst);
+        self.shared
+            .duration_ms
+            .store(known_duration_ms, Ordering::SeqCst);
+        self.shared.playing.store(true, Ordering::SeqCst);
+
+        ui.set_lightbox_loading(true);
+        ui.set_video_playing(true);
+        ui.set_video_position_ms(0);
+        ui.set_video_duration_ms(known_duration_ms as i32);
+        ui.set_video_time_label(format_time_pair(0, known_duration_ms).into());
+
+        let shared = self.shared.clone();
+        let ui_weak = ui.as_weak();
+
+        thread::spawn(move || {
+            open_and_start_session(
+                shared,
+                cur_session,
+                vault,
+                file_id,
+                known_duration_ms,
+                ui_weak,
+            );
+        });
+    }
+
+    pub fn toggle_play(&self, ui: &MainWindow) {
+        if self.shared.playing.load(Ordering::SeqCst) {
+            self.shared.playing.store(false, Ordering::SeqCst);
+            self.shared.stream_gen.fetch_add(1, Ordering::SeqCst);
+            ui.set_video_playing(false);
+            ui.set_lightbox_loading(false);
+            return;
+        }
+
+        let dur = self.shared.duration_ms.load(Ordering::SeqCst);
+        let mut pos = self.shared.position_ms.load(Ordering::SeqCst);
+        if dur > 0 && pos + 200 >= dur {
+            pos = 0;
+        }
+        self.shared.playing.store(true, Ordering::SeqCst);
+        ui.set_video_playing(true);
+        self.spawn_from(ui, pos, false);
+    }
+
+    pub fn seek_ratio(&self, ui: &MainWindow, ratio: f32) {
+        let dur = self.shared.duration_ms.load(Ordering::SeqCst);
+        if dur == 0 {
+            return;
+        }
+        let target = ((dur as f64) * (ratio.clamp(0.0, 1.0) as f64)).round() as u64;
+        self.seek_to_ms(ui, target);
+    }
+
+    pub fn skip_ms(&self, ui: &MainWindow, delta_ms: i32) {
+        let cur = self.shared.position_ms.load(Ordering::SeqCst) as i64;
+        let dur = self.shared.duration_ms.load(Ordering::SeqCst) as i64;
+        let target = (cur + delta_ms as i64).clamp(0, dur.max(0)) as u64;
+        self.seek_to_ms(ui, target);
+    }
+
+    pub fn seek_to_ms(&self, ui: &MainWindow, target_ms: u64) {
+        let dur = self.shared.duration_ms.load(Ordering::SeqCst);
+        let clamped = target_ms.min(dur);
+        self.shared.position_ms.store(clamped, Ordering::SeqCst);
+        ui.set_video_position_ms(clamped as i32);
+        ui.set_video_time_label(format_time_pair(clamped, dur).into());
+
+        let is_playing = self.shared.playing.load(Ordering::SeqCst);
+        self.spawn_from(ui, clamped, !is_playing);
+    }
+
+    /// Stop active decoding, kill `ffmpeg`, and shut down the loopback Range server.
+    pub fn stop(&self) {
+        self.shared.session_gen.fetch_add(1, Ordering::SeqCst);
+        self.shared.stream_gen.fetch_add(1, Ordering::SeqCst);
+        self.shared.playing.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.shared.session.lock() {
+            *guard = None;
+        }
+    }
+
+    fn spawn_from(&self, ui: &MainWindow, start_ms: u64, single_frame_only: bool) {
+        let Some(sess) = self.shared.session.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+        let expected_gen = self.shared.stream_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let shared = self.shared.clone();
+        let ui_weak = ui.as_weak();
+
+        ui.set_lightbox_loading(true);
+        thread::spawn(move || {
+            run_frame_loop(
+                sess,
+                start_ms,
+                single_frame_only,
+                expected_gen,
+                shared,
+                ui_weak,
+            );
+        });
+    }
+}
+
+fn open_and_start_session(
+    shared: PlaybackShared,
+    cur_session: u64,
+    vault: Arc<Vault>,
+    file_id: Uuid,
+    known_duration_ms: u64,
+    ui_weak: Weak<MainWindow>,
+) {
+    let opened = EncryptedVideoSession::open(vault, file_id);
+    if shared.session_gen.load(Ordering::SeqCst) != cur_session {
+        return;
+    }
+
+    let sess = match opened {
+        Ok(s) => s,
+        Err(err) => {
+            notify_open_error(&shared, ui_weak, err.to_string());
+            return;
+        }
+    };
+
+    let probed = sess.probe().duration_ms;
+    let dur = if probed > 0 {
+        probed
+    } else {
+        known_duration_ms
+    };
+    shared.duration_ms.store(dur, Ordering::SeqCst);
+
+    let arc_sess = Arc::new(sess);
+    if let Ok(mut guard) = shared.session.lock() {
+        *guard = Some(Arc::clone(&arc_sess));
+    }
+
+    let ui_dur = ui_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui_dur.upgrade() {
+            ui.set_video_duration_ms(dur as i32);
+            ui.set_video_time_label(format_time_pair(0, dur).into());
+        }
+    });
+
+    let expected_gen = shared.stream_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    run_frame_loop(arc_sess, 0, false, expected_gen, shared, ui_weak);
+}
+
+fn notify_open_error(shared: &PlaybackShared, ui_weak: Weak<MainWindow>, err: String) {
+    shared.playing.store(false, Ordering::SeqCst);
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_lightbox_loading(false);
+            ui.set_video_playing(false);
+            ui.set_status_text(format!("Video playback error: {err}").into());
+        }
+    });
+}
+
+fn run_frame_loop(
+    session: Arc<EncryptedVideoSession>,
+    start_ms: u64,
+    single_frame_only: bool,
+    expected_gen: u64,
+    shared: PlaybackShared,
+    ui_weak: Weak<MainWindow>,
+) {
+    let Ok(mut reader) = session.spawn_stream_from(start_ms, VideoStreamConfig::default()) else {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_lightbox_loading(false);
+                ui.set_video_playing(false);
+            }
+        });
+        return;
+    };
+
+    let mut pacing_origin: Option<Instant> = None;
+
+    while shared.stream_gen.load(Ordering::SeqCst) == expected_gen {
+        let Some(frame) = reader.next_frame() else {
+            if !single_frame_only && shared.stream_gen.load(Ordering::SeqCst) == expected_gen {
+                handle_stream_eof(&shared, &ui_weak);
+            }
+            break;
+        };
+
+        let origin = *pacing_origin.get_or_insert_with(Instant::now);
+        let target_offset = Duration::from_millis(frame.pts_ms.saturating_sub(start_ms));
+        if !sleep_until_interruptible(origin + target_offset, expected_gen, &shared.stream_gen) {
+            break;
+        }
+
+        push_frame_to_ui(frame, &shared, &ui_weak);
+        if single_frame_only {
+            break;
+        }
+    }
+}
+
+fn handle_stream_eof(shared: &PlaybackShared, ui_weak: &Weak<MainWindow>) {
+    shared.playing.store(false, Ordering::SeqCst);
+    let dur = shared.duration_ms.load(Ordering::SeqCst);
+    shared.position_ms.store(dur, Ordering::SeqCst);
+    let ui_end = ui_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui_end.upgrade() {
+            ui.set_video_playing(false);
+            ui.set_lightbox_loading(false);
+            ui.set_video_position_ms(dur as i32);
+            ui.set_video_time_label(format_time_pair(dur, dur).into());
+        }
+    });
+}
+
+fn push_frame_to_ui(frame: VideoFrame, shared: &PlaybackShared, ui_weak: &Weak<MainWindow>) {
+    let pts = frame.pts_ms;
+    let dur = shared.duration_ms.load(Ordering::SeqCst);
+    shared.position_ms.store(pts, Ordering::SeqCst);
+
+    let rgba = Arc::new(frame.rgba);
+    let ui_frame = ui_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui_frame.upgrade() {
+            if ui.get_lightbox_open() && ui.get_lightbox_is_video() {
+                ui.set_lightbox_image(rgba_to_slint_image(&rgba));
+                ui.set_lightbox_loading(false);
+                ui.set_video_position_ms(pts as i32);
+                ui.set_video_time_label(format_time_pair(pts, dur).into());
+            }
+        }
+    });
+}
+
+fn sleep_until_interruptible(deadline: Instant, expected_gen: u64, stream_gen: &AtomicU64) -> bool {
+    loop {
+        if stream_gen.load(Ordering::SeqCst) != expected_gen {
+            return false;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        thread::sleep(remaining.min(Duration::from_millis(12)));
+    }
+}
+
+fn format_time_pair(pos_ms: u64, dur_ms: u64) -> String {
+    format!(
+        "{} / {}",
+        format_duration_ms(pos_ms),
+        format_duration_ms(dur_ms)
+    )
+}

@@ -215,6 +215,7 @@ mod tests {
                 ImportOptions {
                     captured_at_unix: Some(1_700_000_000),
                     media_dimensions: Some((4000, 3000)),
+                    duration_ms: None,
                     thumbhash: Some(vec![1, 2, 3, 4]),
                     thumbnail: Some(DerivativeInput {
                         mime_type: "image/jpeg".into(),

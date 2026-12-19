@@ -182,6 +182,7 @@ impl Vault {
         };
 
         let media = if options.media_dimensions.is_some()
+            || options.duration_ms.is_some()
             || options.thumbhash.is_some()
             || thumbnail.is_some()
             || preview.is_some()
@@ -190,6 +191,7 @@ impl Vault {
             Some(MediaMeta {
                 width,
                 height,
+                duration_ms: options.duration_ms,
                 thumbhash: options.thumbhash,
                 thumbnail,
                 preview,

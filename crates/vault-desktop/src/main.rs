@@ -3,6 +3,7 @@ mod cache;
 mod gallery_model;
 mod state;
 mod sync_ui;
+mod video_ui;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,6 +23,7 @@ use crate::{
     gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
     state::{AppState, register_app_state, trigger_refresh_on_ui},
     sync_ui::wire_sync_callbacks,
+    video_ui::VideoPlayerController,
 };
 
 slint::include_modules!();
@@ -53,6 +55,7 @@ fn main() -> Result<(), slint::PlatformError> {
         gallery_model,
         generation,
         lightbox_request_id: Arc::new(AtomicU64::new(0)),
+        video_player: VideoPlayerController::new(),
     });
     register_app_state(&state);
 
@@ -187,6 +190,7 @@ fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
 fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>) {
     let ui_weak = ui.as_weak();
     ui.on_lock_vault(move || {
+        state.video_player.stop();
         state.generation.fetch_add(1, Ordering::SeqCst);
         state.lightbox_request_id.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = state.vault.lock() {
@@ -223,10 +227,12 @@ fn wire_lightbox_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         let ui_weak = ui.as_weak();
         let state_ref = Rc::clone(&state);
         ui.on_close_lightbox(move || {
+            state_ref.video_player.stop();
             state_ref.lightbox_request_id.fetch_add(1, Ordering::SeqCst);
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_lightbox_open(false);
                 ui.set_lightbox_image(Image::default());
+                ui.set_video_playing(false);
             }
         });
     }
@@ -269,8 +275,38 @@ fn wire_lightbox_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         });
     }
 
+    wire_video_callbacks(ui, Rc::clone(&state));
     wire_lightbox_export(ui, Rc::clone(&state));
     wire_lightbox_delete(ui, state);
+}
+
+fn wire_video_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_video_toggle_play(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state_ref.video_player.toggle_play(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_video_seek_ratio(move |ratio| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state_ref.video_player.seek_ratio(&ui, ratio);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_video_skip_ms(move |delta| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.video_player.skip_ms(&ui, delta);
+            }
+        });
+    }
 }
 
 fn wire_lightbox_export(ui: &MainWindow, state: Rc<AppState>) {
@@ -337,6 +373,7 @@ fn wire_lightbox_delete(ui: &MainWindow, state: Rc<AppState>) {
 
         match vault.delete_file(rec.uuid()) {
             Ok(_) => {
+                state.video_player.stop();
                 ui.set_lightbox_open(false);
                 ui.set_lightbox_image(Image::default());
                 ui.set_status_text(format!("Deleted {} and freed chunks", rec.name).into());

@@ -13,6 +13,7 @@ use crate::{
     MainWindow,
     cache::{CacheKey, ImageTier, RgbaCache},
     gallery_model::{GalleryRowModel, format_bytes, format_timestamp, rgba_to_slint_image},
+    video_ui::VideoPlayerController,
 };
 
 pub struct AppState {
@@ -22,6 +23,7 @@ pub struct AppState {
     pub gallery_model: Rc<GalleryRowModel>,
     pub generation: Arc<AtomicU64>,
     pub lightbox_request_id: Arc<AtomicU64>,
+    pub video_player: VideoPlayerController,
 }
 
 impl AppState {
@@ -74,7 +76,18 @@ impl AppState {
         let Some(rec) = self.gallery_model.record_at(index as usize) else {
             return;
         };
+        self.video_player.stop();
         configure_lightbox_header(ui, &rec, index);
+
+        if rec.is_video() {
+            ui.set_lightbox_image(self.immediate_placeholder(&rec));
+            ui.set_lightbox_is_original(true);
+            if let Some(vault) = self.vault.lock().ok().and_then(|g| g.clone()) {
+                let dur_ms = rec.media.as_ref().and_then(|m| m.duration_ms).unwrap_or(0);
+                self.video_player.open_video(ui, vault, rec.uuid(), dur_ms);
+            }
+            return;
+        }
 
         if !rec.is_image() {
             ui.set_lightbox_image(Image::default());
@@ -226,6 +239,10 @@ fn configure_lightbox_header(ui: &MainWindow, rec: &FileRecord, index: i32) {
     ui.set_lightbox_index(index);
     ui.set_lightbox_title(rec.name.clone().into());
     ui.set_lightbox_is_image(rec.is_image());
+    ui.set_lightbox_is_video(rec.is_video());
+    ui.set_video_playing(false);
+    ui.set_video_position_ms(0);
+    ui.set_video_duration_ms(0);
     ui.set_lightbox_zoom(1.0);
 
     let dims = rec

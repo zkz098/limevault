@@ -11,7 +11,9 @@ use slint::{
     Image, Model, ModelNotify, ModelRc, ModelTracker, Rgba8Pixel, SharedPixelBuffer, VecModel,
 };
 use uuid::Uuid;
-use vault_media::{RgbaImageBuf, decode_rgba_for_display, decode_thumbhash_rgba};
+use vault_media::{
+    RgbaImageBuf, decode_rgba_for_display, decode_thumbhash_rgba, format_duration_ms,
+};
 use vault_store::{FileRecord, Vault};
 
 use crate::{
@@ -262,8 +264,19 @@ impl Model for GalleryRowModel {
             let file_id = rec.uuid();
             let is_image = rec.is_image();
             let is_video = rec.is_video();
+            let has_thumb = is_image
+                || rec
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.thumbnail.is_some() || m.thumbhash.is_some());
+            let duration_label = rec
+                .media
+                .as_ref()
+                .and_then(|m| m.duration_ms)
+                .map(format_duration_ms)
+                .unwrap_or_default();
 
-            let (thumbnail, thumb_loaded) = if is_image {
+            let (thumbnail, thumb_loaded) = if has_thumb {
                 if let Some(cached) = self.cache.get(CacheKey {
                     file_id,
                     tier: ImageTier::Thumbnail,
@@ -289,8 +302,10 @@ impl Model for GalleryRowModel {
                 file_id: file_id.to_string().into(),
                 name: rec.name.clone().into(),
                 meta_label: format_tile_meta(rec).into(),
+                duration_label: duration_label.into(),
                 is_image,
                 is_video,
+                has_thumb,
                 thumbnail,
                 thumb_loaded,
             });
