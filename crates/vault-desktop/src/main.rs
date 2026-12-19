@@ -3,6 +3,7 @@
 mod auth_ui;
 mod cache;
 mod gallery_model;
+mod i18n;
 mod organize_ui;
 mod state;
 mod sync_ui;
@@ -25,6 +26,7 @@ use crate::{
     auth_ui::wire_auth_callbacks,
     cache::RgbaCache,
     gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
+    i18n::{Language, apply_translation, tr, tr_fmt},
     organize_ui::wire_organize_callbacks,
     state::{AppState, register_app_state, trigger_refresh_on_ui},
     sync_ui::wire_sync_callbacks,
@@ -38,6 +40,11 @@ const IMAGE_CACHE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
+    let initial_lang = Language::detect_system();
+    apply_translation(initial_lang);
+    ui.set_language_index(initial_lang.to_index());
+    ui.set_status_text(tr("Ready").into());
+
     if let Some(arg_path) = std::env::args().nth(1) {
         ui.set_vault_path(arg_path.into());
     }
@@ -68,6 +75,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     register_app_state(&state);
 
+    wire_language_callback(&ui, Rc::clone(&state));
     wire_auth_callbacks(&ui, Arc::clone(&vault_slot));
     wire_sync_callbacks(&ui, vault_slot);
     wire_organize_callbacks(&ui, Rc::clone(&state));
@@ -75,6 +83,21 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_lightbox_callbacks(&ui, state);
 
     ui.run()
+}
+
+fn wire_language_callback(ui: &MainWindow, state: Rc<AppState>) {
+    let ui_weak = ui.as_weak();
+    ui.on_select_language(move |idx| {
+        let lang = Language::from_index(idx);
+        apply_translation(lang);
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_language_index(lang.to_index());
+            ui.set_status_text(tr("Ready").into());
+            if ui.get_is_unlocked() {
+                state.refresh_from_vault(&ui);
+            }
+        }
+    });
 }
 
 fn wire_gallery_callbacks(ui: &MainWindow, state: Rc<AppState>) {
@@ -110,7 +133,7 @@ fn wire_import_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
             return;
         };
         let Some(paths) = rfd::FileDialog::new()
-            .set_title("Import Files into Private Vault")
+            .set_title(tr("Import Files into Private Vault"))
             .pick_files()
         else {
             return;
@@ -121,7 +144,7 @@ fn wire_import_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
 
         let total = paths.len();
         ui.set_busy(true);
-        ui.set_status_text(format!("Encrypting & importing 0/{total} files...").into());
+        ui.set_status_text(tr_fmt("Encrypting & importing {}/{} files...", &[&0, &total]).into());
         let ui_weak_inner = ui.as_weak();
 
         rayon::spawn(move || {
@@ -137,7 +160,8 @@ fn wire_import_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_prog.upgrade() {
                         ui.set_status_text(
-                            format!("Encrypting & importing {done}/{total} files...").into(),
+                            tr_fmt("Encrypting & importing {}/{} files...", &[&done, &total])
+                                .into(),
                         );
                     }
                 });
@@ -147,7 +171,7 @@ fn wire_import_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
                 if let Some(ui) = ui_weak_inner.upgrade() {
                     ui.set_busy(false);
                     ui.set_status_text(
-                        format!("Imported {ok_count} files ({err_count} failed)").into(),
+                        tr_fmt("Imported {} files ({} failed)", &[&ok_count, &err_count]).into(),
                     );
                     trigger_refresh_on_ui(&ui);
                 }
@@ -164,7 +188,7 @@ fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
             return;
         };
         ui.set_busy(true);
-        ui.set_status_text("Verifying all encrypted chunks & BLAKE3 digests...".into());
+        ui.set_status_text(tr("Verifying all encrypted chunks & BLAKE3 digests...").into());
         let ui_weak_inner = ui.as_weak();
 
         rayon::spawn(move || {
@@ -176,21 +200,23 @@ fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
                 ui.set_busy(false);
                 match res {
                     Ok(report) if report.is_ok() => ui.set_status_text(
-                        format!(
+                        tr_fmt(
                             "Integrity OK: {} files ({} encrypted chunks verified)",
-                            report.files_checked, report.chunks_checked
+                            &[&report.files_checked, &report.chunks_checked],
                         )
                         .into(),
                     ),
-                    Ok(report) => ui.set_status_text(
-                        format!(
-                            "Integrity FAILED: {} corrupted file(s) out of {}",
-                            report.failures.len(),
-                            report.files_checked
-                        )
-                        .into(),
-                    ),
-                    Err(e) => ui.set_status_text(format!("Verification error: {e}").into()),
+                    Ok(report) => {
+                        let failed = report.failures.len();
+                        ui.set_status_text(
+                            tr_fmt(
+                                "Integrity FAILED: {} corrupted file(s) out of {}",
+                                &[&failed, &report.files_checked],
+                            )
+                            .into(),
+                        );
+                    }
+                    Err(e) => ui.set_status_text(tr_fmt("Verification error: {}", &[&e]).into()),
                 }
             });
         });
@@ -225,7 +251,7 @@ fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>) {
             ui.set_lightbox_image(Image::default());
             ui.set_total_filtered_items(0);
             ui.set_stats_summary("".into());
-            ui.set_status_text("Vault locked — keys zeroized from memory".into());
+            ui.set_status_text(tr("Vault locked — keys zeroized from memory").into());
             ui.set_is_unlocked(false);
         }
     });
@@ -361,7 +387,7 @@ fn wire_lightbox_export(ui: &MainWindow, state: Rc<AppState>) {
             return;
         };
         let Some(dest) = rfd::FileDialog::new()
-            .set_title("Export Decrypted File")
+            .set_title(tr("Export Decrypted File"))
             .set_file_name(&rec.name)
             .save_file()
         else {
@@ -370,22 +396,25 @@ fn wire_lightbox_export(ui: &MainWindow, state: Rc<AppState>) {
 
         let file_id: Uuid = rec.uuid();
         let ui_weak_inner = ui.as_weak();
-        ui.set_status_text(format!("Decrypting and exporting {}...", rec.name).into());
+        ui.set_status_text(tr_fmt("Decrypting and exporting {}...", &[&rec.name]).into());
 
         rayon::spawn(move || {
             let res = vault.export_file(file_id, &dest);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak_inner.upgrade() {
                     match res {
-                        Ok(n) => ui.set_status_text(
-                            format!(
-                                "Exported {} ({}, BLAKE3 verified)",
-                                dest.display(),
-                                format_bytes(n)
-                            )
-                            .into(),
-                        ),
-                        Err(e) => ui.set_status_text(format!("Export failed: {e}").into()),
+                        Ok(n) => {
+                            let dest_str = dest.display().to_string();
+                            let size_str = format_bytes(n);
+                            ui.set_status_text(
+                                tr_fmt(
+                                    "Exported {} ({}, BLAKE3 verified)",
+                                    &[&dest_str, &size_str],
+                                )
+                                .into(),
+                            );
+                        }
+                        Err(e) => ui.set_status_text(tr_fmt("Export failed: {}", &[&e]).into()),
                     }
                 }
             });
@@ -413,10 +442,10 @@ fn wire_lightbox_delete(ui: &MainWindow, state: Rc<AppState>) {
                 state.video_player.stop();
                 ui.set_lightbox_open(false);
                 ui.set_lightbox_image(Image::default());
-                ui.set_status_text(format!("Deleted {} and freed chunks", rec.name).into());
+                ui.set_status_text(tr_fmt("Deleted {} and freed chunks", &[&rec.name]).into());
                 state.refresh_from_vault(&ui);
             }
-            Err(e) => ui.set_status_text(format!("Delete failed: {e}").into()),
+            Err(e) => ui.set_status_text(tr_fmt("Delete failed: {}", &[&e]).into()),
         }
     });
 }

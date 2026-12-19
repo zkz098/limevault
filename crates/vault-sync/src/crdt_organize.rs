@@ -242,10 +242,10 @@ pub fn extract_album_members(doc: &LoroDoc) -> Result<HashSet<(Uuid, Uuid)>, Syn
         return Ok(out);
     };
     for (key, value) in entries.iter() {
-        if matches!(value, LoroValue::Bool(true)) {
-            if let Some((aid, fid)) = parse_member_key(key) {
-                out.insert((aid, fid));
-            }
+        if matches!(value, LoroValue::Bool(true))
+            && let Some((aid, fid)) = parse_member_key(key)
+        {
+            out.insert((aid, fid));
         }
     }
     Ok(out)

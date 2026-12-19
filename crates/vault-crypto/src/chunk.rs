@@ -180,10 +180,10 @@ impl<S: ChunkSource> EncryptedChunkStream<S> {
     fn get_or_load_chunk(&mut self, chunk_index: u64) -> Result<&[u8], CryptoError> {
         if let Some(pos_in_cache) = self.cache.iter().position(|c| c.index == chunk_index) {
             // Move to back (most recently used)
-            if pos_in_cache + 1 != self.cache.len() {
-                if let Some(entry) = self.cache.remove(pos_in_cache) {
-                    self.cache.push_back(entry);
-                }
+            if pos_in_cache + 1 != self.cache.len()
+                && let Some(entry) = self.cache.remove(pos_in_cache)
+            {
+                self.cache.push_back(entry);
             }
             return Ok(&self.cache.back().expect("cache non-empty").plaintext);
         }

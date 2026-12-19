@@ -1,44 +1,13 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { LineEdit, ScrollView } from "std-widgets.slint";
-import { ActionButton, AlbumEntry, FilterChip, TagEntry } from "components.slint";
-
-component SidebarNavRow inherits Rectangle {
-    in property <string> label;
-    in property <int> badge: -1;
-    in property <bool> active: false;
-    callback clicked();
-
-    height: 32px;
-    border-radius: 6px;
-    background: active ? Theme.c2563eb : (nav-touch.has-hover ? Theme.c27272a : transparent);
-
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        alignment: space-between;
-
-        Text {
-            text: root.label;
-            color: active ? #ffffff : Theme.cd4d4d8;
-            font-size: 12px;
-            font-weight: active ? 600 : 400;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-
-        if root.badge >= 0 : Text {
-            text: root.badge;
-            color: active ? Theme.ce4e4e7 : Theme.c71717a;
-            font-size: 11px;
-            vertical-alignment: center;
-        }
-    }
-
-    nav-touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
+import {
+    AppearanceControls,
+    CustomTextInput,
+    FilterPill,
+    PrimaryButton,
+    SidebarNavItem,
+} from "controls.slint";
+import { AlbumEntry, TagEntry } from "types.slint";
 
 export component Sidebar inherits Rectangle {
     in property <int> media-filter: 0;
@@ -46,153 +15,227 @@ export component Sidebar inherits Rectangle {
     in property <int> favorites-count: 0;
     in property <[AlbumEntry]> albums: [];
     in property <[TagEntry]> tags: [];
+    in property <int> language-index: 0;
     in-out property <string> new-album-name: "";
 
-    callback select-library-filter(int, bool); // (media_filter, favorites_only)
+    callback select-library-filter(int, bool);
     callback select-album(string);
     callback create-album(string);
     callback delete-album(string);
     callback toggle-tag-filter(string);
     callback clear-tag-filters();
+    callback select-language(int);
 
-    width: 224px;
-    background: Theme.c111113;
-    border-width: 1px;
-    border-color: Theme.c27272a;
+    width: 236px;
+    background: Theme.bg_sidebar;
 
-    ScrollView {
+    // Right hairline divider
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        height: 100%;
+        background: Theme.border_subtle;
+    }
+
+    VerticalLayout {
         width: 100%;
         height: 100%;
 
-        VerticalLayout {
-            padding: 12px;
-            spacing: 14px;
-            alignment: start;
+        // Brand Header (limedl style)
+        Rectangle {
+            height: 58px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 14px;
+                spacing: 10px;
+                alignment: start;
 
-            // Library section
-            VerticalLayout {
-                spacing: 4px;
-                Text { text: "LIBRARY"; color: Theme.c71717a; font-size: 10px; font-weight: 700; }
-                SidebarNavRow {
-                    label: "All Files";
-                    active: !root.favorites-only && root.media-filter == 0;
-                    clicked => { root.select-library-filter(0, false); }
-                }
-                SidebarNavRow {
-                    label: "Photos";
-                    active: !root.favorites-only && root.media-filter == 1;
-                    clicked => { root.select-library-filter(1, false); }
-                }
-                SidebarNavRow {
-                    label: "Videos";
-                    active: !root.favorites-only && root.media-filter == 2;
-                    clicked => { root.select-library-filter(2, false); }
-                }
-                SidebarNavRow {
-                    label: "Other Files";
-                    active: !root.favorites-only && root.media-filter == 3;
-                    clicked => { root.select-library-filter(3, false); }
-                }
-                SidebarNavRow {
-                    label: "★ Favorites";
-                    badge: root.favorites-count;
-                    active: root.favorites-only;
-                    clicked => { root.select-library-filter(0, true); }
-                }
-            }
-
-            // Virtual Albums section
-            VerticalLayout {
-                spacing: 6px;
-                Text { text: "VIRTUAL ALBUMS"; color: Theme.c71717a; font-size: 10px; font-weight: 700; }
-
-                HorizontalLayout {
-                    spacing: 4px;
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        placeholder-text: "New album...";
-                        text <=> root.new-album-name;
-                        accepted => {
-                            if (root.new-album-name != "") {
-                                root.create-album(root.new-album-name);
-                                root.new-album-name = "";
-                            }
-                        }
-                    }
-                    ActionButton {
-                        label: "+";
-                        primary: true;
-                        clicked => {
-                            if (root.new-album-name != "") {
-                                root.create-album(root.new-album-name);
-                                root.new-album-name = "";
-                            }
-                        }
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("assets/logo.svg");
+                        width: 30px;
+                        height: 30px;
+                        image-fit: contain;
                     }
                 }
-
-                for alb in root.albums : HorizontalLayout {
-                    spacing: 4px;
-                    SidebarNavRow {
-                        horizontal-stretch: 1;
-                        label: alb.name;
-                        badge: alb.count;
-                        active: alb.active;
-                        clicked => { root.select-album(alb.album-id); }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    Text {
+                        text: @tr("Private Vault");
+                        color: Theme.text_primary;
+                        font-size: 15px;
+                        font-weight: 700;
                     }
-                    Rectangle {
-                        width: 24px;
-                        height: 32px;
-                        border-radius: 6px;
-                        background: del-touch.has-hover ? Theme.c991b1b : transparent;
-                        Text {
-                            text: "×";
-                            color: del-touch.has-hover ? #ffffff : Theme.c71717a;
-                            font-size: 13px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        del-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.delete-album(alb.album-id); }
-                        }
+                    Text {
+                        text: @tr("Encrypted Edition");
+                        color: Theme.accent_primary;
+                        font-size: 10px;
+                        font-weight: 600;
                     }
                 }
             }
+        }
 
-            // Tags section
+        Rectangle { height: 1px; background: Theme.border_subtle; }
+
+        // Scrollable Library / Albums / Tags
+        ScrollView {
+            vertical-stretch: 1;
+            width: 100%;
+
             VerticalLayout {
-                spacing: 6px;
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text { text: "TAGS (AND)"; color: Theme.c71717a; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-                    if root.tags.length > 0 : Rectangle {
-                        width: 44px;
-                        height: 18px;
-                        Text {
-                            text: "Clear";
-                            color: Theme.c60a5fa;
-                            font-size: 10px;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
+                padding: 12px;
+                spacing: 16px;
+                alignment: start;
+
+                // Library Section
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: @tr("LIBRARY"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/grid.svg");
+                        label: @tr("All Files");
+                        active: !root.favorites-only && root.media-filter == 0;
+                        clicked => { root.select-library-filter(0, false); }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/image.svg");
+                        label: @tr("Photos");
+                        active: !root.favorites-only && root.media-filter == 1;
+                        clicked => { root.select-library-filter(1, false); }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/video.svg");
+                        label: @tr("Videos");
+                        active: !root.favorites-only && root.media-filter == 2;
+                        clicked => { root.select-library-filter(2, false); }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/file.svg");
+                        label: @tr("Other Files");
+                        active: !root.favorites-only && root.media-filter == 3;
+                        clicked => { root.select-library-filter(3, false); }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/star.svg");
+                        label: @tr("Favorites");
+                        badge: root.favorites-count;
+                        active: root.favorites-only;
+                        clicked => { root.select-library-filter(0, true); }
+                    }
+                }
+
+                // Virtual Albums Section
+                VerticalLayout {
+                    spacing: 6px;
+                    Text { text: @tr("VIRTUAL ALBUMS"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        CustomTextInput {
+                            input-height: 30px;
+                            placeholder: @tr("New album...");
+                            text <=> root.new-album-name;
+                            accepted => {
+                                if (root.new-album-name != "") {
+                                    root.create-album(root.new-album-name);
+                                    root.new-album-name = "";
+                                }
+                            }
                         }
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.clear-tag-filters(); }
+                        PrimaryButton {
+                            icon: @image-url("assets/icons/plus.svg");
+                            clicked => {
+                                if (root.new-album-name != "") {
+                                    root.create-album(root.new-album-name);
+                                    root.new-album-name = "";
+                                }
+                            }
+                        }
+                    }
+
+                    for alb in root.albums : HorizontalLayout {
+                        spacing: 4px;
+                        SidebarNavItem {
+                            horizontal-stretch: 1;
+                            icon: @image-url("assets/icons/folder.svg");
+                            label: alb.name;
+                            badge: alb.count;
+                            active: alb.active;
+                            clicked => { root.select-album(alb.album-id); }
+                        }
+                        Rectangle {
+                            width: 26px;
+                            height: 34px;
+                            border-radius: 6px;
+                            background: del-touch.has-hover ? Theme.status_danger_surface : transparent;
+                            Image {
+                                source: @image-url("assets/icons/close.svg");
+                                colorize: del-touch.has-hover ? Theme.status_danger : Theme.text_dim;
+                                width: 12px;
+                                height: 12px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            del-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.delete-album(alb.album-id); }
+                            }
                         }
                     }
                 }
 
-                if root.tags.length == 0 : Text {
-                    text: "No tags yet";
-                    color: Theme.c71717a;
-                    font-size: 11px;
-                }
+                // Tags Section
+                VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: @tr("TAGS"); color: Theme.text_dim; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                        if root.tags.length > 0 : Rectangle {
+                            width: 48px;
+                            height: 18px;
+                            Text {
+                                text: @tr("Clear");
+                                color: Theme.accent_primary;
+                                font-size: 10px;
+                                font-weight: 600;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.clear-tag-filters(); }
+                            }
+                        }
+                    }
 
-                for tag in root.tags : FilterChip {
-                    label: "#" + tag.display-name + " (" + tag.count + ")";
-                    active: tag.active;
-                    clicked => { root.toggle-tag-filter(tag.normalized); }
+                    if root.tags.length == 0 : Text {
+                        text: @tr("No tags yet");
+                        color: Theme.text_dim;
+                        font-size: 11px;
+                    }
+
+                    for tag in root.tags : FilterPill {
+                        label: "#" + tag.display-name + " (" + tag.count + ")";
+                        active: tag.active;
+                        clicked => { root.toggle-tag-filter(tag.normalized); }
+                    }
+                }
+            }
+        }
+
+        // Bottom Appearance & Language Dock (limedl style)
+        Rectangle { height: 1px; background: Theme.border_subtle; }
+        Rectangle {
+            background: Theme.bg_toolbar;
+            height: dock.preferred-height;
+            dock := VerticalLayout {
+                padding: 12px;
+                AppearanceControls {
+                    language-index: root.language-index;
+                    select-language(i) => { root.select-language(i); }
                 }
             }
         }

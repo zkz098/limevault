@@ -13,7 +13,7 @@ use vault_media::{
 };
 use vault_store::Vault;
 
-use crate::{MainWindow, gallery_model::rgba_to_slint_image};
+use crate::{MainWindow, gallery_model::rgba_to_slint_image, i18n::tr_fmt};
 
 #[derive(Clone)]
 struct PlaybackShared {
@@ -244,7 +244,7 @@ fn notify_open_error(shared: &PlaybackShared, ui_weak: Weak<MainWindow>, err: St
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_lightbox_loading(false);
             ui.set_video_playing(false);
-            ui.set_status_text(format!("Video playback error: {err}").into());
+            ui.set_status_text(tr_fmt("Video playback error: {}", &[&err]).into());
         }
     });
 }
@@ -355,13 +355,14 @@ fn push_frame_to_ui(frame: VideoFrame, shared: &PlaybackShared, ui_weak: &Weak<M
     let rgba = Arc::new(frame.rgba);
     let ui_frame = ui_weak.clone();
     let _ = slint::invoke_from_event_loop(move || {
-        if let Some(ui) = ui_frame.upgrade() {
-            if ui.get_lightbox_open() && ui.get_lightbox_is_video() {
-                ui.set_lightbox_image(rgba_to_slint_image(&rgba));
-                ui.set_lightbox_loading(false);
-                ui.set_video_position_ms(pts as i32);
-                ui.set_video_time_label(format_time_pair(pts, dur).into());
-            }
+        if let Some(ui) = ui_frame.upgrade()
+            && ui.get_lightbox_open()
+            && ui.get_lightbox_is_video()
+        {
+            ui.set_lightbox_image(rgba_to_slint_image(&rgba));
+            ui.set_lightbox_loading(false);
+            ui.set_video_position_ms(pts as i32);
+            ui.set_video_time_label(format_time_pair(pts, dur).into());
         }
     });
 }

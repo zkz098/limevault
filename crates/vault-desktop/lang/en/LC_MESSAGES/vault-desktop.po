@@ -1,0 +1,386 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: vault-desktop 0.1.0\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "+ tag (Enter)"
+msgstr "+ tag (Enter)"
+
+msgid "Access Key ID"
+msgstr "Access Key ID"
+
+msgid "Added {} file(s) to album"
+msgstr "Added {} file(s) to album"
+
+msgid "Added tag '#{}' to {} file(s)"
+msgstr "Added tag '#{}' to {} file(s)"
+
+msgid "All Files"
+msgstr "All Files"
+
+msgid "Already up to date ({})"
+msgstr "Already up to date ({})"
+
+msgid "Auto"
+msgstr "Auto"
+
+msgid "Batch tag..."
+msgstr "Batch tag..."
+
+msgid "Browse"
+msgstr "Browse"
+
+msgid "Bucket name"
+msgstr "Bucket name"
+
+msgid "Cancel"
+msgstr "Cancel"
+
+msgid "Clear"
+msgstr "Clear"
+
+msgid "Click Export to decrypt and save a BLAKE3-verified copy."
+msgstr "Click Export to decrypt and save a BLAKE3-verified copy."
+
+msgid "Click Import to encrypt photos or videos, or Sync to pull from a remote vault."
+msgstr "Click Import to encrypt photos or videos, or Sync to pull from a remote vault."
+
+msgid "Close"
+msgstr "Close"
+
+msgid "Confirm Master Password"
+msgstr "Confirm Master Password"
+
+msgid "Create Encrypted Vault"
+msgstr "Create Encrypted Vault"
+
+msgid "Create New"
+msgstr "Create New"
+
+msgid "Create album failed: {}"
+msgstr "Create album failed: {}"
+
+msgid "Created virtual album '{}'"
+msgstr "Created virtual album '{}'"
+
+msgid "Cross-Device Encrypted Sync"
+msgstr "Cross-Device Encrypted Sync"
+
+msgid "Dark"
+msgstr "Dark"
+
+msgid "Decrypting"
+msgstr "Decrypting"
+
+msgid "Decrypting and exporting {}..."
+msgstr "Decrypting and exporting {}..."
+
+msgid "Decrypting in RAM..."
+msgstr "Decrypting in RAM..."
+
+msgid "Delete"
+msgstr "Delete"
+
+msgid "Delete album failed: {}"
+msgstr "Delete album failed: {}"
+
+msgid "Delete failed: {}"
+msgstr "Delete failed: {}"
+
+msgid "Deleted virtual album (files preserved)"
+msgstr "Deleted virtual album (files preserved)"
+
+msgid "Deleted {} and freed chunks"
+msgstr "Deleted {} and freed chunks"
+
+msgid "Deriving key (Argon2id)..."
+msgstr "Deriving key (Argon2id)..."
+
+msgid "Encrypted Document / Binary File"
+msgstr "Encrypted Document / Binary File"
+
+msgid "Encrypted Edition"
+msgstr "Encrypted Edition"
+
+msgid "Encrypting & importing {}/{} files..."
+msgstr "Encrypting & importing {}/{} files..."
+
+msgid "Endpoint URL (optional for AWS S3)"
+msgstr "Endpoint URL (optional for AWS S3)"
+
+msgid "Enter master password"
+msgstr "Enter master password"
+
+msgid "Export"
+msgstr "Export"
+
+msgid "Export Decrypted File"
+msgstr "Export Decrypted File"
+
+msgid "Export failed: {}"
+msgstr "Export failed: {}"
+
+msgid "Exported {} ({}, BLAKE3 verified)"
+msgstr "Exported {} ({}, BLAKE3 verified)"
+
+msgid "Failed to create vault: {}"
+msgstr "Failed to create vault: {}"
+
+msgid "Failed to decode image: {}"
+msgstr "Failed to decode image: {}"
+
+msgid "Failed to read vault index: {}"
+msgstr "Failed to read vault index: {}"
+
+msgid "Favorites"
+msgstr "Favorites"
+
+msgid "File"
+msgstr "File"
+
+msgid "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
+msgstr "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
+
+msgid "Folder / NAS"
+msgstr "Folder / NAS"
+
+msgid "I Have Saved It Safely"
+msgstr "I Have Saved It Safely"
+
+msgid "Import"
+msgstr "Import"
+
+msgid "Import Files into Private Vault"
+msgstr "Import Files into Private Vault"
+
+msgid "Imported {} files ({} failed)"
+msgstr "Imported {} files ({} failed)"
+
+msgid "Integrity FAILED: {} corrupted file(s) out of {}"
+msgstr "Integrity FAILED: {} corrupted file(s) out of {}"
+
+msgid "Integrity OK: {} files ({} encrypted chunks verified)"
+msgstr "Integrity OK: {} files ({} encrypted chunks verified)"
+
+msgid "Invalid recovery key format."
+msgstr "Invalid recovery key format."
+
+msgid "LIBRARY"
+msgstr "LIBRARY"
+
+msgid "Light"
+msgstr "Light"
+
+msgid "Lock"
+msgstr "Lock"
+
+msgid "Master Password"
+msgstr "Master Password"
+
+msgid "Master password should be at least 8 characters."
+msgstr "Master password should be at least 8 characters."
+
+msgid "New album..."
+msgstr "New album..."
+
+msgid "New encrypted vault created"
+msgstr "New encrypted vault created"
+
+msgid "No encrypted files in this view"
+msgstr "No encrypted files in this view"
+
+msgid "No tags yet"
+msgstr "No tags yet"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Other Files"
+msgstr "Other Files"
+
+msgid "Password"
+msgstr "Password"
+
+msgid "Passwords do not match."
+msgstr "Passwords do not match."
+
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Photos"
+msgstr "Photos"
+
+msgid "Play"
+msgstr "Play"
+
+msgid "Please enter both vault directory and master password."
+msgstr "Please enter both vault directory and master password."
+
+msgid "Please enter both vault directory and recovery key."
+msgstr "Please enter both vault directory and recovery key."
+
+msgid "Please select a directory for the new vault."
+msgstr "Please select a directory for the new vault."
+
+msgid "Please select a remote sync folder."
+msgstr "Please select a remote sync folder."
+
+msgid "Private Vault"
+msgstr "Private Vault"
+
+msgid "Private Vault — Encrypted Photo & File Safe"
+msgstr "Private Vault — Encrypted Photo & File Safe"
+
+msgid "Re-enter master password"
+msgstr "Re-enter master password"
+
+msgid "Ready"
+msgstr "Ready"
+
+msgid "Recovery Key"
+msgstr "Recovery Key"
+
+msgid "Recovery Key (Base32)"
+msgstr "Recovery Key (Base32)"
+
+msgid "Recovery unlock failed: {}"
+msgstr "Recovery unlock failed: {}"
+
+msgid "Region"
+msgstr "Region"
+
+msgid "Remote Sync Folder"
+msgstr "Remote Sync Folder"
+
+msgid "Remote prefix (e.g. /vault)"
+msgstr "Remote prefix (e.g. /vault)"
+
+msgid "S3 bucket name is required."
+msgstr "S3 bucket name is required."
+
+msgid "Save & Sync Now"
+msgstr "Save & Sync Now"
+
+msgid "Save Your Recovery Key"
+msgstr "Save Your Recovery Key"
+
+msgid "Search files..."
+msgstr "Search files..."
+
+msgid "Secret Access Key"
+msgstr "Secret Access Key"
+
+msgid "Select Private Vault Directory"
+msgstr "Select Private Vault Directory"
+
+msgid "Select Remote Encrypted Sync Folder"
+msgstr "Select Remote Encrypted Sync Folder"
+
+msgid "Select a local or mounted NAS folder..."
+msgstr "Select a local or mounted NAS folder..."
+
+msgid "Select or enter vault folder path..."
+msgstr "Select or enter vault folder path..."
+
+msgid "Star"
+msgstr "Star"
+
+msgid "Starred"
+msgstr "Starred"
+
+msgid "Starred {} selected file(s)"
+msgstr "Starred {} selected file(s)"
+
+msgid "Streaming encrypted video..."
+msgstr "Streaming encrypted video..."
+
+msgid "Sync"
+msgstr "Sync"
+
+msgid "Sync failed: {}"
+msgstr "Sync failed: {}"
+
+msgid "Synced: +{}↑ / +{}↓ chunks, {} updated, {} removed"
+msgstr "Synced: +{}↑ / +{}↓ chunks, {} updated, {} removed"
+
+msgid "Syncing with {}..."
+msgstr "Syncing with {}..."
+
+msgid "Syncing..."
+msgstr "Syncing..."
+
+msgid "TAGS"
+msgstr "TAGS"
+
+msgid "Unlock"
+msgstr "Unlock"
+
+msgid "Unlock Vault"
+msgstr "Unlock Vault"
+
+msgid "Unlock failed: {}"
+msgstr "Unlock failed: {}"
+
+msgid "Unlock with Recovery Key"
+msgstr "Unlock with Recovery Key"
+
+msgid "Unlocked via recovery key"
+msgstr "Unlocked via recovery key"
+
+msgid "Unsupported sync backend mode."
+msgstr "Unsupported sync backend mode."
+
+msgid "Username"
+msgstr "Username"
+
+msgid "VIRTUAL ALBUMS"
+msgstr "VIRTUAL ALBUMS"
+
+msgid "Vault Directory"
+msgstr "Vault Directory"
+
+msgid "Vault locked — keys zeroized from memory"
+msgstr "Vault locked — keys zeroized from memory"
+
+msgid "Vault unlocked (zero-knowledge session active)"
+msgstr "Vault unlocked (zero-knowledge session active)"
+
+msgid "Verification error: {}"
+msgstr "Verification error: {}"
+
+msgid "Verify"
+msgstr "Verify"
+
+msgid "Verifying all encrypted chunks & BLAKE3 digests..."
+msgstr "Verifying all encrypted chunks & BLAKE3 digests..."
+
+msgid "Video"
+msgstr "Video"
+
+msgid "Video playback error: {}"
+msgstr "Video playback error: {}"
+
+msgid "Videos"
+msgstr "Videos"
+
+msgid "WebDAV endpoint URL"
+msgstr "WebDAV endpoint URL"
+
+msgid "WebDAV endpoint URL is required."
+msgstr "WebDAV endpoint URL is required."
+
+msgid "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
+msgstr "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
+
+msgid "Zero-Knowledge Encrypted Safe"
+msgstr "Zero-Knowledge Encrypted Safe"
+
+msgid "{} files · {} · {} chunks · RAM {}"
+msgstr "{} files · {} · {} chunks · RAM {}"
+
+msgid "{} selected"
+msgstr "{} selected"

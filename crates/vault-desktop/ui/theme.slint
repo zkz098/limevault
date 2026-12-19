@@ -1,29 +1,90 @@
-// Centralized dark-mode color palette for Private Vault (managed with cargo-warden).
+// Dual-mode (Dark / Light / System) + 5-Accent design system inspired by limedl.
+// All UI components reference semantic tokens on `Theme` instead of raw hex literals.
+import { Palette } from "std-widgets.slint";
+
+export enum ColorModePref { System, Light, Dark }
+
+export enum ThemeAccent { Lime, Amber, Sky, Violet, Monochrome }
+
 export global Theme {
-    out property <color> c00000099: #00000099;
-    out property <color> c000000cc: #000000cc;
-    out property <color> c09090b: #09090b;
-    out property <color> c09090bf2: #09090bf2;
-    out property <color> c111113: #111113;
-    out property <color> c18181b: #18181b;
-    out property <color> c18181bdd: #18181bdd;
-    out property <color> c18181be6: #18181be6;
-    out property <color> c2563eb: #2563eb;
-    out property <color> c27272a: #27272a;
-    out property <color> c3b82f6: #3b82f6;
-    out property <color> c3f3f46: #3f3f46;
-    out property <color> c450a0a: #450a0a;
-    out property <color> c60a5fa: #60a5fa;
-    out property <color> c71717a: #71717a;
-    out property <color> c991b1b: #991b1b;
-    out property <color> ca1a1aa: #a1a1aa;
-    out property <color> cd4d4d8: #d4d4d8;
-    out property <color> cdc2626: #dc2626;
-    out property <color> ce4e4e7: #e4e4e7;
-    out property <color> cef4444: #ef4444;
-    out property <color> cf4f4f5: #f4f4f5;
-    out property <color> cf59e0b: #f59e0b;
-    out property <color> cfafafa: #fafafa;
-    out property <color> cfbbf24: #fbbf24;
-    out property <color> cfca5a5: #fca5a5;
+    in-out property <ColorModePref> mode: ColorModePref.Dark;
+    in-out property <ThemeAccent> accent: ThemeAccent.Lime;
+
+    in-out property <bool> dark: mode == ColorModePref.Dark
+        || (mode == ColorModePref.System && Palette.color-scheme == ColorScheme.dark);
+
+    // Neutral surfaces (limedl slate-graphite dark / clean crisp light)
+    in property <color> bg_canvas: dark ? #0d0f12 : #f4f5f7;
+    in property <color> bg_sidebar: dark ? #12151a : #ffffff;
+    in property <color> bg_toolbar: dark ? #111419 : #f8f9fa;
+    in property <color> bg_surface: dark ? #13161b : #f2f3f5;
+    in property <color> bg_card: dark ? #14171d : #ffffff;
+    in property <color> bg_modal: dark ? #171a20 : #ffffff;
+    in property <color> bg_elevated: dark ? #181b22 : #f0f1f4;
+    in property <color> bg_card_elevated: dark ? #1a1e26 : #eceef1;
+    in property <color> bg_input: dark ? #14161b : #f8f9fa;
+    in property <color> bg_hover: dark ? #242932 : #e6e9ee;
+
+    // Borders
+    in property <color> border_subtle: dark ? #20242d : #e7eaef;
+    in property <color> border_card: dark ? #232832 : #e2e6ec;
+    in property <color> border_default: dark ? #2b313d : #d8dde6;
+    in property <color> border_modal: dark ? #2e3542 : #cfd6e0;
+    in property <color> border_strong: dark ? #343c4a : #c4ccd8;
+
+    // Text hierarchy
+    in property <color> text_primary: dark ? #f3f4f6 : #1f2329;
+    in property <color> text_secondary: dark ? #d1d5db : #374151;
+    in property <color> text_muted: dark ? #9ca3af : #6b7280;
+    in property <color> text_label: dark ? #8b95a5 : #737d8f;
+    in property <color> text_dim: dark ? #6b7280 : #8a93a3;
+    in property <color> text_bright: dark ? #ffffff : #111827;
+
+    // Dynamic brand accent ramp (Lime / Amber / Sky / Violet / Monochrome)
+    in property <color> accent_primary: dark
+        ? (accent == ThemeAccent.Amber ? #f59e0b : accent == ThemeAccent.Sky ? #0ea5e9 : accent == ThemeAccent.Violet ? #8b5cf6 : accent == ThemeAccent.Monochrome ? #f3f4f6 : #84cc16)
+        : (accent == ThemeAccent.Amber ? #d97706 : accent == ThemeAccent.Sky ? #0284c7 : accent == ThemeAccent.Violet ? #7c3aed : accent == ThemeAccent.Monochrome ? #18181b : #65a30d);
+
+    in property <color> accent_hover: dark
+        ? (accent == ThemeAccent.Amber ? #fbbf24 : accent == ThemeAccent.Sky ? #38bdf8 : accent == ThemeAccent.Violet ? #a78bfa : accent == ThemeAccent.Monochrome ? #ffffff : #a3e635)
+        : (accent == ThemeAccent.Amber ? #f59e0b : accent == ThemeAccent.Sky ? #0ea5e9 : accent == ThemeAccent.Violet ? #8b5cf6 : accent == ThemeAccent.Monochrome ? #27272a : #84cc16);
+
+    in property <color> accent_pressed: dark
+        ? (accent == ThemeAccent.Amber ? #d97706 : accent == ThemeAccent.Sky ? #0284c7 : accent == ThemeAccent.Violet ? #7c3aed : accent == ThemeAccent.Monochrome ? #d4d4d8 : #65a30d)
+        : (accent == ThemeAccent.Amber ? #b45309 : accent == ThemeAccent.Sky ? #0369a1 : accent == ThemeAccent.Violet ? #6d28d9 : accent == ThemeAccent.Monochrome ? #3f3f46 : #4d7c0f);
+
+    in property <color> accent_tint: dark
+        ? (accent == ThemeAccent.Amber ? #451a03 : accent == ThemeAccent.Sky ? #082f49 : accent == ThemeAccent.Violet ? #2e1065 : accent == ThemeAccent.Monochrome ? #27272a : #26331a)
+        : (accent == ThemeAccent.Amber ? #fef3c7 : accent == ThemeAccent.Sky ? #e0f2fe : accent == ThemeAccent.Violet ? #ede9fe : accent == ThemeAccent.Monochrome ? #eceef1 : #ecfccb);
+
+    in property <color> accent_disabled_bg: dark
+        ? (accent == ThemeAccent.Amber ? #422006 : accent == ThemeAccent.Sky ? #075985 : accent == ThemeAccent.Violet ? #3b1c66 : accent == ThemeAccent.Monochrome ? #27272a : #2a3322)
+        : (accent == ThemeAccent.Amber ? #fde68a : accent == ThemeAccent.Sky ? #bae6fd : accent == ThemeAccent.Violet ? #ddd6fe : accent == ThemeAccent.Monochrome ? #e4e4e7 : #eaf6d9);
+
+    in property <color> accent_ink: dark
+        ? (accent == ThemeAccent.Violet ? #ffffff : #0b1104)
+        : (accent == ThemeAccent.Violet || accent == ThemeAccent.Monochrome ? #ffffff : #0b1104);
+
+    // Status & semantic tokens
+    in property <color> status_success: dark ? #4ade80 : #16a34a;
+    in property <color> status_info: dark ? #38bdf8 : #0284c7;
+    in property <color> status_amber: dark ? #fbbf24 : #d97706;
+    in property <color> status_amber_bg: dark ? #351d0b : #fef3c7;
+    in property <color> status_danger: dark ? #ef4444 : #dc2626;
+    in property <color> status_danger_bg: dark ? #991b1b : #dc2626;
+    in property <color> status_danger_surface: dark ? #2c1417 : #fef2f2;
+    in property <color> status_danger_text: dark ? #fca5a5 : #b91c1c;
+
+    // Overlays & scrims
+    in property <color> bg_scrim: dark ? #000000cc : #00000077;
+    in property <color> bg_lightbox: dark ? #0b0d10f5 : #111419f2;
+    in property <color> bg_pill_dark: #000000bb;
+    in property <color> fg_on_dark: #ffffff;
+
+    // Swatch dots for the accent picker
+    in property <color> swatch_lime: #84cc16;
+    in property <color> swatch_sky: #0ea5e9;
+    in property <color> swatch_amber: #f59e0b;
+    in property <color> swatch_violet: #8b5cf6;
+    in property <color> swatch_mono: dark ? #e5e7eb : #27272a;
 }

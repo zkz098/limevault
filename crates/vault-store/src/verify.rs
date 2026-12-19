@@ -30,14 +30,14 @@ impl Vault {
                 continue;
             }
 
-            if let Some(media) = &record.media {
-                if let Some(reason) = self.verify_derivatives(media, &mut report.chunks_checked) {
-                    report.failures.push(VerifyFailure {
-                        file_id: record.uuid(),
-                        virtual_path: record.virtual_path,
-                        reason,
-                    });
-                }
+            if let Some(media) = &record.media
+                && let Some(reason) = self.verify_derivatives(media, &mut report.chunks_checked)
+            {
+                report.failures.push(VerifyFailure {
+                    file_id: record.uuid(),
+                    virtual_path: record.virtual_path,
+                    reason,
+                });
             }
         }
 

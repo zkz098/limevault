@@ -15,6 +15,7 @@ use crate::{
     AlbumEntry, LightboxAlbumEntry, MainWindow, TagEntry,
     cache::{CacheKey, ImageTier, RgbaCache},
     gallery_model::{GalleryRowModel, format_bytes, format_timestamp, rgba_to_slint_image},
+    i18n::tr_fmt,
     video_ui::VideoPlayerController,
 };
 
@@ -41,13 +42,17 @@ impl AppState {
         match (vault.list_files(), vault.stats()) {
             (Ok(records), Ok(stats)) => {
                 *self.all_records.borrow_mut() = records;
+                let plain_str = format_bytes(stats.total_plain_bytes);
+                let cache_str = format_bytes(self.cache.current_bytes() as u64);
                 ui.set_stats_summary(
-                    format!(
-                        "{} files · {} · {} chunks · RAM cache {}",
-                        stats.file_count,
-                        format_bytes(stats.total_plain_bytes),
-                        stats.unique_chunk_count,
-                        format_bytes(self.cache.current_bytes() as u64)
+                    tr_fmt(
+                        "{} files · {} · {} chunks · RAM {}",
+                        &[
+                            &stats.file_count,
+                            &plain_str,
+                            &stats.unique_chunk_count,
+                            &cache_str,
+                        ],
                     )
                     .into(),
                 );
@@ -60,7 +65,7 @@ impl AppState {
                 }
             }
             (Err(e), _) | (_, Err(e)) => {
-                ui.set_status_text(format!("Failed to read vault index: {e}").into());
+                ui.set_status_text(tr_fmt("Failed to read vault index: {}", &[&e]).into());
             }
         }
     }
@@ -115,10 +120,10 @@ impl AppState {
             .borrow()
             .iter()
             .filter(|rec| {
-                if let Some(allowed) = &allowed_ids {
-                    if !allowed.contains(&rec.uuid()) {
-                        return false;
-                    }
+                if let Some(allowed) = &allowed_ids
+                    && !allowed.contains(&rec.uuid())
+                {
+                    return false;
                 }
                 matches_filter(rec, &q, media_filter)
             })
@@ -299,12 +304,13 @@ impl AppState {
                         Arc::clone(&arc_rgba),
                     );
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui_weak.upgrade() {
-                            if ui.get_lightbox_open() && ui.get_lightbox_index() == index {
-                                ui.set_lightbox_image(rgba_to_slint_image(&arc_rgba));
-                                ui.set_lightbox_loading(false);
-                                ui.set_lightbox_is_original(target_tier == ImageTier::Original);
-                            }
+                        if let Some(ui) = ui_weak.upgrade()
+                            && ui.get_lightbox_open()
+                            && ui.get_lightbox_index() == index
+                        {
+                            ui.set_lightbox_image(rgba_to_slint_image(&arc_rgba));
+                            ui.set_lightbox_loading(false);
+                            ui.set_lightbox_is_original(target_tier == ImageTier::Original);
                         }
                     });
                 }
@@ -312,7 +318,9 @@ impl AppState {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = ui_weak.upgrade() {
                             ui.set_lightbox_loading(false);
-                            ui.set_status_text(format!("Failed to decode image: {err}").into());
+                            ui.set_status_text(
+                                tr_fmt("Failed to decode image: {}", &[&err]).into(),
+                            );
                         }
                     });
                 }

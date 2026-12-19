@@ -261,10 +261,10 @@ impl Vault {
 
     pub fn remove_tag(&self, file_id: Uuid, tag: &str) -> Result<FileAnnotation, StoreError> {
         let mut ann = self.get_annotation(file_id)?;
-        if let Some((norm, _)) = normalize_tag(tag) {
-            if ann.tags.remove(&norm).is_some() {
-                self.upsert_synced_annotation(file_id, &ann)?;
-            }
+        if let Some((norm, _)) = normalize_tag(tag)
+            && ann.tags.remove(&norm).is_some()
+        {
+            self.upsert_synced_annotation(file_id, &ann)?;
         }
         Ok(ann)
     }

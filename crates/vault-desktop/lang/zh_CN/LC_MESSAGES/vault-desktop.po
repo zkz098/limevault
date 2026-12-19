@@ -1,0 +1,386 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: vault-desktop 0.1.0\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "+ tag (Enter)"
+msgstr "+ 标签 (回车)"
+
+msgid "Access Key ID"
+msgstr "Access Key ID"
+
+msgid "Added {} file(s) to album"
+msgstr "已将 {} 个文件加入相册"
+
+msgid "Added tag '#{}' to {} file(s)"
+msgstr "已添加标签 '#{}' 到 {} 个文件"
+
+msgid "All Files"
+msgstr "全部文件"
+
+msgid "Already up to date ({})"
+msgstr "已是最新 ({})"
+
+msgid "Auto"
+msgstr "跟随"
+
+msgid "Batch tag..."
+msgstr "批量打标签..."
+
+msgid "Browse"
+msgstr "浏览"
+
+msgid "Bucket name"
+msgstr "存储桶名称"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Clear"
+msgstr "清除"
+
+msgid "Click Export to decrypt and save a BLAKE3-verified copy."
+msgstr "点击「导出」可在本地解密并保存经 BLAKE3 校验的副本。"
+
+msgid "Click Import to encrypt photos or videos, or Sync to pull from a remote vault."
+msgstr "点击「导入」加密照片或视频，或点击「同步」从远端保管库拉取。"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Confirm Master Password"
+msgstr "确认主密码"
+
+msgid "Create Encrypted Vault"
+msgstr "创建加密保管库"
+
+msgid "Create New"
+msgstr "新建保管库"
+
+msgid "Create album failed: {}"
+msgstr "创建相册失败: {}"
+
+msgid "Created virtual album '{}'"
+msgstr "已创建虚拟相册「{}」"
+
+msgid "Cross-Device Encrypted Sync"
+msgstr "跨设备加密同步"
+
+msgid "Dark"
+msgstr "深色"
+
+msgid "Decrypting"
+msgstr "解密中"
+
+msgid "Decrypting and exporting {}..."
+msgstr "正在解密并导出 {}..."
+
+msgid "Decrypting in RAM..."
+msgstr "正在内存中解密..."
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Delete album failed: {}"
+msgstr "删除相册失败: {}"
+
+msgid "Delete failed: {}"
+msgstr "删除失败: {}"
+
+msgid "Deleted virtual album (files preserved)"
+msgstr "已删除虚拟相册（原文件已保留）"
+
+msgid "Deleted {} and freed chunks"
+msgstr "已删除 {} 并回收空闲块"
+
+msgid "Deriving key (Argon2id)..."
+msgstr "正在派生密钥 (Argon2id)..."
+
+msgid "Encrypted Document / Binary File"
+msgstr "加密文档 / 二进制文件"
+
+msgid "Encrypted Edition"
+msgstr "零知识加密版"
+
+msgid "Encrypting & importing {}/{} files..."
+msgstr "正在加密并导入 {}/{} 个文件..."
+
+msgid "Endpoint URL (optional for AWS S3)"
+msgstr "服务端点 URL（AWS S3 可留空）"
+
+msgid "Enter master password"
+msgstr "请输入主密码"
+
+msgid "Export"
+msgstr "导出"
+
+msgid "Export Decrypted File"
+msgstr "导出解密文件"
+
+msgid "Export failed: {}"
+msgstr "导出失败: {}"
+
+msgid "Exported {} ({}, BLAKE3 verified)"
+msgstr "已导出 {}（{}，BLAKE3 校验通过）"
+
+msgid "Failed to create vault: {}"
+msgstr "创建保管库失败: {}"
+
+msgid "Failed to decode image: {}"
+msgstr "解码图片失败: {}"
+
+msgid "Failed to read vault index: {}"
+msgstr "读取保管库索引失败: {}"
+
+msgid "Favorites"
+msgstr "收藏夹"
+
+msgid "File"
+msgstr "文件"
+
+msgid "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
+msgstr "所有文件块与 CRDT 元数据日志均在本地经 AEAD 加密后再上传；同步凭据仅存于本地加密数据库中。"
+
+msgid "Folder / NAS"
+msgstr "文件夹 / NAS"
+
+msgid "I Have Saved It Safely"
+msgstr "我已妥善保存"
+
+msgid "Import"
+msgstr "导入"
+
+msgid "Import Files into Private Vault"
+msgstr "导入文件到私密保管库"
+
+msgid "Imported {} files ({} failed)"
+msgstr "已导入 {} 个文件（{} 个失败）"
+
+msgid "Integrity FAILED: {} corrupted file(s) out of {}"
+msgstr "完整性校验失败：{} 个文件损坏（共 {} 个）"
+
+msgid "Integrity OK: {} files ({} encrypted chunks verified)"
+msgstr "完整性校验通过：{} 个文件（已验证 {} 个密文块）"
+
+msgid "Invalid recovery key format."
+msgstr "恢复密钥格式无效。"
+
+msgid "LIBRARY"
+msgstr "媒体库"
+
+msgid "Light"
+msgstr "浅色"
+
+msgid "Lock"
+msgstr "锁定"
+
+msgid "Master Password"
+msgstr "主密码"
+
+msgid "Master password should be at least 8 characters."
+msgstr "主密码长度至少需要 8 位。"
+
+msgid "New album..."
+msgstr "新建相册..."
+
+msgid "New encrypted vault created"
+msgstr "已创建新的加密保管库"
+
+msgid "No encrypted files in this view"
+msgstr "当前视图下暂无加密文件"
+
+msgid "No tags yet"
+msgstr "暂无标签"
+
+msgid "Original"
+msgstr "查看原图"
+
+msgid "Other Files"
+msgstr "其他文件"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Passwords do not match."
+msgstr "两次输入的密码不一致。"
+
+msgid "Pause"
+msgstr "暂停"
+
+msgid "Photos"
+msgstr "照片"
+
+msgid "Play"
+msgstr "播放"
+
+msgid "Please enter both vault directory and master password."
+msgstr "请输入保管库目录与主密码。"
+
+msgid "Please enter both vault directory and recovery key."
+msgstr "请输入保管库目录与恢复密钥。"
+
+msgid "Please select a directory for the new vault."
+msgstr "请选择新保管库的存放目录。"
+
+msgid "Please select a remote sync folder."
+msgstr "请选择远端同步目录。"
+
+msgid "Private Vault"
+msgstr "私密保管库"
+
+msgid "Private Vault — Encrypted Photo & File Safe"
+msgstr "私密保管库 — 零知识加密相册与文件保险箱"
+
+msgid "Re-enter master password"
+msgstr "请再次输入主密码"
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Recovery Key"
+msgstr "恢复密钥"
+
+msgid "Recovery Key (Base32)"
+msgstr "恢复密钥 (Base32)"
+
+msgid "Recovery unlock failed: {}"
+msgstr "使用恢复密钥解锁失败: {}"
+
+msgid "Region"
+msgstr "区域"
+
+msgid "Remote Sync Folder"
+msgstr "远端同步目录"
+
+msgid "Remote prefix (e.g. /vault)"
+msgstr "远端路径前缀（例如 /vault）"
+
+msgid "S3 bucket name is required."
+msgstr "请填写 S3 存储桶名称。"
+
+msgid "Save & Sync Now"
+msgstr "保存并立即同步"
+
+msgid "Save Your Recovery Key"
+msgstr "请妥善保存您的恢复密钥"
+
+msgid "Search files..."
+msgstr "搜索文件..."
+
+msgid "Secret Access Key"
+msgstr "Secret Access Key"
+
+msgid "Select Private Vault Directory"
+msgstr "选择私密保管库目录"
+
+msgid "Select Remote Encrypted Sync Folder"
+msgstr "选择远端加密同步目录"
+
+msgid "Select a local or mounted NAS folder..."
+msgstr "选择本地目录或已挂载的 NAS 目录..."
+
+msgid "Select or enter vault folder path..."
+msgstr "选择或输入保管库目录路径..."
+
+msgid "Star"
+msgstr "收藏"
+
+msgid "Starred"
+msgstr "已收藏"
+
+msgid "Starred {} selected file(s)"
+msgstr "已收藏选中的 {} 个文件"
+
+msgid "Streaming encrypted video..."
+msgstr "正在内存流式解密视频..."
+
+msgid "Sync"
+msgstr "同步"
+
+msgid "Sync failed: {}"
+msgstr "同步失败: {}"
+
+msgid "Synced: +{}↑ / +{}↓ chunks, {} updated, {} removed"
+msgstr "同步完成：上传 {} 块 / 下载 {} 块，更新 {} 项，移除 {} 项"
+
+msgid "Syncing with {}..."
+msgstr "正在与 {} 同步..."
+
+msgid "Syncing..."
+msgstr "同步中..."
+
+msgid "TAGS"
+msgstr "标签筛选"
+
+msgid "Unlock"
+msgstr "解锁"
+
+msgid "Unlock Vault"
+msgstr "解锁保管库"
+
+msgid "Unlock failed: {}"
+msgstr "解锁失败: {}"
+
+msgid "Unlock with Recovery Key"
+msgstr "使用恢复密钥解锁"
+
+msgid "Unlocked via recovery key"
+msgstr "已通过恢复密钥解锁"
+
+msgid "Unsupported sync backend mode."
+msgstr "不支持的同步后端类型。"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "VIRTUAL ALBUMS"
+msgstr "虚拟相册"
+
+msgid "Vault Directory"
+msgstr "保管库目录"
+
+msgid "Vault locked — keys zeroized from memory"
+msgstr "保管库已锁定 — 内存密钥已清零"
+
+msgid "Vault unlocked (zero-knowledge session active)"
+msgstr "保管库已解锁（零知识会话生效）"
+
+msgid "Verification error: {}"
+msgstr "校验出错: {}"
+
+msgid "Verify"
+msgstr "校验"
+
+msgid "Verifying all encrypted chunks & BLAKE3 digests..."
+msgstr "正在校验全部密文块与 BLAKE3 摘要..."
+
+msgid "Video"
+msgstr "视频"
+
+msgid "Video playback error: {}"
+msgstr "视频播放错误: {}"
+
+msgid "Videos"
+msgstr "视频"
+
+msgid "WebDAV endpoint URL"
+msgstr "WebDAV 端点 URL"
+
+msgid "WebDAV endpoint URL is required."
+msgstr "请填写 WebDAV 端点 URL。"
+
+msgid "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
+msgstr "请将此密钥抄录并离线妥善保存。该密钥仅展示一次，可在忘记主密码时恢复并解锁您的保管库。"
+
+msgid "Zero-Knowledge Encrypted Safe"
+msgstr "零知识密码学安全保险箱"
+
+msgid "{} files · {} · {} chunks · RAM {}"
+msgstr "{} 个文件 · {} · {} 块 · 内存缓存 {}"
+
+msgid "{} selected"
+msgstr "已选 {} 项"

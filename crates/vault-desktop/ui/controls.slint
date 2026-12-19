@@ -1,0 +1,459 @@
+//! Reusable limedl-inspired controls with smooth hover/focus transitions and Theme tokens.
+
+import { Theme, ColorModePref, ThemeAccent } from "theme.slint";
+
+export component PrimaryButton inherits Rectangle {
+    in property <string> text: "";
+    in property <image> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+
+    height: 32px;
+    min-width: root.text != "" ? 76px : 32px;
+    border-radius: 6px;
+    background: !root.enabled
+        ? Theme.accent_disabled_bg
+        : (ta.has-hover ? (ta.pressed ? Theme.accent_pressed : Theme.accent_hover) : Theme.accent_primary);
+    animate background { duration: 120ms; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: root.text != "" ? 12px : 8px;
+        padding-right: root.text != "" ? 12px : 8px;
+        spacing: root.text != "" && root.icon.width > 0 ? 6px : 0px;
+        alignment: center;
+
+        if root.icon.width > 0 : VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: Theme.accent_ink;
+                width: 14px;
+                height: 14px;
+                image-fit: contain;
+            }
+        }
+
+        if root.text != "" : Text {
+            text: root.text;
+            color: Theme.accent_ink;
+            font-size: 12px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component SecondaryButton inherits Rectangle {
+    in property <string> text: "";
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+
+    height: 32px;
+    min-width: root.text != "" ? 54px : 32px;
+    border-radius: 6px;
+    border-width: 1px;
+    background: !root.enabled
+        ? Theme.bg_card
+        : (root.active
+            ? Theme.accent_tint
+            : (ta.has-hover ? (ta.pressed ? Theme.border_subtle : Theme.bg_hover) : Theme.bg_card_elevated));
+    border-color: !root.enabled
+        ? Theme.border_subtle
+        : (root.active ? Theme.accent_primary : Theme.border_strong);
+    animate background, border-color { duration: 120ms; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: root.text != "" ? 10px : 8px;
+        padding-right: root.text != "" ? 10px : 8px;
+        spacing: root.text != "" && root.icon.width > 0 ? 5px : 0px;
+        alignment: center;
+
+        if root.icon.width > 0 : VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: !root.enabled
+                    ? Theme.text_dim
+                    : (root.active ? Theme.accent_primary : (ta.has-hover ? Theme.text_bright : Theme.text_secondary));
+                width: 14px;
+                height: 14px;
+                image-fit: contain;
+            }
+        }
+
+        if root.text != "" : Text {
+            text: root.text;
+            color: !root.enabled
+                ? Theme.text_dim
+                : (root.active ? Theme.accent_primary : (ta.has-hover ? Theme.text_bright : Theme.text_primary));
+            font-size: 12px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component DangerButton inherits Rectangle {
+    in property <string> text: "";
+    in property <image> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.text;
+
+    height: 32px;
+    min-width: root.text != "" ? 58px : 32px;
+    border-radius: 6px;
+    border-width: 1px;
+    background: !root.enabled
+        ? Theme.status_danger_surface
+        : (ta.has-hover ? Theme.status_danger : Theme.status_danger_bg);
+    border-color: Theme.status_danger;
+    animate background { duration: 120ms; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: root.text != "" && root.icon.width > 0 ? 5px : 0px;
+        alignment: center;
+
+        if root.icon.width > 0 : VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: Theme.fg_on_dark;
+                width: 14px;
+                height: 14px;
+                image-fit: contain;
+            }
+        }
+
+        if root.text != "" : Text {
+            text: root.text;
+            color: Theme.fg_on_dark;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component FilterPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 14px;
+    border-width: 1px;
+    background: root.active
+        ? Theme.accent_tint
+        : (ta.has-hover ? Theme.bg_hover : Theme.bg_elevated);
+    border-color: root.active ? Theme.accent_primary : Theme.border_default;
+    animate background, border-color { duration: 120ms; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent_primary : Theme.text_secondary;
+            font-size: 11px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SearchInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <length> input-width: 240px;
+    callback edited(string);
+
+    width: root.input-width;
+    height: 34px;
+    border-radius: 6px;
+    border-width: 1px;
+    background: Theme.bg_card;
+    border-color: ti.has-focus ? Theme.accent_primary : Theme.border_default;
+    animate border-color { duration: 140ms; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("assets/icons/search.svg");
+                colorize: ti.has-focus ? Theme.accent_primary : Theme.text_dim;
+                width: 14px;
+                height: 14px;
+                image-fit: contain;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+
+            if root.text == "" : Text {
+                text: root.placeholder;
+                color: Theme.text_dim;
+                font-size: 12px;
+                vertical-alignment: center;
+                width: 100%;
+                height: 100%;
+            }
+
+            ti := TextInput {
+                text <=> root.text;
+                color: Theme.text_primary;
+                font-size: 12px;
+                vertical-alignment: center;
+                single-line: true;
+                width: 100%;
+                height: 100%;
+                edited => { root.edited(root.text); }
+            }
+        }
+    }
+}
+
+export component CustomTextInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <bool> password: false;
+    in property <bool> read-only: false;
+    in property <bool> enabled: true;
+    in property <length> input-height: 36px;
+    callback accepted();
+
+    height: root.input-height;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    border-radius: 6px;
+    border-width: 1px;
+    background: Theme.bg_input;
+    border-color: ti.has-focus ? Theme.accent_primary : Theme.border_default;
+    animate border-color { duration: 140ms; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+
+            if root.text == "" : Text {
+                text: root.placeholder;
+                color: Theme.text_dim;
+                font-size: 12px;
+                vertical-alignment: center;
+                width: 100%;
+                height: 100%;
+            }
+
+            ti := TextInput {
+                text <=> root.text;
+                input-type: root.password ? InputType.password : InputType.text;
+                read-only: root.read-only;
+                enabled: root.enabled;
+                color: Theme.text_primary;
+                font-size: 12px;
+                vertical-alignment: center;
+                single-line: true;
+                width: 100%;
+                height: 100%;
+                accepted => { root.accepted(); }
+            }
+        }
+    }
+}
+
+export component SidebarNavItem inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <int> badge: -1;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 6px;
+    border-width: 1px;
+    background: root.active
+        ? Theme.accent_tint
+        : (ta.has-hover ? Theme.bg_hover : transparent);
+    border-color: root.active ? Theme.accent_primary : transparent;
+    animate background, border-color { duration: 120ms; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 8px;
+            horizontal-stretch: 1;
+
+            if root.icon.width > 0 : VerticalLayout {
+                alignment: center;
+                Image {
+                    source: root.icon;
+                    colorize: root.active ? Theme.accent_primary : Theme.text_muted;
+                    width: 15px;
+                    height: 15px;
+                    image-fit: contain;
+                }
+            }
+
+            Text {
+                text: root.label;
+                color: root.active ? Theme.accent_primary : Theme.text_secondary;
+                font-size: 12px;
+                font-weight: root.active ? 600 : 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.badge >= 0 : Rectangle {
+            min-width: 22px;
+            height: 18px;
+            border-radius: 9px;
+            background: root.active ? Theme.accent_primary : Theme.bg_elevated;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                alignment: center;
+                Text {
+                    text: root.badge;
+                    color: root.active ? Theme.accent_ink : Theme.text_muted;
+                    font-size: 10px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AccentDot inherits Rectangle {
+    in property <color> swatch;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    background: root.swatch;
+    border-width: root.active ? 2px : 1px;
+    border-color: root.active ? Theme.text_bright : Theme.border_strong;
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Compact language + color-mode + 5-accent appearance bar (shared by LockScreen & Sidebar).
+export component AppearanceControls inherits VerticalLayout {
+    in property <int> language-index: 0; // 0 = zh_CN, 1 = zh_TW, 2 = en
+    callback select-language(int);
+
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 4px;
+            FilterPill {
+                label: "简";
+                active: root.language-index == 0;
+                clicked => { root.select-language(0); }
+            }
+            FilterPill {
+                label: "繁";
+                active: root.language-index == 1;
+                clicked => { root.select-language(1); }
+            }
+            FilterPill {
+                label: "EN";
+                active: root.language-index == 2;
+                clicked => { root.select-language(2); }
+            }
+        }
+
+        SecondaryButton {
+            icon: @image-url("assets/icons/sun-moon.svg");
+            text: Theme.mode == ColorModePref.Dark
+                ? @tr("Dark")
+                : (Theme.mode == ColorModePref.Light ? @tr("Light") : @tr("Auto"));
+            clicked => {
+                if (Theme.mode == ColorModePref.Dark) {
+                    Theme.mode = ColorModePref.Light;
+                } else if (Theme.mode == ColorModePref.Light) {
+                    Theme.mode = ColorModePref.System;
+                } else {
+                    Theme.mode = ColorModePref.Dark;
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: center;
+        AccentDot { swatch: Theme.swatch_lime; active: Theme.accent == ThemeAccent.Lime; clicked => { Theme.accent = ThemeAccent.Lime; } }
+        AccentDot { swatch: Theme.swatch_sky; active: Theme.accent == ThemeAccent.Sky; clicked => { Theme.accent = ThemeAccent.Sky; } }
+        AccentDot { swatch: Theme.swatch_amber; active: Theme.accent == ThemeAccent.Amber; clicked => { Theme.accent = ThemeAccent.Amber; } }
+        AccentDot { swatch: Theme.swatch_violet; active: Theme.accent == ThemeAccent.Violet; clicked => { Theme.accent = ThemeAccent.Violet; } }
+        AccentDot { swatch: Theme.swatch_mono; active: Theme.accent == ThemeAccent.Monochrome; clicked => { Theme.accent = ThemeAccent.Monochrome; } }
+    }
+}

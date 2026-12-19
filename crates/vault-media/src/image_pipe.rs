@@ -117,11 +117,11 @@ pub fn decode_rgba_for_display(
     let rgba = oriented.to_rgba8();
     let (w, h) = rgba.dimensions();
 
-    if let Some(limit) = max_edge {
-        if w.max(h) > limit {
-            let (tw, th) = fit_dimensions(w, h, limit);
-            return resize_rgba(&rgba, tw, th, FilterType::Lanczos3);
-        }
+    if let Some(limit) = max_edge
+        && w.max(h) > limit
+    {
+        let (tw, th) = fit_dimensions(w, h, limit);
+        return resize_rgba(&rgba, tw, th, FilterType::Lanczos3);
     }
 
     Ok(RgbaImageBuf {
@@ -250,7 +250,7 @@ fn resize_rgba(
 
 fn encode_rgba_as_jpeg(buf: &RgbaImageBuf, quality: u8) -> Result<Vec<u8>, MediaError> {
     let mut rgb = Vec::with_capacity((buf.width * buf.height * 3) as usize);
-    for px in buf.pixels.chunks_exact(4) {
+    for px in buf.pixels.as_chunks::<4>().0 {
         let a = px[3] as u16;
         let inv = 255 - a;
         let bg = 24u16;

@@ -1,0 +1,151 @@
+import { Theme } from "theme.slint";
+import { GalleryItem } from "types.slint";
+
+/// Single photo/video/file card in the virtualized gallery grid (limedl card aesthetic).
+export component GalleryTile inherits Rectangle {
+    in property <GalleryItem> item;
+    callback open-item(int);
+    callback toggle-select(string);
+
+    width: 196px;
+    height: 226px;
+    border-radius: 10px;
+    background: tile-touch.has-hover ? Theme.bg_card_elevated : Theme.bg_card;
+    border-width: item.selected ? 2px : 1px;
+    border-color: item.selected
+        ? Theme.accent_primary
+        : (tile-touch.has-hover ? Theme.border_strong : Theme.border_card);
+    animate background, border-color { duration: 120ms; }
+    clip: true;
+
+    VerticalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        Rectangle {
+            height: 168px;
+            background: Theme.bg_surface;
+            clip: true;
+
+            if item.has-thumb : Image {
+                width: 100%;
+                height: 100%;
+                source: item.thumbnail;
+                image-fit: cover;
+            }
+
+            if !item.has-thumb : VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: item.is-video ? @image-url("assets/icons/video.svg") : @image-url("assets/icons/file.svg");
+                        colorize: item.is-video ? Theme.accent_primary : Theme.text_dim;
+                        width: 28px;
+                        height: 28px;
+                    }
+                }
+                Text {
+                    text: item.is-video ? @tr("Video") : @tr("File");
+                    color: Theme.text_muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+            }
+
+            if item.favorite : Rectangle {
+                x: parent.width - 28px;
+                y: 8px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.bg_pill_dark;
+                Image {
+                    source: @image-url("assets/icons/star.svg");
+                    colorize: Theme.status_amber;
+                    width: 12px;
+                    height: 12px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+
+            if item.is-video : Rectangle {
+                x: parent.width - self.width - 8px;
+                y: parent.height - self.height - 8px;
+                width: 56px;
+                height: 20px;
+                border-radius: 5px;
+                background: Theme.bg_pill_dark;
+                Text {
+                    text: item.duration-label != "" ? item.duration-label : @tr("Video");
+                    color: Theme.fg_on_dark;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if item.has-thumb && !item.thumb-loaded : Rectangle {
+                x: 8px;
+                y: parent.height - 26px;
+                width: 66px;
+                height: 18px;
+                border-radius: 4px;
+                background: Theme.bg_pill_dark;
+                Text {
+                    text: @tr("Decrypting");
+                    color: Theme.fg_on_dark;
+                    font-size: 9px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 2px;
+
+            Text { text: item.name; color: Theme.text_primary; font-size: 12px; font-weight: 600; overflow: elide; }
+            Text { text: item.meta-label; color: Theme.text_muted; font-size: 10px; overflow: elide; }
+        }
+    }
+
+    tile-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open-item(item.index); }
+    }
+
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: item.selected ? Theme.accent_primary : Theme.bg_pill_dark;
+        border-width: 1px;
+        border-color: item.selected ? Theme.accent_hover : Theme.fg_on_dark;
+        opacity: (item.selected || tile-touch.has-hover || check-touch.has-hover) ? 1.0 : 0.0;
+
+        Text {
+            text: item.selected ? "✓" : "";
+            color: Theme.accent_ink;
+            font-size: 12px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        check-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggle-select(item.file-id); }
+        }
+    }
+}

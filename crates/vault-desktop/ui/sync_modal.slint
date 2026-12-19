@@ -1,6 +1,10 @@
-import { LineEdit } from "std-widgets.slint";
-import { ActionButton, FilterChip } from "components.slint";
 import { Theme } from "theme.slint";
+import {
+    CustomTextInput,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+} from "controls.slint";
 
 export component SyncModal inherits Rectangle {
     in-out property <int> backend-mode: 0; // 0 = Folder/NAS, 1 = WebDAV, 2 = S3
@@ -23,69 +27,79 @@ export component SyncModal inherits Rectangle {
 
     width: 100%;
     height: 100%;
-    background: Theme.c000000cc;
+    background: Theme.bg_scrim;
 
-    TouchArea { /* absorb backdrop clicks */ }
+    TouchArea { }
 
     Rectangle {
         width: 540px;
         height: modal-body.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        background: Theme.c18181b;
+        background: Theme.bg_modal;
         border-radius: 12px;
         border-width: 1px;
-        border-color: Theme.c3f3f46;
+        border-color: Theme.border_modal;
 
         modal-body := VerticalLayout {
             padding: 24px;
-            spacing: 12px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("assets/icons/cloud.svg");
+                            colorize: Theme.accent_primary;
+                            width: 18px;
+                            height: 18px;
+                        }
+                    }
+                    Text {
+                        text: @tr("Cross-Device Encrypted Sync");
+                        color: Theme.text_primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                SecondaryButton {
+                    icon: @image-url("assets/icons/close.svg");
+                    enabled: !root.busy;
+                    clicked => { root.close(); }
+                }
+            }
 
             Text {
-                text: "Cross-Device Encrypted Sync (OpenDAL + Loro CRDT)";
-                color: Theme.cfafafa;
-                font-size: 16px;
-                font-weight: 700;
-            }
-            Text {
-                text: "All files & metadata logs are AEAD-encrypted before upload. Credentials are stored inside your encrypted redb database.";
-                color: Theme.ca1a1aa;
+                text: @tr("Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database.");
+                color: Theme.text_muted;
                 font-size: 12px;
                 wrap: word-wrap;
             }
 
             HorizontalLayout {
                 spacing: 8px;
-                FilterChip {
-                    label: "Folder / NAS";
-                    active: root.backend-mode == 0;
-                    clicked => { root.backend-mode = 0; }
-                }
-                FilterChip {
-                    label: "WebDAV";
-                    active: root.backend-mode == 1;
-                    clicked => { root.backend-mode = 1; }
-                }
-                FilterChip {
-                    label: "S3 / R2 / MinIO";
-                    active: root.backend-mode == 2;
-                    clicked => { root.backend-mode = 2; }
-                }
+                FilterPill { label: @tr("Folder / NAS"); active: root.backend-mode == 0; clicked => { root.backend-mode = 0; } }
+                FilterPill { label: "WebDAV"; active: root.backend-mode == 1; clicked => { root.backend-mode = 1; } }
+                FilterPill { label: "S3 / R2 / MinIO"; active: root.backend-mode == 2; clicked => { root.backend-mode = 2; } }
             }
 
             if root.backend-mode == 0 : VerticalLayout {
                 spacing: 6px;
-                Text { text: "Remote Sync Folder"; color: Theme.cd4d4d8; font-size: 12px; }
+                Text { text: @tr("Remote Sync Folder"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit {
-                        horizontal-stretch: 1;
+                    CustomTextInput {
                         text <=> root.fs-root;
-                        placeholder-text: "/mnt/nas/private-vault-remote";
+                        placeholder: @tr("Select a local or mounted NAS folder...");
                         enabled: !root.busy;
                     }
-                    ActionButton {
-                        label: "Browse...";
+                    SecondaryButton {
+                        icon: @image-url("assets/icons/folder.svg");
+                        text: @tr("Browse");
                         enabled: !root.busy;
                         clicked => { root.browse-fs-root(); }
                     }
@@ -94,47 +108,47 @@ export component SyncModal inherits Rectangle {
 
             if root.backend-mode == 1 : VerticalLayout {
                 spacing: 8px;
-                LineEdit { text <=> root.webdav-endpoint; placeholder-text: "https://nas.example.com/dav"; enabled: !root.busy; }
-                LineEdit { text <=> root.webdav-user; placeholder-text: "Username"; enabled: !root.busy; }
-                LineEdit { input-type: password; text <=> root.webdav-password; placeholder-text: "Password"; enabled: !root.busy; }
-                LineEdit { text <=> root.remote-root; placeholder-text: "Remote prefix (e.g. /vault)"; enabled: !root.busy; }
+                CustomTextInput { text <=> root.webdav-endpoint; placeholder: @tr("WebDAV endpoint URL"); enabled: !root.busy; }
+                CustomTextInput { text <=> root.webdav-user; placeholder: @tr("Username"); enabled: !root.busy; }
+                CustomTextInput { password: true; text <=> root.webdav-password; placeholder: @tr("Password"); enabled: !root.busy; }
+                CustomTextInput { text <=> root.remote-root; placeholder: @tr("Remote prefix (e.g. /vault)"); enabled: !root.busy; }
             }
 
             if root.backend-mode == 2 : VerticalLayout {
                 spacing: 8px;
-                LineEdit { text <=> root.s3-endpoint; placeholder-text: "Endpoint URL (optional for AWS S3)"; enabled: !root.busy; }
+                CustomTextInput { text <=> root.s3-endpoint; placeholder: @tr("Endpoint URL (optional for AWS S3)"); enabled: !root.busy; }
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit { horizontal-stretch: 2; text <=> root.s3-bucket; placeholder-text: "Bucket name"; enabled: !root.busy; }
-                    LineEdit { horizontal-stretch: 1; text <=> root.s3-region; placeholder-text: "Region (auto)"; enabled: !root.busy; }
+                    CustomTextInput { horizontal-stretch: 2; text <=> root.s3-bucket; placeholder: @tr("Bucket name"); enabled: !root.busy; }
+                    CustomTextInput { horizontal-stretch: 1; text <=> root.s3-region; placeholder: @tr("Region"); enabled: !root.busy; }
                 }
-                LineEdit { text <=> root.s3-access-key; placeholder-text: "Access Key ID"; enabled: !root.busy; }
-                LineEdit { input-type: password; text <=> root.s3-secret-key; placeholder-text: "Secret Access Key"; enabled: !root.busy; }
-                LineEdit { text <=> root.remote-root; placeholder-text: "Prefix (e.g. /vault)"; enabled: !root.busy; }
+                CustomTextInput { text <=> root.s3-access-key; placeholder: @tr("Access Key ID"); enabled: !root.busy; }
+                CustomTextInput { password: true; text <=> root.s3-secret-key; placeholder: @tr("Secret Access Key"); enabled: !root.busy; }
+                CustomTextInput { text <=> root.remote-root; placeholder: @tr("Remote prefix (e.g. /vault)"); enabled: !root.busy; }
             }
 
             if root.error-text != "" : Rectangle {
-                background: Theme.c450a0a;
+                background: Theme.status_danger_surface;
                 border-radius: 6px;
                 border-width: 1px;
-                border-color: Theme.c991b1b;
+                border-color: Theme.status_danger;
                 HorizontalLayout {
-                    padding: 8px;
-                    Text { text: root.error-text; color: Theme.cfca5a5; font-size: 12px; wrap: word-wrap; }
+                    padding: 10px;
+                    Text { text: root.error-text; color: Theme.status_danger_text; font-size: 12px; wrap: word-wrap; }
                 }
             }
 
             HorizontalLayout {
                 alignment: end;
                 spacing: 8px;
-                ActionButton {
-                    label: "Cancel";
+                SecondaryButton {
+                    text: @tr("Cancel");
                     enabled: !root.busy;
                     clicked => { root.close(); }
                 }
-                ActionButton {
-                    label: root.busy ? "Syncing..." : "Save & Sync Now";
-                    primary: true;
+                PrimaryButton {
+                    icon: @image-url("assets/icons/cloud.svg");
+                    text: root.busy ? @tr("Syncing...") : @tr("Save & Sync Now");
                     enabled: !root.busy;
                     clicked => { root.run-sync(); }
                 }

@@ -51,11 +51,11 @@ impl VaultCrdt {
         doc.set_peer_id(peer_id)
             .map_err(|e| SyncError::Crdt(e.to_string()))?;
 
-        if let Some(bytes) = snapshot {
-            if !bytes.is_empty() {
-                doc.import(bytes)
-                    .map_err(|e| SyncError::Crdt(e.to_string()))?;
-            }
+        if let Some(bytes) = snapshot
+            && !bytes.is_empty()
+        {
+            doc.import(bytes)
+                .map_err(|e| SyncError::Crdt(e.to_string()))?;
         }
         Ok(Self { doc })
     }

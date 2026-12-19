@@ -56,10 +56,10 @@ impl Vault {
 
     /// Return this local device's persistent random 16-byte ID, creating one on first call.
     pub fn device_id(&self) -> Result<[u8; 16], StoreError> {
-        if let Some(bytes) = self.load_sync_meta_blob(KEY_DEVICE_ID)? {
-            if let Ok(arr) = <[u8; 16]>::try_from(bytes.as_slice()) {
-                return Ok(arr);
-            }
+        if let Some(bytes) = self.load_sync_meta_blob(KEY_DEVICE_ID)?
+            && let Ok(arr) = <[u8; 16]>::try_from(bytes.as_slice())
+        {
+            return Ok(arr);
         }
         let id = random_bytes_16();
         self.save_sync_meta_blob(KEY_DEVICE_ID, &id)?;

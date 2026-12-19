@@ -167,10 +167,10 @@ fn read_http_request(socket: &TcpStream) -> std::io::Result<(String, String, Opt
         if n == 0 || line == "\r\n" || line == "\n" {
             break;
         }
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("range") {
-                range_header = Some(v.trim().to_string());
-            }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("range")
+        {
+            range_header = Some(v.trim().to_string());
         }
     }
     Ok((method, path, range_header))

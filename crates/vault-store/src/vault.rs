@@ -382,10 +382,10 @@ impl Vault {
         let mut stream = self.open_stream(file_id)?;
 
         let dest = dest_path.as_ref();
-        if let Some(parent) = dest.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
 
         let mut out = File::create(dest)?;

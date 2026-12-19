@@ -1,6 +1,12 @@
 import { Theme } from "theme.slint";
-import { LineEdit } from "std-widgets.slint";
-import { ActionButton, FilterChip, LightboxAlbumEntry } from "components.slint";
+import {
+    CustomTextInput,
+    DangerButton,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+} from "controls.slint";
+import { LightboxAlbumEntry } from "types.slint";
 
 export component LightboxOverlay inherits Rectangle {
     in property <string> title-text;
@@ -40,7 +46,7 @@ export component LightboxOverlay inherits Rectangle {
 
     width: 100%;
     height: 100%;
-    background: Theme.c09090bf2;
+    background: Theme.bg_lightbox;
 
     TouchArea { }
 
@@ -50,10 +56,10 @@ export component LightboxOverlay inherits Rectangle {
 
         // Header bar
         Rectangle {
-            height: 54px;
-            background: Theme.c18181be6;
+            height: 56px;
+            background: Theme.bg_toolbar;
             border-width: 1px;
-            border-color: Theme.c27272a;
+            border-color: Theme.border_subtle;
 
             HorizontalLayout {
                 padding-left: 16px;
@@ -63,49 +69,62 @@ export component LightboxOverlay inherits Rectangle {
 
                 VerticalLayout {
                     alignment: center;
-                    Text { text: root.title-text; color: Theme.cfafafa; font-size: 14px; font-weight: 600; overflow: elide; }
-                    Text { text: root.meta-text; color: Theme.ca1a1aa; font-size: 11px; overflow: elide; }
+                    Text { text: root.title-text; color: Theme.text_primary; font-size: 14px; font-weight: 700; overflow: elide; }
+                    Text { text: root.meta-text; color: Theme.text_muted; font-size: 11px; overflow: elide; }
                 }
 
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: end;
 
-                    ActionButton {
-                        label: root.is-favorite ? "★ Starred" : "☆ Star";
-                        primary: root.is-favorite;
+                    SecondaryButton {
+                        icon: @image-url("assets/icons/star.svg");
+                        text: root.is-favorite ? @tr("Starred") : @tr("Star");
+                        active: root.is-favorite;
                         clicked => { root.toggle-favorite(); }
                     }
-                    if root.is-image : ActionButton {
-                        label: "-";
+                    if root.is-image : SecondaryButton {
+                        text: "-";
                         clicked => { root.zoom = Math.max(0.5, root.zoom - 0.25); }
                     }
-                    if root.is-image : ActionButton {
-                        label: Math.round(root.zoom * 100) + "%";
+                    if root.is-image : SecondaryButton {
+                        text: Math.round(root.zoom * 100) + "%";
                         clicked => { root.zoom = 1.0; }
                     }
-                    if root.is-image : ActionButton {
-                        label: "+";
+                    if root.is-image : SecondaryButton {
+                        text: "+";
                         clicked => { root.zoom = Math.min(4.0, root.zoom + 0.25); }
                     }
-                    if root.is-image && !root.is-original : ActionButton {
-                        label: "Full Original";
+                    if root.is-image && !root.is-original : SecondaryButton {
+                        text: @tr("Original");
                         enabled: !root.loading;
                         clicked => { root.load-original(); }
                     }
-                    ActionButton { label: "Export..."; clicked => { root.export-file(); } }
-                    ActionButton { label: "Delete"; danger: true; clicked => { root.delete-file(); } }
-                    ActionButton { label: "Close (Esc)"; primary: true; clicked => { root.close(); } }
+                    SecondaryButton {
+                        icon: @image-url("assets/icons/download.svg");
+                        text: @tr("Export");
+                        clicked => { root.export-file(); }
+                    }
+                    DangerButton {
+                        icon: @image-url("assets/icons/trash.svg");
+                        text: @tr("Delete");
+                        clicked => { root.delete-file(); }
+                    }
+                    PrimaryButton {
+                        icon: @image-url("assets/icons/close.svg");
+                        text: @tr("Close");
+                        clicked => { root.close(); }
+                    }
                 }
             }
         }
 
-        // Quick Tags & Albums bar
+        // Tags & Albums Strip
         Rectangle {
             height: 44px;
-            background: Theme.c111113;
+            background: Theme.bg_sidebar;
             border-width: 1px;
-            border-color: Theme.c27272a;
+            border-color: Theme.border_subtle;
 
             HorizontalLayout {
                 padding-left: 16px;
@@ -113,15 +132,20 @@ export component LightboxOverlay inherits Rectangle {
                 spacing: 8px;
                 alignment: start;
 
-                Text { text: "Tags:"; color: Theme.c71717a; font-size: 11px; vertical-alignment: center; }
-                for t in root.file-tags : FilterChip {
+                VerticalLayout {
+                    alignment: center;
+                    Image { source: @image-url("assets/icons/tag.svg"); colorize: Theme.text_dim; width: 13px; height: 13px; }
+                }
+                for t in root.file-tags : FilterPill {
                     label: "#" + t + " ×";
                     active: true;
                     clicked => { root.remove-tag(t); }
                 }
-                LineEdit {
-                    width: 130px;
-                    placeholder-text: "+ tag (Enter)";
+                CustomTextInput {
+                    horizontal-stretch: 0;
+                    width: 148px;
+                    input-height: 28px;
+                    placeholder: @tr("+ tag (Enter)");
                     text <=> root.new-tag-input;
                     accepted => {
                         if (root.new-tag-input != "") {
@@ -131,13 +155,12 @@ export component LightboxOverlay inherits Rectangle {
                     }
                 }
 
-                if root.file-albums.length > 0 : Text {
-                    text: "Albums:";
-                    color: Theme.c71717a;
-                    font-size: 11px;
-                    vertical-alignment: center;
+                if root.file-albums.length > 0 : Rectangle { width: 1px; height: 20px; background: Theme.border_default; }
+                if root.file-albums.length > 0 : VerticalLayout {
+                    alignment: center;
+                    Image { source: @image-url("assets/icons/folder.svg"); colorize: Theme.text_dim; width: 13px; height: 13px; }
                 }
-                for alb in root.file-albums : FilterChip {
+                for alb in root.file-albums : FilterPill {
                     label: (alb.member ? "✓ " : "+ ") + alb.name;
                     active: alb.member;
                     clicked => { root.toggle-album(alb.album-id); }
@@ -145,7 +168,7 @@ export component LightboxOverlay inherits Rectangle {
             }
         }
 
-        // Main media stage
+        // Main stage
         Rectangle {
             vertical-stretch: 1;
             clip: true;
@@ -153,12 +176,12 @@ export component LightboxOverlay inherits Rectangle {
             if root.is-image : Flickable {
                 width: 100%;
                 height: 100%;
-                viewport-width: Math.max(self.width, self.width * root.zoom);
-                viewport-height: Math.max(self.height, self.height * root.zoom);
+                content-width: Math.max(self.width, self.width * root.zoom);
+                content-height: Math.max(self.height, self.height * root.zoom);
 
                 Image {
-                    width: parent.viewport-width;
-                    height: parent.viewport-height;
+                    width: parent.content-width;
+                    height: parent.content-height;
                     source: root.preview-image;
                     image-fit: contain;
                 }
@@ -185,38 +208,39 @@ export component LightboxOverlay inherits Rectangle {
             if !root.is-image && !root.is-video : VerticalLayout {
                 alignment: center;
                 spacing: 10px;
-                Text { text: "Binary / Document File"; color: Theme.cd4d4d8; font-size: 16px; horizontal-alignment: center; }
-                Text { text: "Use 'Export...' to decrypt and save a verified copy to disk."; color: Theme.ca1a1aa; font-size: 13px; horizontal-alignment: center; }
+                Text { text: @tr("Encrypted Document / Binary File"); color: Theme.text_primary; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
+                Text { text: @tr("Click Export to decrypt and save a BLAKE3-verified copy."); color: Theme.text_muted; font-size: 13px; horizontal-alignment: center; }
             }
 
             if root.loading : Rectangle {
-                x: (parent.width - 170px) / 2;
+                x: (parent.width - 200px) / 2;
                 y: 16px;
-                width: 170px;
-                height: 28px;
-                border-radius: 14px;
-                background: Theme.c18181bdd;
+                width: 200px;
+                height: 30px;
+                border-radius: 15px;
+                background: Theme.bg_modal;
                 border-width: 1px;
-                border-color: Theme.c3f3f46;
+                border-color: Theme.border_strong;
                 Text {
-                    text: root.is-video ? "Streaming encrypted video..." : "Decrypting in RAM...";
-                    color: Theme.ce4e4e7;
+                    text: root.is-video ? @tr("Streaming encrypted video...") : @tr("Decrypting in RAM...");
+                    color: Theme.text_primary;
                     font-size: 11px;
+                    font-weight: 500;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
 
-            ActionButton { x: 16px; y: (parent.height - self.height) / 2; label: "<"; clicked => { root.prev(); } }
-            ActionButton { x: parent.width - self.width - 16px; y: (parent.height - self.height) / 2; label: ">"; clicked => { root.next(); } }
+            SecondaryButton { x: 16px; y: (parent.height - self.height) / 2; text: "<"; clicked => { root.prev(); } }
+            SecondaryButton { x: parent.width - self.width - 16px; y: (parent.height - self.height) / 2; text: ">"; clicked => { root.next(); } }
         }
 
         // Video transport bar
         if root.is-video : Rectangle {
             height: 56px;
-            background: Theme.c18181be6;
+            background: Theme.bg_toolbar;
             border-width: 1px;
-            border-color: Theme.c27272a;
+            border-color: Theme.border_subtle;
 
             HorizontalLayout {
                 padding-left: 16px;
@@ -224,13 +248,13 @@ export component LightboxOverlay inherits Rectangle {
                 spacing: 10px;
                 alignment: center;
 
-                ActionButton {
-                    label: root.video-playing ? "Pause" : "Play";
-                    primary: true;
+                PrimaryButton {
+                    icon: root.video-playing ? @image-url("assets/icons/pause.svg") : @image-url("assets/icons/play.svg");
+                    text: root.video-playing ? @tr("Pause") : @tr("Play");
                     clicked => { root.video-toggle-play(); }
                 }
-                ActionButton { label: "-5s"; clicked => { root.video-skip-ms(-5000); } }
-                ActionButton { label: "+5s"; clicked => { root.video-skip-ms(5000); } }
+                SecondaryButton { text: "-5s"; clicked => { root.video-skip-ms(-5000); } }
+                SecondaryButton { text: "+5s"; clicked => { root.video-skip-ms(5000); } }
 
                 seek-track := Rectangle {
                     horizontal-stretch: 1;
@@ -242,7 +266,7 @@ export component LightboxOverlay inherits Rectangle {
                         width: 100%;
                         height: 6px;
                         border-radius: 3px;
-                        background: Theme.c3f3f46;
+                        background: Theme.border_strong;
                         clip: true;
 
                         Rectangle {
@@ -250,7 +274,7 @@ export component LightboxOverlay inherits Rectangle {
                             width: root.video-duration-ms > 0
                                 ? parent.width * Math.clamp(root.video-position-ms / root.video-duration-ms, 0.0, 1.0)
                                 : 0px;
-                            background: Theme.c3b82f6;
+                            background: Theme.accent_primary;
                         }
                     }
 
@@ -264,8 +288,13 @@ export component LightboxOverlay inherits Rectangle {
                     }
                 }
 
-                Text { text: root.video-time-label; color: Theme.ce4e4e7; font-size: 12px; vertical-alignment: center; }
-                ActionButton { label: root.video-muted ? "Muted" : "Audio"; clicked => { root.video-toggle-mute(); } }
+                Text { text: root.video-time-label; color: Theme.text_secondary; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+
+                SecondaryButton {
+                    icon: root.video-muted ? @image-url("assets/icons/mute.svg") : @image-url("assets/icons/volume.svg");
+                    active: !root.video-muted;
+                    clicked => { root.video-toggle-mute(); }
+                }
 
                 vol-track := Rectangle {
                     width: 84px;
@@ -277,15 +306,13 @@ export component LightboxOverlay inherits Rectangle {
                         width: 100%;
                         height: 6px;
                         border-radius: 3px;
-                        background: Theme.c3f3f46;
+                        background: Theme.border_strong;
                         clip: true;
 
                         Rectangle {
                             height: 100%;
-                            width: root.video-muted
-                                ? 0px
-                                : parent.width * Math.clamp(root.video-volume, 0.0, 1.0);
-                            background: Theme.c60a5fa;
+                            width: root.video-muted ? 0px : parent.width * Math.clamp(root.video-volume, 0.0, 1.0);
+                            background: Theme.accent_hover;
                         }
                     }
 

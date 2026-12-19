@@ -1,6 +1,11 @@
-import { LineEdit } from "std-widgets.slint";
-import { ActionButton, FilterChip } from "components.slint";
 import { Theme } from "theme.slint";
+import {
+    AppearanceControls,
+    CustomTextInput,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+} from "controls.slint";
 
 export component LockScreen inherits Rectangle {
     in-out property <int> auth-mode: 0; // 0 = Unlock, 1 = Create, 2 = Recover
@@ -10,77 +15,123 @@ export component LockScreen inherits Rectangle {
     in-out property <string> recovery-key-input: "";
     in-out property <string> auth-error: "";
     in property <bool> auth-busy: false;
+    in property <int> language-index: 0;
 
     callback browse-vault-dir();
     callback submit-unlock();
     callback submit-create();
     callback submit-recover();
+    callback select-language(int);
 
     width: 100%;
     height: 100%;
-    background: Theme.c09090b;
+    background: Theme.bg_canvas;
 
+    // Top-right appearance & language bar
     Rectangle {
-        width: 480px;
+        x: parent.width - self.width - 20px;
+        y: 16px;
+        width: 220px;
+        height: top-ctrl.preferred-height;
+        border-radius: 10px;
+        background: Theme.bg_card;
+        border-width: 1px;
+        border-color: Theme.border_card;
+
+        top-ctrl := VerticalLayout {
+            padding: 10px;
+            AppearanceControls {
+                language-index: root.language-index;
+                select-language(i) => { root.select-language(i); }
+            }
+        }
+    }
+
+    // Center authentication card
+    Rectangle {
+        width: 472px;
         height: auth-card.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        background: Theme.c18181b;
+        background: Theme.bg_modal;
         border-radius: 14px;
         border-width: 1px;
-        border-color: Theme.c27272a;
+        border-color: Theme.border_modal;
 
         auth-card := VerticalLayout {
-            padding: 28px;
-            spacing: 14px;
+            padding: 30px;
+            spacing: 16px;
 
-            Text {
-                text: "Private Vault";
-                color: Theme.cfafafa;
-                font-size: 26px;
-                font-weight: 700;
-                horizontal-alignment: center;
-            }
-            Text {
-                text: "Zero-Knowledge Encrypted Photo & File Safe";
-                color: Theme.ca1a1aa;
-                font-size: 13px;
-                horizontal-alignment: center;
+            // Brand header
+            VerticalLayout {
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Image {
+                        source: @image-url("assets/logo.svg");
+                        width: 40px;
+                        height: 40px;
+                        image-fit: contain;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: @tr("Private Vault");
+                            color: Theme.text_primary;
+                            font-size: 22px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: @tr("Zero-Knowledge Encrypted Safe");
+                            color: Theme.accent_primary;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                    }
+                }
             }
 
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            // Mode selector pills
             HorizontalLayout {
                 spacing: 8px;
                 alignment: center;
-                FilterChip {
-                    label: "Unlock";
+                FilterPill {
+                    label: @tr("Unlock");
                     active: root.auth-mode == 0;
                     clicked => { root.auth-mode = 0; root.auth-error = ""; }
                 }
-                FilterChip {
-                    label: "Create New";
+                FilterPill {
+                    label: @tr("Create New");
                     active: root.auth-mode == 1;
                     clicked => { root.auth-mode = 1; root.auth-error = ""; }
                 }
-                FilterChip {
-                    label: "Recovery Key";
+                FilterPill {
+                    label: @tr("Recovery Key");
                     active: root.auth-mode == 2;
                     clicked => { root.auth-mode = 2; root.auth-error = ""; }
                 }
             }
 
+            // Vault directory input
             VerticalLayout {
                 spacing: 6px;
-                Text { text: "Vault Directory"; color: Theme.cd4d4d8; font-size: 12px; }
+                Text { text: @tr("Vault Directory"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit {
-                        horizontal-stretch: 1;
+                    CustomTextInput {
                         text <=> root.vault-path;
-                        placeholder-text: "/path/to/my-vault";
+                        placeholder: @tr("Select or enter vault folder path...");
                         enabled: !root.auth-busy;
                     }
-                    ActionButton {
-                        label: "Browse...";
+                    SecondaryButton {
+                        icon: @image-url("assets/icons/folder.svg");
+                        text: @tr("Browse");
                         enabled: !root.auth-busy;
                         clicked => { root.browse-vault-dir(); }
                     }
@@ -89,11 +140,11 @@ export component LockScreen inherits Rectangle {
 
             if root.auth-mode == 0 || root.auth-mode == 1 : VerticalLayout {
                 spacing: 6px;
-                Text { text: "Master Password"; color: Theme.cd4d4d8; font-size: 12px; }
-                LineEdit {
-                    input-type: password;
+                Text { text: @tr("Master Password"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                CustomTextInput {
+                    password: true;
                     text <=> root.password-input;
-                    placeholder-text: "Enter master password";
+                    placeholder: @tr("Enter master password");
                     enabled: !root.auth-busy;
                     accepted => {
                         if (root.auth-mode == 0) { root.submit-unlock(); }
@@ -104,11 +155,11 @@ export component LockScreen inherits Rectangle {
 
             if root.auth-mode == 1 : VerticalLayout {
                 spacing: 6px;
-                Text { text: "Confirm Master Password"; color: Theme.cd4d4d8; font-size: 12px; }
-                LineEdit {
-                    input-type: password;
+                Text { text: @tr("Confirm Master Password"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                CustomTextInput {
+                    password: true;
                     text <=> root.confirm-password-input;
-                    placeholder-text: "Re-enter master password";
+                    placeholder: @tr("Re-enter master password");
                     enabled: !root.auth-busy;
                     accepted => { root.submit-create(); }
                 }
@@ -116,33 +167,33 @@ export component LockScreen inherits Rectangle {
 
             if root.auth-mode == 2 : VerticalLayout {
                 spacing: 6px;
-                Text { text: "Recovery Key (Base32)"; color: Theme.cd4d4d8; font-size: 12px; }
-                LineEdit {
+                Text { text: @tr("Recovery Key (Base32)"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                CustomTextInput {
                     text <=> root.recovery-key-input;
-                    placeholder-text: "XXXX-XXXX-XXXX-...";
+                    placeholder: "XXXX-XXXX-XXXX-...";
                     enabled: !root.auth-busy;
                     accepted => { root.submit-recover(); }
                 }
             }
 
             if root.auth-error != "" : Rectangle {
-                background: Theme.c450a0a;
+                background: Theme.status_danger_surface;
                 border-radius: 6px;
                 border-width: 1px;
-                border-color: Theme.c991b1b;
+                border-color: Theme.status_danger;
                 HorizontalLayout {
                     padding: 10px;
-                    Text { text: root.auth-error; color: Theme.cfca5a5; font-size: 12px; wrap: word-wrap; }
+                    Text { text: root.auth-error; color: Theme.status_danger_text; font-size: 12px; wrap: word-wrap; }
                 }
             }
 
-            ActionButton {
-                label: root.auth-busy
-                    ? "Deriving key (Argon2id)..."
+            PrimaryButton {
+                icon: @image-url("assets/icons/lock.svg");
+                text: root.auth-busy
+                    ? @tr("Deriving key (Argon2id)...")
                     : (root.auth-mode == 0
-                        ? "Unlock Vault"
-                        : (root.auth-mode == 1 ? "Create Encrypted Vault" : "Unlock with Recovery Key"));
-                primary: true;
+                        ? @tr("Unlock Vault")
+                        : (root.auth-mode == 1 ? @tr("Create Encrypted Vault") : @tr("Unlock with Recovery Key")));
                 enabled: !root.auth-busy;
                 clicked => {
                     if (root.auth-mode == 0) { root.submit-unlock(); }

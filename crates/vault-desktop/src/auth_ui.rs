@@ -5,7 +5,11 @@ use slint::ComponentHandle;
 use vault_crypto::{Argon2Params, RecoveryKey};
 use vault_store::Vault;
 
-use crate::{MainWindow, state::trigger_refresh_on_ui};
+use crate::{
+    MainWindow,
+    i18n::{tr, tr_fmt},
+    state::trigger_refresh_on_ui,
+};
 
 pub fn wire_auth_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
     wire_browse_vault_dir(ui);
@@ -25,12 +29,11 @@ fn wire_browse_vault_dir(ui: &MainWindow) {
     let ui_weak = ui.as_weak();
     ui.on_browse_vault_dir(move || {
         if let Some(folder) = rfd::FileDialog::new()
-            .set_title("Select Private Vault Directory")
+            .set_title(tr("Select Private Vault Directory"))
             .pick_folder()
+            && let Some(ui) = ui_weak.upgrade()
         {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_vault_path(folder.display().to_string().into());
-            }
+            ui.set_vault_path(folder.display().to_string().into());
         }
     });
 }
@@ -42,7 +45,7 @@ fn wire_submit_unlock(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
         let path = ui.get_vault_path().to_string();
         let pw = ui.get_password_input().to_string();
         if path.trim().is_empty() || pw.is_empty() {
-            ui.set_auth_error("Please enter both vault directory and master password.".into());
+            ui.set_auth_error(tr("Please enter both vault directory and master password.").into());
             return;
         }
         ui.set_auth_busy(true);
@@ -64,10 +67,12 @@ fn wire_submit_unlock(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
                         }
                         ui.set_password_input("".into());
                         ui.set_is_unlocked(true);
-                        ui.set_status_text("Vault unlocked (zero-knowledge session active)".into());
+                        ui.set_status_text(
+                            tr("Vault unlocked (zero-knowledge session active)").into(),
+                        );
                         trigger_refresh_on_ui(&ui);
                     }
-                    Err(e) => ui.set_auth_error(format!("Unlock failed: {e}").into()),
+                    Err(e) => ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into()),
                 }
             });
         });
@@ -83,15 +88,15 @@ fn wire_submit_create(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
         let confirm = ui.get_confirm_password_input().to_string();
 
         if path.trim().is_empty() {
-            ui.set_auth_error("Please select a directory for the new vault.".into());
+            ui.set_auth_error(tr("Please select a directory for the new vault.").into());
             return;
         }
         if pw.len() < 8 {
-            ui.set_auth_error("Master password should be at least 8 characters.".into());
+            ui.set_auth_error(tr("Master password should be at least 8 characters.").into());
             return;
         }
         if pw != confirm {
-            ui.set_auth_error("Passwords do not match.".into());
+            ui.set_auth_error(tr("Passwords do not match.").into());
             return;
         }
 
@@ -116,10 +121,10 @@ fn wire_submit_create(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
                         ui.set_confirm_password_input("".into());
                         ui.set_created_recovery_key(recovery.to_display_string().into());
                         ui.set_is_unlocked(true);
-                        ui.set_status_text("New encrypted vault created".into());
+                        ui.set_status_text(tr("New encrypted vault created").into());
                         trigger_refresh_on_ui(&ui);
                     }
-                    Err(e) => ui.set_auth_error(format!("Failed to create vault: {e}").into()),
+                    Err(e) => ui.set_auth_error(tr_fmt("Failed to create vault: {}", &[&e]).into()),
                 }
             });
         });
@@ -133,13 +138,13 @@ fn wire_submit_recover(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>
         let path = ui.get_vault_path().to_string();
         let rk_str = ui.get_recovery_key_input().to_string();
         if path.trim().is_empty() || rk_str.trim().is_empty() {
-            ui.set_auth_error("Please enter both vault directory and recovery key.".into());
+            ui.set_auth_error(tr("Please enter both vault directory and recovery key.").into());
             return;
         }
         let recovery = match RecoveryKey::from_display_string(&rk_str) {
             Ok(rk) => rk,
             Err(_) => {
-                ui.set_auth_error("Invalid recovery key format.".into());
+                ui.set_auth_error(tr("Invalid recovery key format.").into());
                 return;
             }
         };
@@ -163,10 +168,10 @@ fn wire_submit_recover(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>
                         }
                         ui.set_recovery_key_input("".into());
                         ui.set_is_unlocked(true);
-                        ui.set_status_text("Unlocked via recovery key".into());
+                        ui.set_status_text(tr("Unlocked via recovery key").into());
                         trigger_refresh_on_ui(&ui);
                     }
-                    Err(e) => ui.set_auth_error(format!("Recovery unlock failed: {e}").into()),
+                    Err(e) => ui.set_auth_error(tr_fmt("Recovery unlock failed: {}", &[&e]).into()),
                 }
             });
         });

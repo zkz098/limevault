@@ -3,7 +3,11 @@ use std::rc::Rc;
 use slint::ComponentHandle;
 use uuid::Uuid;
 
-use crate::{MainWindow, state::AppState};
+use crate::{
+    MainWindow,
+    i18n::{tr, tr_fmt},
+    state::AppState,
+};
 
 pub fn wire_organize_callbacks(ui: &MainWindow, state: Rc<AppState>) {
     wire_sidebar_callbacks(ui, Rc::clone(&state));
@@ -49,10 +53,10 @@ fn wire_sidebar_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             };
             match vault.create_album(name.to_string(), "") {
                 Ok(alb) => {
-                    ui.set_status_text(format!("Created virtual album '{}'", alb.name).into());
+                    ui.set_status_text(tr_fmt("Created virtual album '{}'", &[&alb.name]).into());
                     st.refresh_from_vault(&ui);
                 }
-                Err(e) => ui.set_status_text(format!("Create album failed: {e}").into()),
+                Err(e) => ui.set_status_text(tr_fmt("Create album failed: {}", &[&e]).into()),
             }
         });
     }
@@ -73,10 +77,10 @@ fn wire_sidebar_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             }
             match vault.delete_album(aid) {
                 Ok(_) => {
-                    ui.set_status_text("Deleted virtual album (files preserved)".into());
+                    ui.set_status_text(tr("Deleted virtual album (files preserved)").into());
                     st.refresh_from_vault(&ui);
                 }
-                Err(e) => ui.set_status_text(format!("Delete album failed: {e}").into()),
+                Err(e) => ui.set_status_text(tr_fmt("Delete album failed: {}", &[&e]).into()),
             }
         });
     }
@@ -151,7 +155,8 @@ fn wire_batch_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             for fid in &ids {
                 let _ = vault.set_favorite(*fid, true);
             }
-            ui.set_status_text(format!("Starred {} selected file(s)", ids.len()).into());
+            let count = ids.len();
+            ui.set_status_text(tr_fmt("Starred {} selected file(s)", &[&count]).into());
             st.refresh_from_vault(&ui);
         });
     }
@@ -168,7 +173,8 @@ fn wire_batch_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             for fid in &ids {
                 let _ = vault.add_tag(*fid, &tag);
             }
-            ui.set_status_text(format!("Added tag '#{tag}' to {} file(s)", ids.len()).into());
+            let count = ids.len();
+            ui.set_status_text(tr_fmt("Added tag '#{}' to {} file(s)", &[&tag, &count]).into());
             st.refresh_from_vault(&ui);
         });
     }
@@ -187,7 +193,8 @@ fn wire_batch_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             for fid in &ids {
                 let _ = vault.add_file_to_album(aid, *fid);
             }
-            ui.set_status_text(format!("Added {} file(s) to album", ids.len()).into());
+            let count = ids.len();
+            ui.set_status_text(tr_fmt("Added {} file(s) to album", &[&count]).into());
             state.refresh_from_vault(&ui);
         });
     }

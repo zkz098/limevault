@@ -242,13 +242,12 @@ fn pump_pcm_stdout(
             slice = &slice[need..];
         }
 
-        let chunks = slice.chunks_exact(4);
-        let rem = chunks.remainder();
+        let (chunks, rem) = slice.as_chunks::<4>();
         for b in chunks {
             if stop.load(Ordering::Relaxed) {
                 return;
             }
-            let sample = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            let sample = f32::from_le_bytes(*b);
             push_sample_blocking(prod, sample, stop);
         }
         if !rem.is_empty() {

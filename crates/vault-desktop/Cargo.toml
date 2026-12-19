@@ -15,6 +15,7 @@ lru.workspace = true
 rayon.workspace = true
 rfd.workspace = true
 slint.workspace = true
+sys-locale.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 vault-crypto = { path = "../vault-crypto" }

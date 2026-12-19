@@ -1,20 +1,35 @@
-import { Theme } from "theme.slint";
-import { LineEdit, ListView } from "std-widgets.slint";
-import { ActionButton, AlbumEntry, FilterChip, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry } from "components.slint";
+import { ListView } from "std-widgets.slint";
+import { Theme, ColorModePref, ThemeAccent } from "theme.slint";
+import {
+    CustomTextInput,
+    DangerButton,
+    FilterPill,
+    PrimaryButton,
+    SearchInput,
+    SecondaryButton,
+} from "controls.slint";
+import { AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry } from "types.slint";
+import { GalleryTile } from "gallery_tile.slint";
 import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
 import { Sidebar } from "sidebar.slint";
 import { SyncModal } from "sync_modal.slint";
 
-export { AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry }
+export {
+    Theme, ColorModePref, ThemeAccent,
+    AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry,
+}
 
 export component MainWindow inherits Window {
-    title: "Private Vault — Encrypted Photo & File Safe";
-    min-width: 1040px;
-    min-height: 660px;
+    title: @tr("Private Vault — Encrypted Photo & File Safe");
+    min-width: 1020px;
+    min-height: 640px;
     preferred-width: 1360px;
     preferred-height: 840px;
-    background: Theme.c09090b;
+    background: Theme.bg_canvas;
+
+    // Language state (0 = zh_CN, 1 = zh_TW, 2 = en)
+    in-out property <int> language-index: 0;
 
     // Auth / Lock Screen state
     in-out property <bool> is-unlocked: false;
@@ -37,7 +52,7 @@ export component MainWindow inherits Window {
 
     // Gallery state
     in-out property <string> stats-summary: "";
-    in-out property <string> status-text: "Ready";
+    in-out property <string> status-text: "";
     in-out property <bool> busy: false;
     in-out property <string> search-query: "";
     in-out property <int> media-filter: 0;
@@ -80,7 +95,8 @@ export component MainWindow inherits Window {
     in-out property <string> video-time-label: "00:00 / 00:00";
     in-out property <float> lightbox-zoom: 1.0;
 
-    // Auth callbacks
+    // Language & Auth callbacks
+    callback select-language(int);
     callback browse-vault-dir();
     callback submit-unlock();
     callback submit-create();
@@ -99,7 +115,7 @@ export component MainWindow inherits Window {
     callback open-item(int);
     callback toggle-select-item(string);
 
-    // Organization callbacks (Sidebar + Batch + Lightbox)
+    // Organization callbacks
     callback select-library-filter(int, bool);
     callback select-album(string);
     callback create-album(string);
@@ -154,10 +170,12 @@ export component MainWindow inherits Window {
             recovery-key-input <=> root.recovery-key-input;
             auth-error <=> root.auth-error;
             auth-busy: root.auth-busy;
+            language-index: root.language-index;
             browse-vault-dir => { root.browse-vault-dir(); }
             submit-unlock => { root.submit-unlock(); }
             submit-create => { root.submit-create(); }
             submit-recover => { root.submit-recover(); }
+            select-language(i) => { root.select-language(i); }
         }
 
         if root.is-unlocked : HorizontalLayout {
@@ -170,39 +188,58 @@ export component MainWindow inherits Window {
                 favorites-count: root.favorites-count;
                 albums: root.sidebar-albums;
                 tags: root.sidebar-tags;
+                language-index: root.language-index;
                 select-library-filter(f, fav) => { root.select-library-filter(f, fav); }
                 select-album(id) => { root.select-album(id); }
                 create-album(name) => { root.create-album(name); }
                 delete-album(id) => { root.delete-album(id); }
                 toggle-tag-filter(t) => { root.toggle-tag-filter(t); }
                 clear-tag-filters => { root.clear-tag-filters(); }
+                select-language(i) => { root.select-language(i); }
             }
 
             VerticalLayout {
                 horizontal-stretch: 1;
 
-                // Top toolbar
+                // Top toolbar (limedl style)
                 Rectangle {
                     height: 58px;
-                    background: Theme.c18181b;
-                    border-width: 1px;
-                    border-color: Theme.c27272a;
+                    background: Theme.bg_toolbar;
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        width: 100%;
+                        height: 1px;
+                        background: Theme.border_subtle;
+                    }
 
                     HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
+                        padding-left: 18px;
+                        padding-right: 18px;
                         spacing: 12px;
                         alignment: space-between;
 
                         HorizontalLayout {
-                            spacing: 10px;
+                            spacing: 14px;
                             alignment: start;
 
-                            Text { text: "Private Vault"; color: Theme.cfafafa; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                            Text {
+                                text: root.favorites-only
+                                    ? @tr("Favorites")
+                                    : (root.media-filter == 1
+                                        ? @tr("Photos")
+                                        : (root.media-filter == 2
+                                            ? @tr("Videos")
+                                            : (root.media-filter == 3 ? @tr("Other Files") : @tr("All Files"))));
+                                color: Theme.text_primary;
+                                font-size: 16px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
 
-                            LineEdit {
-                                width: 240px;
-                                placeholder-text: "Search files...";
+                            SearchInput {
+                                input-width: 240px;
+                                placeholder: @tr("Search files...");
                                 text <=> root.search-query;
                                 edited(txt) => { root.filter-changed(txt, root.media-filter); }
                             }
@@ -212,10 +249,29 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             alignment: end;
 
-                            ActionButton { label: "+ Import"; primary: true; enabled: !root.busy; clicked => { root.import-files(); } }
-                            ActionButton { label: "Sync"; enabled: !root.busy; clicked => { root.open-sync-modal(); } }
-                            ActionButton { label: "Verify"; enabled: !root.busy; clicked => { root.verify-vault(); } }
-                            ActionButton { label: "Lock"; danger: true; clicked => { root.lock-vault(); } }
+                            PrimaryButton {
+                                icon: @image-url("assets/icons/plus.svg");
+                                text: @tr("Import");
+                                enabled: !root.busy;
+                                clicked => { root.import-files(); }
+                            }
+                            SecondaryButton {
+                                icon: @image-url("assets/icons/cloud.svg");
+                                text: @tr("Sync");
+                                enabled: !root.busy;
+                                clicked => { root.open-sync-modal(); }
+                            }
+                            SecondaryButton {
+                                icon: @image-url("assets/icons/shield.svg");
+                                text: @tr("Verify");
+                                enabled: !root.busy;
+                                clicked => { root.verify-vault(); }
+                            }
+                            DangerButton {
+                                icon: @image-url("assets/icons/lock.svg");
+                                text: @tr("Lock");
+                                clicked => { root.lock-vault(); }
+                            }
                         }
                     }
                 }
@@ -223,9 +279,9 @@ export component MainWindow inherits Window {
                 // Batch multi-select bar
                 if root.selected-count > 0 : Rectangle {
                     height: 46px;
-                    background: Theme.c27272a;
+                    background: Theme.accent_tint;
                     border-width: 1px;
-                    border-color: Theme.c3b82f6;
+                    border-color: Theme.accent_primary;
 
                     HorizontalLayout {
                         padding-left: 16px;
@@ -235,11 +291,23 @@ export component MainWindow inherits Window {
 
                         HorizontalLayout {
                             spacing: 8px;
-                            Text { text: root.selected-count + " selected"; color: #ffffff; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            ActionButton { label: "★ Star"; clicked => { root.batch-favorite(); } }
-                            LineEdit {
-                                width: 140px;
-                                placeholder-text: "Batch tag...";
+                            Text {
+                                text: @tr("{} selected", root.selected-count);
+                                color: Theme.accent_primary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            SecondaryButton {
+                                icon: @image-url("assets/icons/star.svg");
+                                text: @tr("Star");
+                                clicked => { root.batch-favorite(); }
+                            }
+                            CustomTextInput {
+                                horizontal-stretch: 0;
+                                width: 150px;
+                                input-height: 30px;
+                                placeholder: @tr("Batch tag...");
                                 text <=> root.batch-tag-input;
                                 accepted => {
                                     if (root.batch-tag-input != "") {
@@ -248,29 +316,49 @@ export component MainWindow inherits Window {
                                     }
                                 }
                             }
-                            for alb in root.sidebar-albums : FilterChip {
+                            for alb in root.sidebar-albums : FilterPill {
                                 label: "+ " + alb.name;
                                 active: false;
                                 clicked => { root.batch-add-to-album(alb.album-id); }
                             }
                         }
 
-                        ActionButton { label: "Clear"; clicked => { root.batch-clear-selection(); } }
+                        SecondaryButton { text: @tr("Clear"); clicked => { root.batch-clear-selection(); } }
                     }
                 }
 
-                // Virtualized photo/video grid
+                // Virtualized Gallery Viewport
                 gallery-area := Rectangle {
                     vertical-stretch: 1;
-                    background: Theme.c09090b;
+                    background: Theme.bg_canvas;
 
                     changed width => { root.viewport-width-changed(self.width / 1px); }
 
                     if root.total-filtered-items == 0 : VerticalLayout {
                         alignment: center;
                         spacing: 12px;
-                        Text { text: "No encrypted files match current view"; color: Theme.ca1a1aa; font-size: 16px; horizontal-alignment: center; }
-                        Text { text: "Import photos/videos, sync from remote, or adjust sidebar filters."; color: Theme.c71717a; font-size: 13px; horizontal-alignment: center; }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 56px;
+                                height: 56px;
+                                border-radius: 16px;
+                                background: Theme.bg_card;
+                                border-width: 1px;
+                                border-color: Theme.border_card;
+                                Image {
+                                    source: @image-url("assets/icons/shield.svg");
+                                    colorize: Theme.accent_primary;
+                                    width: 26px;
+                                    height: 26px;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                            }
+                        }
+                        Text { text: @tr("No encrypted files in this view"); color: Theme.text_primary; font-size: 15px; font-weight: 600; horizontal-alignment: center; }
+                        Text { text: @tr("Click Import to encrypt photos or videos, or Sync to pull from a remote vault."); color: Theme.text_muted; font-size: 12px; horizontal-alignment: center; }
                     }
 
                     if root.total-filtered-items > 0 : ListView {
@@ -278,191 +366,79 @@ export component MainWindow inherits Window {
                         height: 100%;
 
                         for row in root.gallery-rows : Rectangle {
-                            height: 238px;
+                            height: 242px;
                             background: transparent;
 
                             HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
+                                padding-left: 18px;
+                                padding-right: 18px;
                                 padding-top: 8px;
                                 padding-bottom: 8px;
-                                spacing: 12px;
+                                spacing: 14px;
                                 alignment: start;
 
-                                for item in row.items : Rectangle {
-                                    width: 196px;
-                                    height: 222px;
-                                    border-radius: 10px;
-                                    background: tile-touch.has-hover ? Theme.c27272a : Theme.c18181b;
-                                    border-width: item.selected ? 2px : 1px;
-                                    border-color: item.selected ? Theme.c60a5fa : (tile-touch.has-hover ? Theme.c3b82f6 : Theme.c27272a);
-                                    clip: true;
-
-                                    VerticalLayout {
-                                        padding: 0px;
-                                        spacing: 0px;
-
-                                        Rectangle {
-                                            height: 168px;
-                                            background: Theme.c111113;
-                                            clip: true;
-
-                                            if item.has-thumb : Image { width: 100%; height: 100%; source: item.thumbnail; image-fit: cover; }
-
-                                            if !item.has-thumb : VerticalLayout {
-                                                alignment: center;
-                                                Text {
-                                                    text: item.is-video ? "VIDEO" : "FILE";
-                                                    color: item.is-video ? Theme.c60a5fa : Theme.ca1a1aa;
-                                                    font-size: 18px;
-                                                    font-weight: 700;
-                                                    horizontal-alignment: center;
-                                                }
-                                            }
-
-                                            if item.favorite : Rectangle {
-                                                x: parent.width - 28px;
-                                                y: 6px;
-                                                width: 22px;
-                                                height: 22px;
-                                                border-radius: 11px;
-                                                background: Theme.c000000cc;
-                                                Text { text: "★"; color: Theme.cfbbf24; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                                            }
-
-                                            if item.is-video : Rectangle {
-                                                x: parent.width - self.width - 8px;
-                                                y: parent.height - self.height - 8px;
-                                                width: 58px;
-                                                height: 20px;
-                                                border-radius: 4px;
-                                                background: Theme.c000000cc;
-                                                Text {
-                                                    text: item.duration-label != "" ? item.duration-label : "VIDEO";
-                                                    color: #ffffff;
-                                                    font-size: 10px;
-                                                    font-weight: 600;
-                                                    horizontal-alignment: center;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-
-                                            if item.has-thumb && !item.thumb-loaded : Rectangle {
-                                                x: 8px;
-                                                y: parent.height - 26px;
-                                                width: 56px;
-                                                height: 18px;
-                                                border-radius: 4px;
-                                                background: Theme.c00000099;
-                                                Text { text: "Decrypting"; color: Theme.ce4e4e7; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
-                                            }
-                                        }
-
-                                        VerticalLayout {
-                                            padding-left: 8px;
-                                            padding-right: 8px;
-                                            padding-top: 6px;
-                                            padding-bottom: 6px;
-                                            spacing: 2px;
-
-                                            Text { text: item.name; color: Theme.cf4f4f5; font-size: 12px; font-weight: 500; overflow: elide; }
-                                            Text { text: item.meta-label; color: Theme.ca1a1aa; font-size: 10px; overflow: elide; }
-                                        }
-                                    }
-
-                                    tile-touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.open-item(item.index); }
-                                    }
-
-                                    // Top-left selection toggle checkbox
-                                    Rectangle {
-                                        x: 8px;
-                                        y: 8px;
-                                        width: 22px;
-                                        height: 22px;
-                                        border-radius: 5px;
-                                        background: item.selected ? Theme.c3b82f6 : Theme.c00000099;
-                                        border-width: 1px;
-                                        border-color: item.selected ? Theme.c60a5fa : Theme.cd4d4d8;
-                                        opacity: (item.selected || tile-touch.has-hover || check-touch.has-hover) ? 1.0 : 0.0;
-
-                                        Text {
-                                            text: item.selected ? "✓" : "";
-                                            color: #ffffff;
-                                            font-size: 12px;
-                                            font-weight: 700;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-
-                                        check-touch := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.toggle-select-item(item.file-id); }
-                                        }
-                                    }
+                                for item in row.items : GalleryTile {
+                                    item: item;
+                                    open-item(idx) => { root.open-item(idx); }
+                                    toggle-select(fid) => { root.toggle-select-item(fid); }
                                 }
                             }
                         }
                     }
                 }
 
+                // Bottom status bar
                 Rectangle {
-                    height: 28px;
-                    background: Theme.c18181b;
-                    border-width: 1px;
-                    border-color: Theme.c27272a;
+                    height: 30px;
+                    background: Theme.bg_toolbar;
+
+                    Rectangle { width: 100%; height: 1px; background: Theme.border_subtle; }
 
                     HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
+                        padding-left: 18px;
+                        padding-right: 18px;
                         alignment: space-between;
 
-                        Text { text: root.status-text; color: Theme.ca1a1aa; font-size: 11px; vertical-alignment: center; }
-                        Text { text: root.stats-summary; color: Theme.c71717a; font-size: 11px; vertical-alignment: center; }
+                        Text { text: root.status-text; color: Theme.text_muted; font-size: 11px; vertical-alignment: center; }
+                        Text { text: root.stats-summary; color: Theme.text_dim; font-size: 11px; vertical-alignment: center; }
                     }
                 }
             }
         }
 
+        // Recovery key modal
         if root.created-recovery-key != "" : Rectangle {
             width: 100%;
             height: 100%;
-            background: Theme.c000000cc;
+            background: Theme.bg_scrim;
             TouchArea { }
             Rectangle {
                 width: 560px;
                 height: rec-box.preferred-height;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                background: Theme.c18181b;
+                background: Theme.bg_modal;
                 border-radius: 12px;
                 border-width: 1px;
-                border-color: Theme.cf59e0b;
+                border-color: Theme.status_amber;
 
                 rec-box := VerticalLayout {
                     padding: 24px;
                     spacing: 14px;
-                    Text { text: "Save Your Recovery Key"; color: Theme.cfbbf24; font-size: 18px; font-weight: 700; }
+                    Text { text: @tr("Save Your Recovery Key"); color: Theme.status_amber; font-size: 18px; font-weight: 700; }
                     Text {
-                        text: "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password.";
-                        color: Theme.cd4d4d8;
+                        text: @tr("Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password.");
+                        color: Theme.text_secondary;
                         font-size: 13px;
                         wrap: word-wrap;
                     }
-                    Rectangle {
-                        background: Theme.c09090b;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Theme.c3f3f46;
-                        HorizontalLayout {
-                            padding: 12px;
-                            LineEdit { text: root.created-recovery-key; read-only: true; horizontal-stretch: 1; }
-                        }
+                    CustomTextInput {
+                        text: root.created-recovery-key;
+                        read-only: true;
                     }
                     HorizontalLayout {
                         alignment: end;
-                        ActionButton { label: "I Have Saved It Safely"; primary: true; clicked => { root.dismiss-recovery-modal(); } }
+                        PrimaryButton { text: @tr("I Have Saved It Safely"); clicked => { root.dismiss-recovery-modal(); } }
                     }
                 }
             }

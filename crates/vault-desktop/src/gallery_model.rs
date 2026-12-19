@@ -55,10 +55,11 @@ pub fn format_timestamp(unix: i64) -> String {
 
 pub fn format_tile_meta(rec: &FileRecord) -> String {
     let size = format_bytes(rec.plain_size);
-    if let Some(media) = &rec.media {
-        if media.width > 0 && media.height > 0 {
-            return format!("{}x{} · {}", media.width, media.height, size);
-        }
+    if let Some(media) = &rec.media
+        && media.width > 0
+        && media.height > 0
+    {
+        return format!("{}x{} · {}", media.width, media.height, size);
     }
     let date = format_timestamp(rec.sort_timestamp());
     if date.is_empty() {
