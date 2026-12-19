@@ -190,7 +190,7 @@ fn parse_exif(bytes: &[u8]) -> ExifInfo {
     }
 }
 
-pub(crate) fn parse_exif_datetime(raw: &str) -> Option<i64> {
+pub fn parse_exif_datetime(raw: &str) -> Option<i64> {
     let trimmed = raw.trim().trim_matches('"');
     NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
         .or_else(|_| NaiveDateTime::parse_from_str(trimmed, "%Y:%m:%d %H:%M:%S"))

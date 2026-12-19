@@ -29,4 +29,5 @@ vault-store = { path = "../vault-store" }
 zeroize.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 tempfile.workspace = true

@@ -18,6 +18,7 @@ const HEADER_MAGIC: &[u8; 6] = b"PVLT\x00\x01";
 const HEADER_VERSION: u16 = 1;
 const SLOT_PASSWORD: u8 = 1;
 const SLOT_RECOVERY: u8 = 2;
+const MAX_HEADER_BYTES: usize = 16 * 1024;
 
 /// Argon2id parameters persisted inside `vault.header`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +160,11 @@ impl VaultHeader {
 
     /// Deserialize and validate magic bytes and version.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
+        if bytes.len() > MAX_HEADER_BYTES {
+            return Err(CryptoError::InvalidHeader(
+                "header exceeds maximum allowed size".into(),
+            ));
+        }
         if bytes.len() < HEADER_MAGIC.len() || &bytes[..HEADER_MAGIC.len()] != HEADER_MAGIC {
             return Err(CryptoError::InvalidHeader(
                 "missing or invalid magic bytes".into(),

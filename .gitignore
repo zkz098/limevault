@@ -6,3 +6,6 @@
 .idea/
 .vscode/
 *.vault-test/
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts

@@ -1,0 +1,162 @@
+use std::fs;
+
+use proptest::prelude::*;
+use redb::StorageBackend;
+use tempfile::tempdir;
+use vault_crypto::LocalDbKey;
+use vault_store::{EncryptedPageBackend, normalize_tag};
+
+#[derive(Debug, Clone)]
+enum BackendOp {
+    Write { offset: u64, data: Vec<u8> },
+    Read { offset: u64, len: usize },
+    SetLen(u64),
+    Reopen,
+}
+
+fn backend_op_strategy() -> impl Strategy<Value = BackendOp> {
+    // Bias offsets & lengths around 4096-byte page boundaries
+    let offset_strat = prop_oneof![
+        0u64..=16_384,
+        prop_oneof![
+            Just(0u64),
+            Just(4095),
+            Just(4096),
+            Just(4097),
+            Just(8191),
+            Just(8192),
+            Just(8193),
+        ],
+    ];
+    let len_strat = prop_oneof![
+        0usize..=6000,
+        prop_oneof![Just(0usize), Just(1), Just(4095), Just(4096), Just(4097)],
+    ];
+
+    prop_oneof![
+        4 => (offset_strat.clone(), prop::collection::vec(any::<u8>(), 0..5000))
+            .prop_map(|(offset, data)| BackendOp::Write { offset, data }),
+        4 => (offset_strat.clone(), len_strat)
+            .prop_map(|(offset, len)| BackendOp::Read { offset, len }),
+        2 => offset_strat.prop_map(BackendOp::SetLen),
+        1 => Just(BackendOp::Reopen),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn encrypted_page_backend_matches_vec_model(
+        key_bytes in any::<[u8; 32]>(),
+        ops in prop::collection::vec(backend_op_strategy(), 1..40),
+    ) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("prop.redb.enc");
+        let key = LocalDbKey::from_bytes(key_bytes);
+
+        let mut backend = EncryptedPageBackend::open_or_create(&path, key.clone()).unwrap();
+        let mut model: Vec<u8> = Vec::new();
+
+        for op in ops {
+            match op {
+                BackendOp::Write { offset, data } => {
+                    backend.write(offset, &data).unwrap();
+                    if !data.is_empty() {
+                        let start = offset as usize;
+                        let end = start + data.len();
+                        if end > model.len() {
+                            model.resize(end, 0);
+                        }
+                        model[start..end].copy_from_slice(&data);
+                    }
+                    prop_assert_eq!(backend.len().unwrap(), model.len() as u64);
+                }
+                BackendOp::Read { offset, len } => {
+                    let res = backend.read(offset, len);
+                    if len == 0 {
+                        prop_assert_eq!(res.unwrap(), Vec::<u8>::new());
+                    } else {
+                        let end = offset.saturating_add(len as u64);
+                        if end > model.len() as u64 {
+                            prop_assert!(res.is_err());
+                        } else {
+                            let got = res.unwrap();
+                            let start = offset as usize;
+                            prop_assert_eq!(got.as_slice(), &model[start..start + len]);
+                        }
+                    }
+                }
+                BackendOp::SetLen(new_len) => {
+                    backend.set_len(new_len).unwrap();
+                    model.resize(new_len as usize, 0);
+                    prop_assert_eq!(backend.len().unwrap(), model.len() as u64);
+                }
+                BackendOp::Reopen => {
+                    backend.sync_data(false).unwrap();
+                    drop(backend);
+                    backend = EncryptedPageBackend::open_or_create(&path, key.clone()).unwrap();
+                    prop_assert_eq!(backend.len().unwrap(), model.len() as u64);
+                    if !model.is_empty() {
+                        let all = backend.read(0, model.len()).unwrap();
+                        prop_assert_eq!(all, model.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn encrypted_page_backend_detects_single_bit_corruption(
+        key_bytes in any::<[u8; 32]>(),
+        payload in prop::collection::vec(any::<u8>(), 1..9000),
+        corrupt_index in any::<usize>(),
+        corrupt_bit in 0u8..8,
+    ) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("corrupt.redb.enc");
+        let key = LocalDbKey::from_bytes(key_bytes);
+
+        {
+            let backend = EncryptedPageBackend::open_or_create(&path, key.clone()).unwrap();
+            backend.write(0, &payload).unwrap();
+            backend.sync_data(false).unwrap();
+        }
+
+        let mut raw = fs::read(&path).unwrap();
+        let idx = corrupt_index % raw.len();
+        raw[idx] ^= 1u8 << corrupt_bit;
+        fs::write(&path, &raw).unwrap();
+
+        let reopened = EncryptedPageBackend::open_or_create(&path, key);
+        match reopened {
+            Err(_) => {
+                // Header MAC or physical length verification failed immediately
+            }
+            Ok(backend) => {
+                // Corruption landed inside a page slot: reading all pages must fail AEAD auth
+                prop_assert!(backend.read(0, payload.len()).is_err());
+            }
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn normalize_tag_invariants(raw in ".*") {
+        match normalize_tag(&raw) {
+            None => {
+                prop_assert!(raw.trim().is_empty());
+            }
+            Some((norm, display)) => {
+                prop_assert!(!norm.is_empty());
+                prop_assert!(!display.is_empty());
+                prop_assert_eq!(display.as_str(), display.trim());
+                let lower = display.to_lowercase();
+                prop_assert_eq!(norm.as_str(), lower.as_str());
+                // Idempotent on normalized display output
+                prop_assert_eq!(normalize_tag(&display), Some((norm, display)));
+            }
+        }
+    }
+}

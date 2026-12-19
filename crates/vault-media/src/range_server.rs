@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 use crate::MediaError;
 
 const STREAM_BUF_SIZE: usize = 64 * 1024;
+const MAX_HTTP_LINE_BYTES: usize = 8 * 1024;
+const MAX_HTTP_HEADERS: usize = 64;
 
 /// Ephemeral loopback-only HTTP/1.1 Range server backed directly by `Vault::open_stream`.
 ///
@@ -153,18 +155,47 @@ fn handle_connection(
 
 fn read_http_request(socket: &TcpStream) -> std::io::Result<(String, String, Option<String>)> {
     let mut reader = BufReader::new(socket);
-    let mut request_line = String::new();
-    reader.read_line(&mut request_line)?;
+    parse_http_request(&mut reader)
+}
+
+fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> std::io::Result<Option<String>> {
+    let mut raw = Vec::new();
+    let n = reader
+        .by_ref()
+        .take((limit + 1) as u64)
+        .read_until(b'\n', &mut raw)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if raw.len() > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "HTTP header line exceeds limit",
+        ));
+    }
+    let line = String::from_utf8(raw)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 HTTP line"))?;
+    Ok(Some(line))
+}
+
+/// Parse a minimal HTTP/1.1 request line and optional `Range` header with strict bounds.
+pub fn parse_http_request<R: BufRead>(
+    reader: &mut R,
+) -> std::io::Result<(String, String, Option<String>)> {
+    let Some(request_line) = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)? else {
+        return Ok((String::new(), String::new(), None));
+    };
 
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_string();
     let path = parts.next().unwrap_or_default().to_string();
 
     let mut range_header = None;
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 || line == "\r\n" || line == "\n" {
+    for _ in 0..MAX_HTTP_HEADERS {
+        let Some(line) = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)? else {
+            break;
+        };
+        if line == "\r\n" || line == "\n" {
             break;
         }
         if let Some((k, v)) = line.split_once(':')
@@ -201,7 +232,8 @@ fn stream_encrypted_range(
     Ok(())
 }
 
-fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
+/// Parse an HTTP `Range: bytes=...` header value against a resource of `total` bytes.
+pub fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
     if total == 0 {
         return None;
     }

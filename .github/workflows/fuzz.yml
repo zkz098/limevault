@@ -1,0 +1,34 @@
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      max_total_time:
+        description: "Seconds per fuzz target"
+        required: false
+        default: "60"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - vault_header
+          - sync_crdt_log
+          - range_http_parser
+          - media_decode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Run fuzz target (${{ matrix.target }})
+        run: |
+          cargo +nightly fuzz run ${{ matrix.target }} --             -max_total_time=${{ inputs.max_total_time || '60' }}             -rss_limit_mb=4096

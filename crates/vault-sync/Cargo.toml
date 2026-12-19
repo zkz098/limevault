@@ -20,4 +20,5 @@ vault-crypto = { path = "../vault-crypto" }
 vault-store = { path = "../vault-store" }
 
 [dev-dependencies]
+proptest.workspace = true
 tempfile.workspace = true

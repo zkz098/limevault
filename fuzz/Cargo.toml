@@ -1,0 +1,44 @@
+[package]
+name = "private-vault-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vault-crypto = { path = "../crates/vault-crypto" }
+vault-media = { path = "../crates/vault-media" }
+vault-sync = { path = "../crates/vault-sync" }
+
+[[bin]]
+name = "vault_header"
+path = "fuzz_targets/vault_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sync_crdt_log"
+path = "fuzz_targets/sync_crdt_log.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "range_http_parser"
+path = "fuzz_targets/range_http_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media_decode"
+path = "fuzz_targets/media_decode.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
