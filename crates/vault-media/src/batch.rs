@@ -1,14 +1,14 @@
 //! Bounded multi-threaded batch file & folder import pipeline with BLAKE3 deduplication,
 //! virtual album mapping, batch tagging, batched `redb` commits, live progress, and cancellation.
 
-use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use uuid::Uuid;
-use vault_store::{FileRecord, Vault};
+use vault_store::{BatchCommitEntry, FileRecord, Vault, normalize_tag};
 
 pub use crate::batch_scan::{
     ScanOptions, ScanResult, ScannedImportItem, compute_file_blake3, is_media_path, parse_tag_list,
@@ -145,6 +145,11 @@ where
     let known_hashes = Mutex::new(load_known_hashes(vault, options.skip_duplicates));
     let mut albums = AlbumResolver::load(vault);
     let fixed_album_id = resolve_fixed_album(vault, &options.album_mode, &mut albums);
+    let normalized_tags: Vec<(String, String)> = options
+        .tags
+        .iter()
+        .filter_map(|t| normalize_tag(t))
+        .collect();
 
     let worker_count = options
         .concurrency
@@ -176,6 +181,7 @@ where
                 items,
                 options,
                 fixed_album_id,
+                &normalized_tags,
                 &mut albums,
                 &mut summary,
                 batch,
@@ -303,6 +309,7 @@ fn commit_coordinator_batch<F>(
     items: &[ScannedImportItem],
     options: &BatchImportOptions,
     fixed_album_id: Option<Uuid>,
+    normalized_tags: &[(String, String)],
     albums: &mut AlbumResolver,
     summary: &mut BatchImportSummary,
     batch: Vec<WorkerOutcome>,
@@ -326,18 +333,26 @@ fn commit_coordinator_batch<F>(
     }
 
     if !prepared_records.is_empty() {
-        match vault.commit_file_records(&prepared_records) {
+        let entries: Vec<BatchCommitEntry<'_>> = prepared_indices
+            .iter()
+            .zip(prepared_records.iter())
+            .map(|(&idx, record)| BatchCommitEntry {
+                record,
+                album_id: resolve_item_album(
+                    vault,
+                    &items[idx],
+                    &options.album_mode,
+                    fixed_album_id,
+                    albums,
+                ),
+                tags: normalized_tags,
+            })
+            .collect();
+
+        match vault.commit_batch_entries(&entries) {
             Ok(()) => {
-                for (idx, rec) in prepared_indices.into_iter().zip(prepared_records.iter()) {
+                for idx in prepared_indices {
                     summary.imported += 1;
-                    apply_post_import_org(
-                        vault,
-                        rec.uuid(),
-                        &items[idx],
-                        options,
-                        fixed_album_id,
-                        albums,
-                    );
                     emit_progress(items, idx, processed, summary, on_progress);
                 }
             }
@@ -366,6 +381,22 @@ fn commit_coordinator_batch<F>(
             }
             WorkerOutcome::Prepared { .. } => {}
         }
+    }
+}
+
+fn resolve_item_album(
+    vault: &Vault,
+    item: &ScannedImportItem,
+    mode: &BatchAlbumMode,
+    fixed_album_id: Option<Uuid>,
+    albums: &mut AlbumResolver,
+) -> Option<Uuid> {
+    match mode {
+        BatchAlbumMode::ByFolderName => item
+            .folder_album
+            .as_deref()
+            .and_then(|name| albums.resolve_or_create(vault, name)),
+        _ => fixed_album_id,
     }
 }
 
@@ -404,28 +435,5 @@ fn resolve_fixed_album(
         BatchAlbumMode::Existing(id) => Some(*id),
         BatchAlbumMode::CreateOrFindByName(name) => albums.resolve_or_create(vault, name),
         BatchAlbumMode::None | BatchAlbumMode::ByFolderName => None,
-    }
-}
-
-fn apply_post_import_org(
-    vault: &Vault,
-    file_id: Uuid,
-    item: &ScannedImportItem,
-    options: &BatchImportOptions,
-    fixed_album_id: Option<Uuid>,
-    albums: &mut AlbumResolver,
-) {
-    let target_album = match &options.album_mode {
-        BatchAlbumMode::ByFolderName => item
-            .folder_album
-            .as_deref()
-            .and_then(|name| albums.resolve_or_create(vault, name)),
-        _ => fixed_album_id,
-    };
-    if let Some(aid) = target_album {
-        let _ = vault.add_file_to_album(aid, file_id);
-    }
-    for tag in &options.tags {
-        let _ = vault.add_tag(file_id, tag);
     }
 }

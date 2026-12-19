@@ -15,6 +15,7 @@ blake3.workspace = true
 chrono.workspace = true
 cpal = { workspace = true, optional = true }
 fast_image_resize.workspace = true
+foldhash.workspace = true
 image.workspace = true
 kamadak-exif.workspace = true
 ringbuf.workspace = true

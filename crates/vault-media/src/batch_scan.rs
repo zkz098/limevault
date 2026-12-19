@@ -1,11 +1,11 @@
 //! File and folder discovery, media filtering, tag parsing, and streaming BLAKE3 hashing
 //! for batch import pipelines.
 
-use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use foldhash::{HashSet, HashSetExt};
 use vault_store::guess_mime;
 
 use crate::{is_supported_image_mime, is_supported_video_mime};

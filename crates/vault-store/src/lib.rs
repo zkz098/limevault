@@ -21,7 +21,7 @@ pub use model::{
     AlbumRecord, DerivativeInput, EncryptedAssetRef, FileAnnotation, FileRecord, ImportOptions,
     MediaMeta, TagSummary, VaultStats, VerifyFailure, VerifyReport,
 };
-pub use organize::normalize_tag;
+pub use organize::{BatchCommitEntry, normalize_tag};
 pub use util::guess_mime;
 pub use vault::Vault;
 

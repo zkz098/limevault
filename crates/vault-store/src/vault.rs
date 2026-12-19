@@ -166,19 +166,31 @@ impl Vault {
         reader: R,
         options: ImportOptions,
     ) -> Result<FileRecord, StoreError> {
-        let record = self.prepare_reader_with_options(virtual_path, mime_type, reader, options)?;
+        let record = self.prepare_reader_inner(virtual_path, mime_type, reader, options, true)?;
         self.commit_file_records(std::slice::from_ref(&record))?;
         Ok(record)
     }
 
     /// Encrypt plaintext and derivative assets directly to CAS without touching the index DB.
-    /// Safe to invoke concurrently across worker threads; finalize with [`Self::commit_file_records`].
+    /// Safe to invoke concurrently across worker threads; finalize with [`Self::commit_file_records`]
+    /// or [`Self::commit_batch_entries`].
     pub fn prepare_reader_with_options<R: Read>(
         &self,
         virtual_path: impl Into<String>,
         mime_type: impl Into<String>,
         reader: R,
         options: ImportOptions,
+    ) -> Result<FileRecord, StoreError> {
+        self.prepare_reader_inner(virtual_path, mime_type, reader, options, false)
+    }
+
+    fn prepare_reader_inner<R: Read>(
+        &self,
+        virtual_path: impl Into<String>,
+        mime_type: impl Into<String>,
+        reader: R,
+        options: ImportOptions,
+        sync_chunks: bool,
     ) -> Result<FileRecord, StoreError> {
         let virtual_path = normalize_virtual_path(&virtual_path.into());
         let name = virtual_path
@@ -190,14 +202,14 @@ impl Vault {
         let mime_type = mime_type.into();
 
         let file_id = *Uuid::now_v7().as_bytes();
-        let blob = self.encrypt_stream_to_cas(file_id, reader)?;
+        let blob = self.encrypt_stream_to_cas(file_id, reader, sync_chunks)?;
 
         let thumbnail = match options.thumbnail {
-            Some(deriv) => Some(self.encrypt_derivative_to_cas(deriv)?),
+            Some(deriv) => Some(self.encrypt_derivative_to_cas(deriv, sync_chunks)?),
             None => None,
         };
         let preview = match options.preview {
-            Some(deriv) => Some(self.encrypt_derivative_to_cas(deriv)?),
+            Some(deriv) => Some(self.encrypt_derivative_to_cas(deriv, sync_chunks)?),
             None => None,
         };
 
@@ -240,36 +252,22 @@ impl Vault {
     /// Commit one or more CAS-prepared [`FileRecord`]s into the encrypted `redb` index
     /// inside a single atomic write transaction.
     pub fn commit_file_records(&self, records: &[FileRecord]) -> Result<(), StoreError> {
-        if records.is_empty() {
-            return Ok(());
-        }
-        let encoded: Vec<Vec<u8>> = records
+        let entries: Vec<crate::BatchCommitEntry<'_>> = records
             .iter()
-            .map(|r| postcard::to_allocvec(r).map_err(|e| StoreError::Serialization(e.to_string())))
-            .collect::<Result<_, _>>()?;
-
-        let write_txn = self.db.begin_write()?;
-        {
-            let mut files = write_txn.open_table(FILES_TABLE)?;
-            let mut timeline = write_txn.open_table(TIMELINE_TABLE)?;
-            let mut refs = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
-            for (record, bytes) in records.iter().zip(encoded.iter()) {
-                files.insert(&record.file_id, bytes.as_slice())?;
-                timeline.insert((-record.sort_timestamp(), &record.file_id), ())?;
-                for cid in record.all_chunk_ids() {
-                    let prev = refs.get(&cid)?.map(|v| v.value()).unwrap_or(0);
-                    refs.insert(&cid, prev + 1)?;
-                }
-            }
-        }
-        write_txn.commit()?;
-        Ok(())
+            .map(|record| crate::BatchCommitEntry {
+                record,
+                album_id: None,
+                tags: &[],
+            })
+            .collect();
+        self.commit_batch_entries(&entries)
     }
 
     fn encrypt_stream_to_cas<R: Read>(
         &self,
         object_id: [u8; 16],
         mut reader: R,
+        sync_chunks: bool,
     ) -> Result<EncryptedBlobMeta, StoreError> {
         let dek = FileDek::generate();
         let nonce_prefix = random_bytes_16();
@@ -300,7 +298,8 @@ impl Vault {
 
             let ciphertext = encrypt_chunk(&ctx, chunk_index, is_final, &current)?;
             let chunk_id = self.keys.compute_chunk_id(&ciphertext);
-            self.chunks.put_chunk(&chunk_id, &ciphertext)?;
+            self.chunks
+                .put_chunk_with_sync(&chunk_id, &ciphertext, sync_chunks)?;
             chunk_ids.push(chunk_id);
 
             current = next;
@@ -321,9 +320,10 @@ impl Vault {
     fn encrypt_derivative_to_cas(
         &self,
         deriv: DerivativeInput,
+        sync_chunks: bool,
     ) -> Result<EncryptedAssetRef, StoreError> {
         let asset_id = *Uuid::now_v7().as_bytes();
-        let blob = self.encrypt_stream_to_cas(asset_id, deriv.bytes.as_slice())?;
+        let blob = self.encrypt_stream_to_cas(asset_id, deriv.bytes.as_slice(), sync_chunks)?;
         Ok(EncryptedAssetRef {
             asset_id,
             mime_type: deriv.mime_type,

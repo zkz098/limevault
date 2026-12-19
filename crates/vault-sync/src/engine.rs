@@ -1,7 +1,8 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use foldhash::HashSet;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use opendal::{EntryMode, Operator};
 use vault_crypto::VaultHeader;

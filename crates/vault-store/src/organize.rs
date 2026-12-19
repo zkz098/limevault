@@ -1,18 +1,27 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
+use foldhash::{HashSet, HashSetExt};
 use redb::ReadableTable;
 use uuid::Uuid;
 
 use crate::{
     error::StoreError,
-    model::{AlbumRecord, FileAnnotation, TagSummary},
+    model::{AlbumRecord, FileAnnotation, FileRecord, TagSummary},
     tables::{
-        ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, FAVORITES_TABLE, FILE_ALBUMS_TABLE,
-        TAG_FILES_TABLE,
+        ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, CHUNK_REFCOUNT_TABLE, FAVORITES_TABLE,
+        FILE_ALBUMS_TABLE, FILES_TABLE, TAG_FILES_TABLE, TIMELINE_TABLE,
     },
     util::unix_now,
     vault::Vault,
 };
+
+/// A CAS-prepared [`FileRecord`] bundled with optional album & tag assignments for
+/// single-transaction atomic batch commit via [`Vault::commit_batch_entries`].
+pub struct BatchCommitEntry<'a> {
+    pub record: &'a FileRecord,
+    pub album_id: Option<Uuid>,
+    pub tags: &'a [(String, String)],
+}
 
 /// Normalize a user-entered tag into `(normalized_lowercase, display_label)`.
 pub fn normalize_tag(raw: &str) -> Option<(String, String)> {
@@ -433,4 +442,78 @@ impl Vault {
         write_txn.commit()?;
         Ok(true)
     }
+
+    /// Atomically commit a batch of CAS-prepared [`FileRecord`]s together with their
+    /// album memberships and tag annotations in a single `redb` write transaction.
+    pub fn commit_batch_entries(&self, entries: &[BatchCommitEntry<'_>]) -> Result<(), StoreError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let encoded_records: Vec<Vec<u8>> = entries
+            .iter()
+            .map(|e| {
+                postcard::to_allocvec(e.record)
+                    .map_err(|err| StoreError::Serialization(err.to_string()))
+            })
+            .collect::<Result<_, _>>()?;
+        let encoded_anns: Vec<Option<Vec<u8>>> = entries
+            .iter()
+            .map(|e| encode_batch_tags(e.tags))
+            .collect::<Result<_, _>>()?;
+
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut files = write_txn.open_table(FILES_TABLE)?;
+            let mut timeline = write_txn.open_table(TIMELINE_TABLE)?;
+            let mut refs = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
+            let mut file_albums = write_txn.open_table(FILE_ALBUMS_TABLE)?;
+            let mut album_items = write_txn.open_table(ALBUM_ITEMS_TABLE)?;
+            let mut anns = write_txn.open_table(ANNOTATIONS_TABLE)?;
+            let mut tag_files = write_txn.open_table(TAG_FILES_TABLE)?;
+
+            for ((entry, rec_bytes), ann_bytes) in entries
+                .iter()
+                .zip(encoded_records.iter())
+                .zip(encoded_anns.iter())
+            {
+                let fid = &entry.record.file_id;
+                let neg_ts = -entry.record.sort_timestamp();
+
+                files.insert(fid, rec_bytes.as_slice())?;
+                timeline.insert((neg_ts, fid), ())?;
+                for cid in entry.record.all_chunk_ids() {
+                    let prev = refs.get(&cid)?.map(|v| v.value()).unwrap_or(0);
+                    refs.insert(&cid, prev + 1)?;
+                }
+
+                if let Some(aid) = entry.album_id {
+                    let aid_bytes = aid.as_bytes();
+                    file_albums.insert((fid, aid_bytes), ())?;
+                    album_items.insert((aid_bytes, neg_ts, fid), ())?;
+                }
+
+                if let Some(bytes) = ann_bytes {
+                    anns.insert(fid, bytes.as_slice())?;
+                    for (norm, _) in entry.tags {
+                        tag_files.insert((norm.as_str(), neg_ts, fid), ())?;
+                    }
+                }
+            }
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+}
+
+fn encode_batch_tags(tags: &[(String, String)]) -> Result<Option<Vec<u8>>, StoreError> {
+    if tags.is_empty() {
+        return Ok(None);
+    }
+    let mut ann = FileAnnotation::default();
+    for (norm, display) in tags {
+        ann.tags.insert(norm.clone(), display.clone());
+    }
+    let bytes =
+        postcard::to_allocvec(&ann).map_err(|e| StoreError::Serialization(e.to_string()))?;
+    Ok(Some(bytes))
 }

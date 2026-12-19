@@ -27,8 +27,19 @@ impl ChunkStore {
         self.root.join(bucket).join(hex)
     }
 
-    /// Atomically write an encrypted chunk. Returns `true` if newly stored, `false` if already present.
+    /// Atomically write an encrypted chunk with `sync_all`. Returns `true` if newly stored.
     pub fn put_chunk(&self, chunk_id: &[u8; 32], ciphertext: &[u8]) -> Result<bool, StoreError> {
+        self.put_chunk_with_sync(chunk_id, ciphertext, true)
+    }
+
+    /// Atomically write an encrypted chunk, optionally skipping per-chunk `fsync` for high-throughput
+    /// batch imports where the subsequent `redb` commit enforces the durability barrier.
+    pub fn put_chunk_with_sync(
+        &self,
+        chunk_id: &[u8; 32],
+        ciphertext: &[u8],
+        sync_file: bool,
+    ) -> Result<bool, StoreError> {
         let dst = self.chunk_path(chunk_id);
         if dst.exists() {
             return Ok(false);
@@ -42,7 +53,9 @@ impl ChunkStore {
         {
             let mut file = File::create(&tmp_path)?;
             file.write_all(ciphertext)?;
-            file.sync_all()?;
+            if sync_file {
+                file.sync_all()?;
+            }
         }
         if let Err(err) = fs::rename(&tmp_path, &dst) {
             let _ = fs::remove_file(&tmp_path);

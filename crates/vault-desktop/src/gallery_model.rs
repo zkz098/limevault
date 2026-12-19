@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
@@ -7,6 +6,7 @@ use std::sync::{
 };
 
 use chrono::{DateTime, Local};
+use foldhash::{HashSet, HashSetExt};
 use slint::{
     Image, Model, ModelNotify, ModelRc, ModelTracker, Rgba8Pixel, SharedPixelBuffer, VecModel,
 };

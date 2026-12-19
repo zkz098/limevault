@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod auth_ui;
 mod cache;
 mod gallery_model;
@@ -14,13 +17,13 @@ mod video_ui;
 mod win_hello;
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
+use foldhash::{HashSet, HashSetExt};
 use slint::{ComponentHandle, Image, ModelRc};
 use uuid::Uuid;
 use vault_store::Vault;

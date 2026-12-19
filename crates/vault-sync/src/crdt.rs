@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use loro::{ExportMode, LoroDoc, LoroValue};
 use uuid::Uuid;
 use vault_store::{AlbumRecord, FileAnnotation, FileRecord};

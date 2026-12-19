@@ -1,11 +1,11 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
 
+use foldhash::HashSet;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 use vault_media::{RgbaImageBuf, decode_rgba_for_display, decode_thumbhash_rgba};
