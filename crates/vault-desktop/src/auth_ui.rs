@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use slint::ComponentHandle;
@@ -8,12 +8,18 @@ use vault_store::Vault;
 use crate::{
     MainWindow,
     i18n::{tr, tr_fmt},
-    settings_ui::apply_settings_and_refresh,
+    recent::{record_recent_vault, remove_recent_vault},
+    settings_ui::{
+        apply_settings_and_refresh, refresh_hello_ready_for_current_path, refresh_recent_vaults_ui,
+    },
+    win_hello,
 };
 
 pub fn wire_auth_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
     wire_browse_vault_dir(ui);
+    wire_path_and_recent(ui);
     wire_submit_unlock(ui, Arc::clone(&vault_slot));
+    wire_submit_windows_hello(ui, Arc::clone(&vault_slot));
     wire_submit_create(ui, Arc::clone(&vault_slot));
     wire_submit_recover(ui, vault_slot);
 
@@ -34,8 +40,60 @@ fn wire_browse_vault_dir(ui: &MainWindow) {
             && let Some(ui) = ui_weak.upgrade()
         {
             ui.set_vault_path(folder.display().to_string().into());
+            refresh_hello_ready_for_current_path(&ui);
         }
     });
+}
+
+fn wire_path_and_recent(ui: &MainWindow) {
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_vault_path_changed(move |_path| {
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_hello_ready_for_current_path(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_select_recent_vault(move |path| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_vault_path(path);
+                ui.set_auth_error("".into());
+                ui.set_auth_mode(0);
+                refresh_hello_ready_for_current_path(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_remove_recent_vault(move |path| {
+            let updated = remove_recent_vault(&path);
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_recent_vaults_ui(&ui, &updated);
+            }
+        });
+    }
+}
+
+fn finish_unlock_on_ui(
+    ui: &MainWindow,
+    slot: &Arc<Mutex<Option<Arc<Vault>>>>,
+    vault: Vault,
+    vault_path: &Path,
+    status_msg: &str,
+) {
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(Arc::new(vault));
+    }
+    let updated = record_recent_vault(vault_path);
+    refresh_recent_vaults_ui(ui, &updated);
+    ui.set_password_input("".into());
+    ui.set_confirm_password_input("".into());
+    ui.set_recovery_key_input("".into());
+    ui.set_is_unlocked(true);
+    ui.set_status_text(status_msg.into());
+    apply_settings_and_refresh(ui);
 }
 
 fn wire_submit_unlock(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
@@ -53,24 +111,68 @@ fn wire_submit_unlock(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
 
         let slot = Arc::clone(&vault_slot);
         let ui_weak_inner = ui.as_weak();
+        let vault_path = PathBuf::from(path.trim());
         rayon::spawn(move || {
-            let res = Vault::open_with_password(PathBuf::from(&path), pw.as_bytes());
+            let res = Vault::open_with_password(&vault_path, pw.as_bytes());
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak_inner.upgrade() else {
                     return;
                 };
                 ui.set_auth_busy(false);
                 match res {
-                    Ok(vault) => {
-                        if let Ok(mut guard) = slot.lock() {
-                            *guard = Some(Arc::new(vault));
-                        }
-                        ui.set_password_input("".into());
-                        ui.set_is_unlocked(true);
-                        ui.set_status_text(
-                            tr("Vault unlocked (zero-knowledge session active)").into(),
-                        );
-                        apply_settings_and_refresh(&ui);
+                    Ok(vault) => finish_unlock_on_ui(
+                        &ui,
+                        &slot,
+                        vault,
+                        &vault_path,
+                        tr("Vault unlocked (zero-knowledge session active)"),
+                    ),
+                    Err(e) => ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into()),
+                }
+            });
+        });
+    });
+}
+
+fn wire_submit_windows_hello(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
+    let ui_weak = ui.as_weak();
+    ui.on_submit_windows_hello(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let path = ui.get_vault_path().to_string();
+        if path.trim().is_empty() {
+            ui.set_auth_error(tr("Please select a directory for the new vault.").into());
+            return;
+        }
+        ui.set_auth_busy(true);
+        ui.set_auth_error("".into());
+
+        let slot = Arc::clone(&vault_slot);
+        let ui_weak_inner = ui.as_weak();
+        let vault_path = PathBuf::from(path.trim());
+        let prompt = tr("Verify your identity to unlock Private Vault").to_string();
+
+        rayon::spawn(move || {
+            let res: Result<Vault, String> = (|| {
+                let vid = Vault::peek_vault_id(&vault_path).map_err(|e| e.to_string())?;
+                let vmk = win_hello::unlock_vmk(&vid, &prompt)?;
+                Vault::open_with_vmk(&vault_path, vmk).map_err(|e| e.to_string())
+            })();
+
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = ui_weak_inner.upgrade() else {
+                    return;
+                };
+                ui.set_auth_busy(false);
+                match res {
+                    Ok(vault) => finish_unlock_on_ui(
+                        &ui,
+                        &slot,
+                        vault,
+                        &vault_path,
+                        tr("Vault unlocked via Windows Hello"),
+                    ),
+                    Err(e) if e == "canceled" => {
+                        ui.set_auth_error(tr("Windows Hello verification was canceled.").into());
                     }
                     Err(e) => ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into()),
                 }
@@ -104,9 +206,10 @@ fn wire_submit_create(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
         ui.set_auth_error("".into());
         let slot = Arc::clone(&vault_slot);
         let ui_weak_inner = ui.as_weak();
+        let vault_path = PathBuf::from(path.trim());
 
         rayon::spawn(move || {
-            let res = Vault::init(PathBuf::from(&path), pw.as_bytes(), Argon2Params::default());
+            let res = Vault::init(&vault_path, pw.as_bytes(), Argon2Params::default());
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak_inner.upgrade() else {
                     return;
@@ -114,15 +217,14 @@ fn wire_submit_create(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
                 ui.set_auth_busy(false);
                 match res {
                     Ok((vault, recovery)) => {
-                        if let Ok(mut guard) = slot.lock() {
-                            *guard = Some(Arc::new(vault));
-                        }
-                        ui.set_password_input("".into());
-                        ui.set_confirm_password_input("".into());
                         ui.set_created_recovery_key(recovery.to_display_string().into());
-                        ui.set_is_unlocked(true);
-                        ui.set_status_text(tr("New encrypted vault created").into());
-                        apply_settings_and_refresh(&ui);
+                        finish_unlock_on_ui(
+                            &ui,
+                            &slot,
+                            vault,
+                            &vault_path,
+                            tr("New encrypted vault created"),
+                        );
                     }
                     Err(e) => ui.set_auth_error(tr_fmt("Failed to create vault: {}", &[&e]).into()),
                 }
@@ -153,24 +255,23 @@ fn wire_submit_recover(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>
         ui.set_auth_error("".into());
         let slot = Arc::clone(&vault_slot);
         let ui_weak_inner = ui.as_weak();
+        let vault_path = PathBuf::from(path.trim());
 
         rayon::spawn(move || {
-            let res = Vault::open_with_recovery_key(PathBuf::from(&path), &recovery);
+            let res = Vault::open_with_recovery_key(&vault_path, &recovery);
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak_inner.upgrade() else {
                     return;
                 };
                 ui.set_auth_busy(false);
                 match res {
-                    Ok(vault) => {
-                        if let Ok(mut guard) = slot.lock() {
-                            *guard = Some(Arc::new(vault));
-                        }
-                        ui.set_recovery_key_input("".into());
-                        ui.set_is_unlocked(true);
-                        ui.set_status_text(tr("Unlocked via recovery key").into());
-                        apply_settings_and_refresh(&ui);
-                    }
+                    Ok(vault) => finish_unlock_on_ui(
+                        &ui,
+                        &slot,
+                        vault,
+                        &vault_path,
+                        tr("Unlocked via recovery key"),
+                    ),
                     Err(e) => ui.set_auth_error(tr_fmt("Recovery unlock failed: {}", &[&e]).into()),
                 }
             });

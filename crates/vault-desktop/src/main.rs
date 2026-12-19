@@ -5,10 +5,12 @@ mod cache;
 mod gallery_model;
 mod i18n;
 mod organize_ui;
+mod recent;
 mod settings_ui;
 mod state;
 mod sync_ui;
 mod video_ui;
+mod win_hello;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -29,7 +31,11 @@ use crate::{
     gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
     i18n::{Language, apply_translation, tr, tr_fmt},
     organize_ui::wire_organize_callbacks,
-    settings_ui::{refresh_settings_runtime_info, save_current_settings, wire_settings_callbacks},
+    recent::load_recent_vaults,
+    settings_ui::{
+        refresh_recent_vaults_ui, refresh_settings_runtime_info, save_current_settings,
+        wire_settings_callbacks,
+    },
     state::{AppState, register_app_state, trigger_refresh_on_ui},
     sync_ui::wire_sync_callbacks,
     video_ui::VideoPlayerController,
@@ -47,9 +53,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_language_index(initial_lang.to_index());
     ui.set_status_text(tr("Ready").into());
 
+    let recent_items = load_recent_vaults();
     if let Some(arg_path) = std::env::args().nth(1) {
         ui.set_vault_path(arg_path.into());
+    } else if let Some(first) = recent_items.first() {
+        ui.set_vault_path(first.path.clone().into());
     }
+    refresh_recent_vaults_ui(&ui, &recent_items);
 
     let vault_slot: Arc<Mutex<Option<Arc<Vault>>>> = Arc::new(Mutex::new(None));
     let cache = Arc::new(RgbaCache::new(IMAGE_CACHE_BUDGET_BYTES));
@@ -259,6 +269,8 @@ fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>) {
             ui.set_stats_summary("".into());
             ui.set_status_text(tr("Vault locked — keys zeroized from memory").into());
             ui.set_is_unlocked(false);
+            let recent_items = load_recent_vaults();
+            refresh_recent_vaults_ui(&ui, &recent_items);
         }
     });
 }

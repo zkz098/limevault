@@ -196,10 +196,26 @@ mod tests {
             .read_to_end(&mut out)
             .unwrap();
         assert_eq!(out, payload);
+        drop(vault_new);
 
         // Recovery key also works
         let vault_rec = Vault::open_with_recovery_key(dir.path(), &recovery).unwrap();
         assert_eq!(vault_rec.list_files().unwrap().len(), 1);
+
+        // Direct VMK unlock (used by Windows Hello) succeeds with correct VMK and rejects wrong VMK
+        assert_eq!(
+            Vault::peek_vault_id(dir.path()).unwrap(),
+            vault_rec.vault_id()
+        );
+        let vmk = vault_rec.keys().vmk().clone();
+        drop(vault_rec);
+
+        let vault_vmk = Vault::open_with_vmk(dir.path(), vmk).unwrap();
+        assert_eq!(vault_vmk.list_files().unwrap().len(), 1);
+        drop(vault_vmk);
+
+        let wrong_vmk = vault_crypto::VaultMasterKey::generate();
+        assert!(Vault::open_with_vmk(dir.path(), wrong_vmk).is_err());
     }
 
     #[test]

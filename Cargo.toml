@@ -48,12 +48,14 @@ opendal = { version = "0.52", default-features = false, features = ["services-fs
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
 
 # Desktop UI & Concurrency
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
 lru = "0.13"
 rayon = "1.10"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software"] }
 slint-build = "1.19"
 sys-locale = "0.3"
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI"] }
 
 # CLI & Testing
 clap = { version = "4.5", features = ["derive", "env"] }

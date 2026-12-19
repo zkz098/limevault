@@ -8,7 +8,7 @@ import {
     SearchInput,
     SecondaryButton,
 } from "controls.slint";
-import { AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry } from "types.slint";
+import { AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, RecentVaultEntry, TagEntry } from "types.slint";
 import { GalleryTile } from "gallery_tile.slint";
 import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
@@ -18,7 +18,7 @@ import { SyncModal } from "sync_modal.slint";
 
 export {
     Theme, ColorModePref, ThemeAccent, OpacityPreset,
-    AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry,
+    AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, RecentVaultEntry, TagEntry,
 }
 
 export component MainWindow inherits Window {
@@ -42,6 +42,8 @@ export component MainWindow inherits Window {
     in-out property <string> auth-error: "";
     in-out property <bool> auth-busy: false;
     in-out property <string> created-recovery-key: "";
+    in-out property <bool> hello-ready-for-path: false;
+    in-out property <[RecentVaultEntry]> recent-vaults: [];
 
     // Sidebar & Organization state
     in-out property <bool> favorites-only: false;
@@ -85,6 +87,11 @@ export component MainWindow inherits Window {
     in-out property <string> settings-pw-feedback: "";
     in-out property <bool> settings-pw-feedback-error: false;
     in-out property <string> settings-vault-id: "";
+    in-out property <bool> settings-hello-available: false;
+    in-out property <bool> settings-hello-enabled: false;
+    in-out property <bool> settings-hello-busy: false;
+    in-out property <string> settings-hello-feedback: "";
+    in-out property <bool> settings-hello-feedback-error: false;
     in-out property <int> settings-cache-budget-mb: 256;
     in-out property <string> settings-cache-usage: "0 B";
     in-out property <int> settings-video-max-edge: 1280;
@@ -114,9 +121,13 @@ export component MainWindow inherits Window {
     // Language & Auth callbacks
     callback select-language(int);
     callback browse-vault-dir();
+    callback vault-path-changed(string);
     callback submit-unlock();
+    callback submit-windows-hello();
     callback submit-create();
     callback submit-recover();
+    callback select-recent-vault(string);
+    callback remove-recent-vault(string);
     callback dismiss-recovery-modal();
 
     // Gallery & Sync callbacks
@@ -126,6 +137,7 @@ export component MainWindow inherits Window {
     callback submit-sync();
     callback open-settings();
     callback save-settings();
+    callback settings-toggle-windows-hello();
     callback settings-change-password();
     callback settings-set-cache-mb(int);
     callback settings-clear-cache();
@@ -196,10 +208,16 @@ export component MainWindow inherits Window {
             recovery-key-input <=> root.recovery-key-input;
             auth-error <=> root.auth-error;
             auth-busy: root.auth-busy;
+            hello-ready: root.hello-ready-for-path;
+            recent-vaults: root.recent-vaults;
             browse-vault-dir => { root.browse-vault-dir(); }
+            vault-path-changed(p) => { root.vault-path-changed(p); }
             submit-unlock => { root.submit-unlock(); }
+            submit-windows-hello => { root.submit-windows-hello(); }
             submit-create => { root.submit-create(); }
             submit-recover => { root.submit-recover(); }
+            select-recent-vault(p) => { root.select-recent-vault(p); }
+            remove-recent-vault(p) => { root.remove-recent-vault(p); }
             open-settings => { root.open-settings(); }
         }
 
@@ -515,6 +533,11 @@ export component MainWindow inherits Window {
             pw-feedback: root.settings-pw-feedback;
             pw-feedback-error: root.settings-pw-feedback-error;
             vault-id-hex: root.settings-vault-id;
+            hello-available: root.settings-hello-available;
+            hello-enabled: root.settings-hello-enabled;
+            hello-busy: root.settings-hello-busy;
+            hello-feedback: root.settings-hello-feedback;
+            hello-feedback-error: root.settings-hello-feedback-error;
             cache-budget-mb <=> root.settings-cache-budget-mb;
             cache-usage-text: root.settings-cache-usage;
             video-max-edge <=> root.settings-video-max-edge;
@@ -522,6 +545,7 @@ export component MainWindow inherits Window {
             close => { root.settings-open = false; }
             select-language(i) => { root.select-language(i); }
             settings-changed => { root.save-settings(); }
+            toggle-windows-hello => { root.settings-toggle-windows-hello(); }
             submit-change-password => { root.settings-change-password(); }
             set-cache-budget-mb(mb) => { root.settings-set-cache-mb(mb); }
             clear-ram-cache => { root.settings-clear-cache(); }

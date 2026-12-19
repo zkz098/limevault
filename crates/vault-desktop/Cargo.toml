@@ -16,6 +16,7 @@ postcard.workspace = true
 rayon.workspace = true
 rfd.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 slint.workspace = true
 sys-locale.workspace = true
 tokio.workspace = true
@@ -24,6 +25,14 @@ vault-crypto = { path = "../vault-crypto" }
 vault-media = { path = "../vault-media" }
 vault-store = { path = "../vault-store" }
 vault-sync = { path = "../vault-sync" }
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+keyring.workspace = true
+windows.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

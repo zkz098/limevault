@@ -7,11 +7,15 @@ use vault_media::AudioPlaybackHandle;
 use vault_store::{Vault, encode_hex};
 
 use crate::{
-    ColorModePref, MainWindow, OpacityPreset, Theme, ThemeAccent,
+    ColorModePref, MainWindow, OpacityPreset, RecentVaultEntry, Theme, ThemeAccent,
     gallery_model::format_bytes,
     i18n::{Language, apply_translation, tr, tr_fmt},
+    recent::{RecentVault, load_recent_vaults},
     state::{AppState, trigger_refresh_on_ui},
+    win_hello,
 };
+use slint::{ModelRc, VecModel};
+use std::path::Path;
 
 const APP_SETTINGS_KEY: &str = "app_settings_v1";
 
@@ -39,6 +43,29 @@ impl Default for AppSettings {
             video_max_edge: 1280,
         }
     }
+}
+
+/// Populate the Lock Screen's recent vaults list and update Windows Hello readiness
+/// for the currently entered vault path.
+pub fn refresh_recent_vaults_ui(ui: &MainWindow, items: &[RecentVault]) {
+    let entries: Vec<RecentVaultEntry> = items
+        .iter()
+        .take(5)
+        .map(|rv| RecentVaultEntry {
+            hello_ready: win_hello::is_ready_for_vault_path(Path::new(&rv.path)),
+            path: rv.path.clone().into(),
+            name: rv.name.clone().into(),
+        })
+        .collect();
+    ui.set_recent_vaults(ModelRc::new(VecModel::from(entries)));
+    refresh_hello_ready_for_current_path(ui);
+}
+
+pub fn refresh_hello_ready_for_current_path(ui: &MainWindow) {
+    let path_str = ui.get_vault_path().to_string();
+    let ready = !path_str.trim().is_empty()
+        && win_hello::is_ready_for_vault_path(Path::new(path_str.trim()));
+    ui.set_hello_ready_for_path(ready);
 }
 
 pub fn load_and_apply_vault_settings(ui: &MainWindow, state: &AppState, vault: &Vault) {
@@ -105,8 +132,15 @@ pub fn wire_settings_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         ui.on_open_settings(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             if let Some(vault) = st.vault.lock().ok().and_then(|g| g.clone()) {
-                ui.set_settings_vault_id(encode_hex(&vault.vault_id()).into());
+                let vid = vault.vault_id();
+                ui.set_settings_vault_id(encode_hex(&vid).into());
+                ui.set_settings_hello_available(win_hello::is_available());
+                ui.set_settings_hello_enabled(win_hello::has_enrolled_credential(&vid));
+            } else {
+                ui.set_settings_hello_available(win_hello::is_available());
+                ui.set_settings_hello_enabled(false);
             }
+            ui.set_settings_hello_feedback("".into());
             ui.set_settings_pw_feedback("".into());
             ui.set_settings_current_pw("".into());
             ui.set_settings_new_pw("".into());
@@ -166,7 +200,76 @@ pub fn wire_settings_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         });
     }
 
+    wire_windows_hello_toggle(ui, Rc::clone(&state));
     wire_change_password_callback(ui, state);
+}
+
+fn wire_windows_hello_toggle(ui: &MainWindow, state: Rc<AppState>) {
+    let ui_weak = ui.as_weak();
+    ui.on_settings_toggle_windows_hello(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+
+        let vid = vault.vault_id();
+        let currently_enabled = ui.get_settings_hello_enabled();
+
+        if currently_enabled {
+            match win_hello::revoke(&vid) {
+                Ok(()) => {
+                    ui.set_settings_hello_enabled(false);
+                    set_hello_msg(&ui, tr("Windows Hello quick unlock disabled."), false);
+                    let recent = load_recent_vaults();
+                    refresh_recent_vaults_ui(&ui, &recent);
+                }
+                Err(e) => {
+                    let msg = tr_fmt("Windows Hello error: {}", &[&e]);
+                    set_hello_msg(&ui, &msg, true);
+                }
+            }
+            return;
+        }
+
+        let vmk = vault.keys().vmk().clone();
+        let prompt =
+            tr("Verify your identity to enable Windows Hello for Private Vault").to_string();
+        ui.set_settings_hello_busy(true);
+        ui.set_settings_hello_feedback("".into());
+        let ui_weak_inner = ui.as_weak();
+
+        rayon::spawn(move || {
+            let res = win_hello::enroll(&vid, &vmk, &prompt);
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = ui_weak_inner.upgrade() else {
+                    return;
+                };
+                ui.set_settings_hello_busy(false);
+                match res {
+                    Ok(()) => {
+                        ui.set_settings_hello_enabled(true);
+                        set_hello_msg(&ui, tr("Windows Hello quick unlock enabled."), false);
+                        let recent = load_recent_vaults();
+                        refresh_recent_vaults_ui(&ui, &recent);
+                    }
+                    Err(e) => {
+                        ui.set_settings_hello_enabled(false);
+                        let msg = if e == "canceled" {
+                            tr("Windows Hello verification was canceled.").to_string()
+                        } else {
+                            tr_fmt("Windows Hello error: {}", &[&e])
+                        };
+                        set_hello_msg(&ui, &msg, true);
+                    }
+                }
+            });
+        });
+    });
+}
+
+fn set_hello_msg(ui: &MainWindow, msg: &str, is_err: bool) {
+    ui.set_settings_hello_feedback(msg.into());
+    ui.set_settings_hello_feedback_error(is_err);
 }
 
 fn wire_change_password_callback(ui: &MainWindow, state: Rc<AppState>) {

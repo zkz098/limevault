@@ -534,3 +534,42 @@ msgstr "• 本地儲存：純 Rust redb（4 KiB 頁級認證加密）+ 內容�
 
 msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
 msgstr "• 跨裝置同步：Apache OpenDAL（資料夾/NAS、WebDAV、S3）+ Loro CRDT 加密增量日誌"
+
+msgid "Quick Unlock with Windows Hello"
+msgstr "使用 Windows Hello 快速解鎖"
+
+msgid "Recent Vaults"
+msgstr "最近開啟的保管庫"
+
+msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
+msgstr "將庫主金鑰安全存入 Windows 認證管理員（僅限本機，絕不同步雲端），通過 PIN、指紋或臉部驗證後即可快速解鎖。"
+
+msgid "Unlock with Windows Hello"
+msgstr "使用 Windows Hello 解鎖"
+
+msgid "Vault unlocked via Windows Hello"
+msgstr "已透過 Windows Hello 解鎖保管庫"
+
+msgid "Verify your identity to enable Windows Hello for Private Vault"
+msgstr "請驗證身分以為私密保管庫啟用 Windows Hello 快速解鎖"
+
+msgid "Verify your identity to unlock Private Vault"
+msgstr "請驗證身分以解鎖私密保管庫"
+
+msgid "Windows Hello (PIN / Fingerprint / Face)"
+msgstr "Windows Hello（PIN / 指紋 / 臉部）"
+
+msgid "Windows Hello error: {}"
+msgstr "Windows Hello 錯誤：{}"
+
+msgid "Windows Hello is not available or not configured on this device."
+msgstr "目前裝置不支援或尚未設定 Windows Hello。"
+
+msgid "Windows Hello quick unlock disabled."
+msgstr "已關閉 Windows Hello 快速解鎖（本機認證已刪除）。"
+
+msgid "Windows Hello quick unlock enabled."
+msgstr "已啟用 Windows Hello 快速解鎖。"
+
+msgid "Windows Hello verification was canceled."
+msgstr "已取消 Windows Hello 驗證。"

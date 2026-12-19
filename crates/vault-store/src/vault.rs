@@ -6,7 +6,7 @@ use redb::{Database, ReadableTable, ReadableTableMetadata};
 use uuid::Uuid;
 use vault_crypto::{
     Argon2Params, DEFAULT_CHUNK_SIZE, EncryptedChunkStream, FileCryptoContext, FileDek,
-    RecoveryKey, VaultHeader, VaultKeys, encrypt_chunk, random_bytes_16,
+    RecoveryKey, VaultHeader, VaultKeys, VaultMasterKey, encrypt_chunk, random_bytes_16,
 };
 use zeroize::Zeroizing;
 
@@ -102,6 +102,23 @@ impl Vault {
         let header = load_header(&root)?;
         let keys = header.unlock_with_recovery_key(recovery_key)?;
         Self::finish_open(root, header, keys)
+    }
+
+    /// Open and unlock an existing vault directly using a `VaultMasterKey` retrieved
+    /// from an OS biometric/credential vault (e.g. Windows Hello + Credential Manager).
+    ///
+    /// The encrypted `redb` header MAC immediately authenticates that `vmk` matches this vault.
+    pub fn open_with_vmk(root: impl AsRef<Path>, vmk: VaultMasterKey) -> Result<Self, StoreError> {
+        let root = root.as_ref().to_path_buf();
+        let header = load_header(&root)?;
+        let keys = VaultKeys::derive_from_vmk(vmk);
+        Self::finish_open(root, header, keys)
+    }
+
+    /// Read only the vault's public `vault_id` from `vault.header` without unlocking.
+    pub fn peek_vault_id(root: impl AsRef<Path>) -> Result<[u8; 16], StoreError> {
+        let header = load_header(root.as_ref())?;
+        Ok(header.vault_id)
     }
 
     pub(crate) fn finish_open(

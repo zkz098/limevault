@@ -5,6 +5,7 @@ import {
     PrimaryButton,
     SecondaryButton,
 } from "controls.slint";
+import { RecentVaultEntry } from "types.slint";
 
 export component LockScreen inherits Rectangle {
     in-out property <int> auth-mode: 0; // 0 = Unlock, 1 = Create, 2 = Recover
@@ -14,18 +15,24 @@ export component LockScreen inherits Rectangle {
     in-out property <string> recovery-key-input: "";
     in-out property <string> auth-error: "";
     in property <bool> auth-busy: false;
+    in property <bool> hello-ready: false;
+    in property <[RecentVaultEntry]> recent-vaults: [];
 
     callback browse-vault-dir();
+    callback vault-path-changed(string);
     callback submit-unlock();
+    callback submit-windows-hello();
     callback submit-create();
     callback submit-recover();
+    callback select-recent-vault(string);
+    callback remove-recent-vault(string);
     callback open-settings();
 
     width: 100%;
     height: 100%;
     background: Theme.bg_canvas;
 
-    // Top-right Settings entry (color theme & language live inside Settings Center)
+    // Top-right Settings entry
     HorizontalLayout {
         x: parent.width - self.preferred-width - 20px;
         y: 16px;
@@ -41,8 +48,8 @@ export component LockScreen inherits Rectangle {
 
     // Center authentication card
     Rectangle {
-        width: 472px;
-        height: auth-card.preferred-height;
+        width: 492px;
+        height: Math.min(parent.height - 48px, auth-card.preferred-height);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         background: Theme.bg_modal;
@@ -51,13 +58,14 @@ export component LockScreen inherits Rectangle {
         border-color: Theme.border_modal;
         drop-shadow-blur: 24px;
         drop-shadow-color: Theme.shadow_modal;
+        clip: true;
 
         auth-card := VerticalLayout {
-            padding: 30px;
-            spacing: 16px;
+            padding: 28px;
+            spacing: 14px;
 
             VerticalLayout {
-                spacing: 8px;
+                spacing: 6px;
                 alignment: center;
 
                 HorizontalLayout {
@@ -72,18 +80,8 @@ export component LockScreen inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         spacing: 2px;
-                        Text {
-                            text: @tr("Private Vault");
-                            color: Theme.text_primary;
-                            font-size: 22px;
-                            font-weight: 700;
-                        }
-                        Text {
-                            text: @tr("Zero-Knowledge Encrypted Safe");
-                            color: Theme.accent_primary;
-                            font-size: 11px;
-                            font-weight: 600;
-                        }
+                        Text { text: @tr("Private Vault"); color: Theme.text_primary; font-size: 22px; font-weight: 700; }
+                        Text { text: @tr("Zero-Knowledge Encrypted Safe"); color: Theme.accent_primary; font-size: 11px; font-weight: 600; }
                     }
                 }
             }
@@ -93,21 +91,9 @@ export component LockScreen inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 alignment: center;
-                FilterPill {
-                    label: @tr("Unlock");
-                    active: root.auth-mode == 0;
-                    clicked => { root.auth-mode = 0; root.auth-error = ""; }
-                }
-                FilterPill {
-                    label: @tr("Create New");
-                    active: root.auth-mode == 1;
-                    clicked => { root.auth-mode = 1; root.auth-error = ""; }
-                }
-                FilterPill {
-                    label: @tr("Recovery Key");
-                    active: root.auth-mode == 2;
-                    clicked => { root.auth-mode = 2; root.auth-error = ""; }
-                }
+                FilterPill { label: @tr("Unlock"); active: root.auth-mode == 0; clicked => { root.auth-mode = 0; root.auth-error = ""; } }
+                FilterPill { label: @tr("Create New"); active: root.auth-mode == 1; clicked => { root.auth-mode = 1; root.auth-error = ""; } }
+                FilterPill { label: @tr("Recovery Key"); active: root.auth-mode == 2; clicked => { root.auth-mode = 2; root.auth-error = ""; } }
             }
 
             VerticalLayout {
@@ -119,6 +105,7 @@ export component LockScreen inherits Rectangle {
                         text <=> root.vault-path;
                         placeholder: @tr("Select or enter vault folder path...");
                         enabled: !root.auth-busy;
+                        edited(txt) => { root.vault-path-changed(txt); }
                     }
                     SecondaryButton {
                         icon: @image-url("assets/icons/folder.svg");
@@ -190,6 +177,127 @@ export component LockScreen inherits Rectangle {
                     if (root.auth-mode == 0) { root.submit-unlock(); }
                     else if (root.auth-mode == 1) { root.submit-create(); }
                     else { root.submit-recover(); }
+                }
+            }
+
+            // Windows Hello Quick Unlock button (shown when enrolled for selected vault)
+            if root.auth-mode == 0 && root.hello-ready : SecondaryButton {
+                icon: @image-url("assets/icons/shield.svg");
+                text: @tr("Unlock with Windows Hello");
+                active: true;
+                enabled: !root.auth-busy;
+                clicked => { root.submit-windows-hello(); }
+            }
+
+            // Recently Opened Vaults list
+            if root.recent-vaults.length > 0 : VerticalLayout {
+                spacing: 6px;
+
+                Rectangle { height: 1px; background: Theme.border_subtle; }
+                Text { text: @tr("Recent Vaults"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+
+                for rv in root.recent-vaults : Rectangle {
+                    height: 38px;
+                    border-radius: 7px;
+                    border-width: 1px;
+                    background: rv.path == root.vault-path
+                        ? Theme.accent_tint
+                        : (rv-ta.has-hover ? Theme.bg_hover : Theme.bg_card);
+                    border-color: rv.path == root.vault-path ? Theme.accent_primary : Theme.border_subtle;
+                    animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 6px;
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            horizontal-stretch: 1;
+
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("assets/icons/folder.svg");
+                                    colorize: rv.path == root.vault-path ? Theme.accent_primary : Theme.text_muted;
+                                    width: 14px;
+                                    height: 14px;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 1px;
+                                Text {
+                                    text: rv.name;
+                                    color: rv.path == root.vault-path ? Theme.accent_primary : Theme.text_primary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: rv.path;
+                                    color: Theme.text_dim;
+                                    font-size: 10px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+
+                            if rv.hello-ready : VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 18px;
+                                    border-radius: 9px;
+                                    background: Theme.accent_tint;
+                                    border-width: 1px;
+                                    border-color: Theme.accent_primary;
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        Text { text: "Hello"; color: Theme.accent_primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 5px;
+                                    background: rm-ta.has-hover ? Theme.status_danger_surface : transparent;
+                                    Image {
+                                        source: @image-url("assets/icons/close.svg");
+                                        colorize: rm-ta.has-hover ? Theme.status_danger : Theme.text_dim;
+                                        width: 11px;
+                                        height: 11px;
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                    }
+                                    rm-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.remove-recent-vault(rv.path); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    rv-ta := TouchArea {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width - 34px;
+                        height: parent.height;
+                        mouse-cursor: pointer;
+                        clicked => { root.select-recent-vault(rv.path); }
+                    }
                 }
             }
         }

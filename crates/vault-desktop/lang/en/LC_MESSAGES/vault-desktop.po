@@ -534,3 +534,42 @@ msgstr "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encrypti
 
 msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
 msgstr "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
+
+msgid "Quick Unlock with Windows Hello"
+msgstr "Quick Unlock with Windows Hello"
+
+msgid "Recent Vaults"
+msgstr "Recent Vaults"
+
+msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
+msgstr "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
+
+msgid "Unlock with Windows Hello"
+msgstr "Unlock with Windows Hello"
+
+msgid "Vault unlocked via Windows Hello"
+msgstr "Vault unlocked via Windows Hello"
+
+msgid "Verify your identity to enable Windows Hello for Private Vault"
+msgstr "Verify your identity to enable Windows Hello for Private Vault"
+
+msgid "Verify your identity to unlock Private Vault"
+msgstr "Verify your identity to unlock Private Vault"
+
+msgid "Windows Hello (PIN / Fingerprint / Face)"
+msgstr "Windows Hello (PIN / Fingerprint / Face)"
+
+msgid "Windows Hello error: {}"
+msgstr "Windows Hello error: {}"
+
+msgid "Windows Hello is not available or not configured on this device."
+msgstr "Windows Hello is not available or not configured on this device."
+
+msgid "Windows Hello quick unlock disabled."
+msgstr "Windows Hello quick unlock disabled."
+
+msgid "Windows Hello quick unlock enabled."
+msgstr "Windows Hello quick unlock enabled."
+
+msgid "Windows Hello verification was canceled."
+msgstr "Windows Hello verification was canceled."

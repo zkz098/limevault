@@ -264,6 +264,7 @@ export component CustomTextInput inherits Rectangle {
     in property <bool> read-only: false;
     in property <bool> enabled: true;
     in property <length> input-height: 36px;
+    callback edited(string);
     callback accepted();
 
     height: root.input-height;
@@ -303,6 +304,7 @@ export component CustomTextInput inherits Rectangle {
                 single-line: true;
                 width: 100%;
                 height: 100%;
+                edited => { root.edited(root.text); }
                 accepted => { root.accepted(); }
             }
         }
