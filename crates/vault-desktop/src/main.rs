@@ -19,6 +19,8 @@ mod security_advanced_ui;
 mod security_ui;
 mod settings_ui;
 mod state;
+mod storage_ui;
+mod sync_hydrate;
 mod sync_ui;
 mod video_subs;
 mod video_ui;
@@ -57,7 +59,9 @@ use crate::{
         wire_settings_callbacks,
     },
     state::{AppState, register_app_state},
-    sync_ui::wire_sync_callbacks,
+    storage_ui::wire_storage_callbacks,
+    sync_hydrate::hydrate_file_async,
+    sync_ui::{SyncRuntime, cancel_sync_on_lock, wire_sync_callbacks},
     video_ui::VideoPlayerController,
     viewer_callbacks::wire_media_viewer_callbacks,
     viewer_ui::{MediaViewerController, register_active_viewer},
@@ -122,12 +126,18 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_language_callback(&ui, Rc::clone(&state));
     wire_auth_callbacks(&ui, Arc::clone(&vault_slot));
     wire_clone_remote_callbacks(&ui, Arc::clone(&vault_slot));
-    wire_sync_callbacks(&ui, vault_slot);
+    let sync_runtime = Rc::new(wire_sync_callbacks(&ui, Arc::clone(&vault_slot)));
+    wire_storage_callbacks(&ui, vault_slot);
     wire_settings_callbacks(&ui, Rc::clone(&state));
     wire_organize_callbacks(&ui, Rc::clone(&state));
     wire_extras_callbacks(&ui, Rc::clone(&state));
     wire_media_viewer_callbacks(&ui, Rc::clone(&state));
-    wire_gallery_callbacks(&ui, Rc::clone(&state), Rc::clone(&security_runtime));
+    wire_gallery_callbacks(
+        &ui,
+        Rc::clone(&state),
+        Rc::clone(&security_runtime),
+        Rc::clone(&sync_runtime),
+    );
     wire_lightbox_callbacks(&ui, state);
 
     ui.run()
@@ -154,6 +164,7 @@ fn wire_gallery_callbacks(
     ui: &MainWindow,
     state: Rc<AppState>,
     security_runtime: Rc<SecurityRuntime>,
+    sync_runtime: Rc<SyncRuntime>,
 ) {
     {
         let ui_weak = ui.as_weak();
@@ -181,7 +192,7 @@ fn wire_gallery_callbacks(
 
     let import_cancel = wire_batch_import_callbacks(ui, Arc::clone(&state.vault));
     wire_verify_callback(ui, Arc::clone(&state.vault));
-    wire_lock_callback(ui, state, import_cancel, security_runtime);
+    wire_lock_callback(ui, state, import_cancel, security_runtime, sync_runtime);
 }
 
 fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
@@ -232,6 +243,7 @@ fn wire_lock_callback(
     state: Rc<AppState>,
     import_cancel: Arc<AtomicBool>,
     security_runtime: Rc<SecurityRuntime>,
+    sync_runtime: Rc<SyncRuntime>,
 ) {
     let ui_weak = ui.as_weak();
     ui.on_lock_vault(move || {
@@ -258,6 +270,7 @@ fn wire_lock_callback(
         if let Some(ui) = ui_weak.upgrade() {
             state.media_viewer.reset_on_close_or_lock(&ui);
             clear_clipboard_on_lock(&security_runtime, &ui);
+            cancel_sync_on_lock(&sync_runtime, &ui);
             close_and_cancel_import_on_lock(&ui, &import_cancel);
             let ex = ui.global::<VaultExtras>();
             ex.set_trash_view(false);
@@ -453,11 +466,18 @@ fn wire_lightbox_export(ui: &MainWindow, state: Rc<AppState>) {
         };
 
         let file_id: Uuid = rec.uuid();
+        let needs_hydrate = !vault.is_record_hydrated(&rec);
         let ui_weak_inner = ui.as_weak();
         ui.set_status_text(tr_fmt("Decrypting and exporting {}...", &[&rec.name]).into());
 
-        workers::spawn_io(move || {
-            let res = vault.export_file(file_id, &dest);
+        workers::spawn_async(async move {
+            let res: Result<u64, String> = async {
+                if needs_hydrate {
+                    hydrate_file_async(Arc::clone(&vault), file_id).await?;
+                }
+                vault.export_file(file_id, &dest).map_err(|e| e.to_string())
+            }
+            .await;
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak_inner.upgrade() {
                     match res {

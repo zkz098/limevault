@@ -103,6 +103,42 @@ impl ChunkStore {
         self.chunk_path(chunk_id).exists()
     }
 
+    /// Return the encrypted on-disk byte size of a chunk, or `0` if absent locally.
+    pub fn chunk_size_bytes(&self, chunk_id: &[u8; 32]) -> u64 {
+        fs::metadata(self.chunk_path(chunk_id))
+            .map(|m| m.len())
+            .unwrap_or(0)
+    }
+
+    /// Scan local CAS buckets and return `(chunk_file_count, total_encrypted_bytes)`.
+    pub fn disk_usage(&self) -> Result<(u64, u64), StoreError> {
+        let mut count = 0u64;
+        let mut total_bytes = 0u64;
+        let entries = match fs::read_dir(&self.root) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+            Err(e) => return Err(StoreError::Io(e)),
+        };
+        for bucket in entries {
+            let bucket = bucket?;
+            if !bucket.file_type()?.is_dir() {
+                continue;
+            }
+            for item in fs::read_dir(bucket.path())? {
+                let item = item?;
+                if item.file_type()?.is_file() {
+                    let name = item.file_name();
+                    if name.to_string_lossy().contains(".tmp.") {
+                        continue;
+                    }
+                    count += 1;
+                    total_bytes = total_bytes.saturating_add(item.metadata()?.len());
+                }
+            }
+        }
+        Ok((count, total_bytes))
+    }
+
     pub fn delete_chunk(&self, chunk_id: &[u8; 32]) -> Result<(), StoreError> {
         let path = self.chunk_path(chunk_id);
         match fs::remove_file(path) {

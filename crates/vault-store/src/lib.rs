@@ -11,6 +11,7 @@ pub mod error;
 pub mod header_ops;
 pub mod model;
 pub mod organize;
+pub mod storage_analysis;
 pub mod stream_io;
 pub mod sync_support;
 pub mod tables;
@@ -28,6 +29,7 @@ pub use model::{
     MediaMeta, TagSummary, VaultStats, VerifyFailure, VerifyReport,
 };
 pub use organize::{BatchCommitEntry, normalize_tag};
+pub use storage_analysis::{CategoryStorage, EvictReport, StorageBreakdown};
 pub use util::guess_mime;
 pub use vault::Vault;
 

@@ -1,0 +1,116 @@
+import { Theme } from "theme.slint";
+import { FilterPill, SecondaryButton } from "controls.slint";
+import { StorageState } from "sync_state.slint";
+
+component StorageRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    alignment: space-between;
+    spacing: 8px;
+    Text { text: root.label; color: Theme.text_muted; font-size: 12px; }
+    Text { text: root.value; color: Theme.text_primary; font-size: 12px; font-weight: 600; }
+}
+
+/// Storage analytics breakdown, local CAS cache eviction, and automatic Trash expiration.
+export component SettingsStorageCard inherits VerticalLayout {
+    alignment: start;
+    spacing: 14px;
+
+    HorizontalLayout {
+        alignment: space-between;
+        Text {
+            text: @tr("Storage Analysis & Local Cache");
+            color: Theme.accent_hover;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        SecondaryButton {
+            text: @tr("Refresh");
+            clicked => { StorageState.refresh-storage(); }
+        }
+    }
+
+    Rectangle {
+        background: Theme.bg_card;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border_card;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+            StorageRow { label: @tr("Photos"); value: StorageState.photos-summary; }
+            StorageRow { label: @tr("Videos"); value: StorageState.videos-summary; }
+            StorageRow { label: @tr("Audio"); value: StorageState.audio-summary; }
+            StorageRow { label: @tr("Documents & Notes"); value: StorageState.docs-summary; }
+            StorageRow { label: @tr("Other Files"); value: StorageState.other-summary; }
+            StorageRow { label: @tr("Trash"); value: StorageState.trash-summary; }
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+            StorageRow { label: @tr("Thumbnails & Previews"); value: StorageState.derivatives-summary; }
+            StorageRow { label: @tr("Local Encrypted Disk (CAS)"); value: StorageState.local-cas-summary; }
+            StorageRow { label: @tr("Local / Cloud-Only Files"); value: StorageState.hydration-summary; }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: space-between;
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("Evict already-synced original chunks from this device while keeping thumbnails.");
+            color: Theme.text_muted;
+            font-size: 11px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            SecondaryButton {
+                icon: @image-url("assets/icons/cloud.svg");
+                text: @tr("Evict Local Cache");
+                clicked => { StorageState.evict-local-cache(); }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+    Text { text: @tr("Automatic Trash Expiration"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: @tr("Permanently purge trashed items older than the selected window on unlock.");
+            color: Theme.text_muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        FlexboxLayout {
+            spacing: 8px;
+            alignment: start;
+            FilterPill { label: @tr("Off"); active: StorageState.trash-retention-days == 0; clicked => { StorageState.set-trash-retention-days(0); } }
+            FilterPill { label: @tr("7 days"); active: StorageState.trash-retention-days == 7; clicked => { StorageState.set-trash-retention-days(7); } }
+            FilterPill { label: @tr("30 days"); active: StorageState.trash-retention-days == 30; clicked => { StorageState.set-trash-retention-days(30); } }
+            FilterPill { label: @tr("90 days"); active: StorageState.trash-retention-days == 90; clicked => { StorageState.set-trash-retention-days(90); } }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: space-between;
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: StorageState.storage-feedback;
+            color: Theme.accent_primary;
+            font-size: 11px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        SecondaryButton {
+            icon: @image-url("assets/icons/trash.svg");
+            text: @tr("Purge Expired Now");
+            enabled: StorageState.trash-retention-days > 0;
+            clicked => { StorageState.purge-expired-trash(); }
+        }
+    }
+}

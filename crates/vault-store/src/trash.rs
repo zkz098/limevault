@@ -15,6 +15,8 @@ use crate::{
     vault::Vault,
 };
 
+const KEY_TRASH_RETENTION_DAYS: &str = "trash_retention_days_v1";
+
 impl Vault {
     /// List ALL files (both active and trashed), ordered by descending capture/creation time.
     /// Used by integrity verification and cross-device CRDT sync.
@@ -201,6 +203,23 @@ impl Vault {
             .filter_map(|(id, ts)| (ts <= cutoff).then_some(id))
             .collect();
         self.batch_delete_files(&expired)
+    }
+
+    /// Return the configured automatic trash expiration window in days (`0` = disabled).
+    pub fn trash_retention_days(&self) -> Result<u32, StoreError> {
+        let Some(bytes) = self.load_sync_meta_blob(KEY_TRASH_RETENTION_DAYS)? else {
+            return Ok(0);
+        };
+        let arr: [u8; 4] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| StoreError::Serialization("invalid trash_retention_days bytes".into()))?;
+        Ok(u32::from_le_bytes(arr))
+    }
+
+    /// Persist the automatic trash expiration window in days (`0` = disabled).
+    pub fn set_trash_retention_days(&self, days: u32) -> Result<(), StoreError> {
+        self.save_sync_meta_blob(KEY_TRASH_RETENTION_DAYS, &days.to_le_bytes())
     }
 
     /// Rename a file (updates `name` and preserves the directory prefix of `virtual_path`).

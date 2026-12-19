@@ -1,0 +1,36 @@
+/// Shared reactive state for Cross-Device Sync, On-Demand Sparse mode, and Storage Lifecycle.
+export global SyncState {
+    in-out property <bool> syncing: false;
+    in-out property <string> progress-text: "";
+    in-out property <float> progress-ratio: 0.0;
+    in-out property <int> sync-mode: 0; // 0 = Full, 1 = On-Demand (Sparse)
+    in-out property <int> auto-sync-interval: 0; // 0 = Off, 60, 300, 900 seconds
+    in-out property <int> local-cache-limit-mb: 0; // 0 = Unlimited, 512, 1024, 4096
+    in-out property <bool> maintenance-busy: false;
+    in-out property <string> maintenance-feedback: "";
+    in-out property <bool> maintenance-error: false;
+
+    callback cancel-sync();
+    callback save-sync-prefs();
+    callback compact-remote-logs();
+    callback gc-remote-orphans();
+}
+
+export global StorageState {
+    in-out property <string> photos-summary: "";
+    in-out property <string> videos-summary: "";
+    in-out property <string> audio-summary: "";
+    in-out property <string> docs-summary: "";
+    in-out property <string> other-summary: "";
+    in-out property <string> trash-summary: "";
+    in-out property <string> derivatives-summary: "";
+    in-out property <string> local-cas-summary: "";
+    in-out property <string> hydration-summary: "";
+    in-out property <int> trash-retention-days: 0; // 0 = Off, 7, 30, 90
+    in-out property <string> storage-feedback: "";
+
+    callback refresh-storage();
+    callback set-trash-retention-days(int);
+    callback purge-expired-trash();
+    callback evict-local-cache();
+}

@@ -314,17 +314,51 @@ impl AppState {
         let vault = self.vault.lock().ok().and_then(|g| g.clone());
         let mv = ui.global::<MediaViewerState>();
 
-        if rec.is_video() {
-            mv.set_viewer_kind(1);
+        if let Some(ref v) = vault
+            && !v.is_record_hydrated(&rec)
+        {
+            mv.set_viewer_kind(0);
             ui.set_lightbox_image(self.immediate_placeholder(&rec));
-            ui.set_lightbox_is_original(true);
-            if let Some(vault) = vault {
-                let dur_ms = rec.media.as_ref().and_then(|m| m.duration_ms).unwrap_or(0);
-                self.video_player.open_video(ui, vault, rec.uuid(), dur_ms);
-            }
+            crate::sync_hydrate::spawn_hydrate_for_ui(ui, Arc::clone(v), rec.uuid(), move |ui| {
+                with_app_state(|st| {
+                    st.refresh_from_vault(ui);
+                    if ui.get_lightbox_open() && ui.get_lightbox_index() == index {
+                        st.open_lightbox(ui, index, load_original);
+                    }
+                });
+            });
             return;
         }
 
+        if self.open_lightbox_non_image(ui, vault.as_ref(), &rec, index) {
+            return;
+        }
+
+        self.open_lightbox_image(ui, vault, rec, index, load_original);
+    }
+
+    fn open_lightbox_non_image(
+        &self,
+        ui: &MainWindow,
+        vault: Option<&Arc<Vault>>,
+        rec: &Arc<FileRecord>,
+        index: i32,
+    ) -> bool {
+        if rec.is_image() {
+            return false;
+        }
+        let mv = ui.global::<MediaViewerState>();
+        ui.set_lightbox_is_original(true);
+        let dur_ms = rec.media.as_ref().and_then(|m| m.duration_ms).unwrap_or(0);
+        if rec.is_video() {
+            mv.set_viewer_kind(1);
+            ui.set_lightbox_image(self.immediate_placeholder(rec));
+            if let Some(v) = vault {
+                self.video_player
+                    .open_video(ui, Arc::clone(v), rec.uuid(), dur_ms);
+            }
+            return true;
+        }
         if rec.is_audio() {
             mv.set_viewer_kind(2);
             let has_cover = rec
@@ -333,48 +367,51 @@ impl AppState {
                 .and_then(|m| m.thumbnail.as_ref())
                 .is_some();
             mv.set_audio_has_cover(has_cover);
-            ui.set_lightbox_image(if has_cover {
-                self.immediate_placeholder(&rec)
-            } else {
-                Image::default()
-            });
-            ui.set_lightbox_is_original(true);
-            if let Some(vault) = vault {
-                let dur_ms = rec.media.as_ref().and_then(|m| m.duration_ms).unwrap_or(0);
-                self.audio_player
-                    .open_audio(ui, vault, rec.uuid(), rec.name.clone(), dur_ms);
+            ui.set_lightbox_image(
+                has_cover
+                    .then(|| self.immediate_placeholder(rec))
+                    .unwrap_or_default(),
+            );
+            if let Some(v) = vault {
+                self.audio_player.open_audio(
+                    ui,
+                    Arc::clone(v),
+                    rec.uuid(),
+                    rec.name.clone(),
+                    dur_ms,
+                );
             }
-            return;
+            return true;
         }
-
+        ui.set_lightbox_image(Image::default());
         if rec.is_text() {
             mv.set_viewer_kind(3);
-            ui.set_lightbox_image(Image::default());
-            ui.set_lightbox_is_original(true);
-            if let Some(vault) = vault {
-                self.media_viewer.open_text_file(ui, vault, rec, index);
+            if let Some(v) = vault {
+                self.media_viewer
+                    .open_text_file(ui, Arc::clone(v), Arc::clone(rec), index);
             }
-            return;
-        }
-
-        if rec.is_pdf() {
+        } else if rec.is_pdf() {
             mv.set_viewer_kind(4);
-            ui.set_lightbox_image(Image::default());
-            ui.set_lightbox_is_original(true);
-            if let Some(vault) = vault {
-                self.media_viewer.open_pdf_file(ui, vault, rec, index);
+            if let Some(v) = vault {
+                self.media_viewer
+                    .open_pdf_file(ui, Arc::clone(v), Arc::clone(rec), index);
             }
-            return;
-        }
-
-        if !rec.is_image() {
+        } else {
             mv.set_viewer_kind(5);
-            ui.set_lightbox_image(Image::default());
             ui.set_lightbox_loading(false);
-            ui.set_lightbox_is_original(true);
-            return;
         }
+        true
+    }
 
+    fn open_lightbox_image(
+        &self,
+        ui: &MainWindow,
+        vault: Option<Arc<Vault>>,
+        rec: Arc<FileRecord>,
+        index: i32,
+        load_original: bool,
+    ) {
+        let mv = ui.global::<MediaViewerState>();
         mv.set_viewer_kind(0);
         if let Some(v) = vault {
             self.media_viewer

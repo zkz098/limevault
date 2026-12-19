@@ -1291,3 +1291,162 @@ msgstr "啟用誘餌空間"
 
 msgid "Remove Decoy Space"
 msgstr "移除誘餌空間"
+
+msgid "{} ({} chunks)"
+msgstr "{}（{} 個加密區塊）"
+
+msgid "{} local · {} cloud-only"
+msgstr "{} 本機 · {} 僅雲端"
+
+msgid "Auto-purged {} expired item(s) from Trash (>{} days)"
+msgstr "已自動清理垃圾桶中 {} 個過期項目（超過 {} 天）"
+
+msgid "Automatic Trash expiration disabled."
+msgstr "已關閉垃圾桶自動過期清理。"
+
+msgid "Trashed items older than {} days will auto-purge on unlock."
+msgstr "垃圾桶中超過 {} 天的項目將在解鎖時自動永久清理。"
+
+msgid "Purged {} expired item(s) from Trash."
+msgstr "已清理垃圾桶中 {} 個過期項目。"
+
+msgid "Purge failed: {}"
+msgstr "清理失敗：{}"
+
+msgid "Evicted {} synced file(s) ({} freed; thumbnails kept)."
+msgstr "已釋放 {} 個已同步檔案的本機快取（釋放 {}，已保留縮圖）。"
+
+msgid "Cache eviction failed: {}"
+msgstr "釋放本機快取失敗：{}"
+
+msgid "{} files · {}"
+msgstr "{} 個檔案 · {}"
+
+msgid "Downloading encrypted file on demand..."
+msgstr "正在按需下載加密檔案..."
+
+msgid "Downloaded {} encrypted chunk(s) on demand"
+msgstr "已按需下載並驗證 {} 個加密區塊"
+
+msgid "On-demand download failed: {}"
+msgstr "按需下載失敗：{}"
+
+msgid "Sync is disabled in decoy sessions."
+msgstr "誘餌空間工作階段中已停用同步。"
+
+msgid "No remote sync backend configured."
+msgstr "尚未設定遠端同步儲存空間。"
+
+msgid "Cancelling transfer..."
+msgstr "正在取消傳輸..."
+
+msgid "Configure a remote sync backend first."
+msgstr "請先設定遠端同步儲存空間。"
+
+msgid "Scanning and cleaning remote orphan chunks..."
+msgstr "正在掃描並清理遠端孤立加密區塊..."
+
+msgid "Compacting remote encrypted logs into snapshot..."
+msgstr "正在將遠端加密日誌壓縮為快照..."
+
+msgid "Remote GC done: deleted {} orphan chunk(s) ({} reclaimed; {} live)"
+msgstr "遠端清理完成：已刪除 {} 個孤立區塊（回收 {}，保留 {} 個活躍區塊）"
+
+msgid "Compacted {} log(s) into snapshot #{} ({})"
+msgstr "已將 {} 條遠端日誌壓縮為快照 #{}（{}）"
+
+msgid "Sync cancelled by user."
+msgstr "同步已由使用者取消。"
+
+msgid "Preparing encrypted sync..."
+msgstr "正在準備加密同步..."
+
+msgid "Uploading chunks {}/{} ({})"
+msgstr "正在上傳加密區塊 {}/{}（{}）"
+
+msgid "Pulling encrypted peer logs {}/{}..."
+msgstr "正在拉取遠端裝置加密日誌 {}/{}..."
+
+msgid "Downloading chunks {}/{} ({})"
+msgstr "正在下載加密區塊 {}/{}（{}）"
+
+msgid "Applying converged metadata..."
+msgstr "正在套用合併後的中繼資料..."
+
+msgid "Sync complete"
+msgstr "同步完成"
+
+msgid "Storage Analysis & Local Cache"
+msgstr "儲存分析與本機快取"
+
+msgid "Refresh"
+msgstr "重新整理"
+
+msgid "Documents & Notes"
+msgstr "文件與筆記"
+
+msgid "Thumbnails & Previews"
+msgstr "縮圖與預覽圖"
+
+msgid "Local Encrypted Disk (CAS)"
+msgstr "本機加密區塊佔用 (CAS)"
+
+msgid "Local / Cloud-Only Files"
+msgstr "本機快取 / 僅雲端檔案"
+
+msgid "Evict already-synced original chunks from this device while keeping thumbnails."
+msgstr "釋放本機已同步檔案的原始加密區塊，同時保留縮圖以供離線瀏覽。"
+
+msgid "Evict Local Cache"
+msgstr "釋放本機快取"
+
+msgid "Automatic Trash Expiration"
+msgstr "垃圾桶自動過期清理"
+
+msgid "Permanently purge trashed items older than the selected window on unlock."
+msgstr "解鎖保險庫時自動永久刪除垃圾桶中超過選定天數的項目。"
+
+msgid "7 days"
+msgstr "7 天"
+
+msgid "30 days"
+msgstr "30 天"
+
+msgid "90 days"
+msgstr "90 天"
+
+msgid "Purge Expired Now"
+msgstr "立即清理過期項"
+
+msgid "Download Mode"
+msgstr "下載模式"
+
+msgid "Full Local Copy"
+msgstr "完整本機複本"
+
+msgid "On-Demand (Sparse)"
+msgstr "按需下載（輕量端）"
+
+msgid "Downloads thumbnails only during sync; original files are fetched and verified on demand when opened."
+msgstr "同步時僅拉取中繼資料與縮圖；檢視或匯出原始檔案時再按需下載並驗證加密區塊。"
+
+msgid "Downloads all encrypted file chunks locally for full offline availability."
+msgstr "同步時下載全部加密區塊至本機，確保完全離線可用。"
+
+msgid "Background Auto-Sync"
+msgstr "背景自動同步"
+
+msgid "1 min"
+msgstr "1 分鐘"
+
+msgid "Remote Maintenance"
+msgstr "遠端儲存維護"
+
+msgid "Compact Remote Logs"
+msgstr "壓縮遠端日誌"
+
+msgid "Clean Orphan Chunks"
+msgstr "清理遠端孤立區塊"
+
+msgid "Stop Transfer"
+msgstr "停止傳輸"

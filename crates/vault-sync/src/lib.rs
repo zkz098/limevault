@@ -10,10 +10,19 @@ pub mod crdt_organize;
 pub mod crypto_log;
 pub mod engine;
 pub mod error;
+pub mod maintenance;
+pub mod progress;
+pub mod transfer;
 
-pub use config::{RemoteConfig, load_remote_config, save_remote_config};
+pub use config::{
+    RemoteConfig, SyncMode, SyncPreferences, load_remote_config, load_sync_preferences,
+    save_remote_config, save_sync_preferences,
+};
 pub use engine::{SyncEngine, SyncReport, clone_from_remote};
 pub use error::SyncError;
+pub use maintenance::{CompactionReport, RemoteGcReport};
+pub use progress::{SyncPhase, SyncProgress};
+pub use transfer::evict_synced_local_cache;
 
 #[cfg(test)]
 mod tests {

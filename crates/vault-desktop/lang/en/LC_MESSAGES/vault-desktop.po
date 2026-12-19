@@ -1291,3 +1291,162 @@ msgstr "Enable Duress Space"
 
 msgid "Remove Decoy Space"
 msgstr "Remove Decoy Space"
+
+msgid "{} ({} chunks)"
+msgstr "{} ({} chunks)"
+
+msgid "{} local · {} cloud-only"
+msgstr "{} local · {} cloud-only"
+
+msgid "Auto-purged {} expired item(s) from Trash (>{} days)"
+msgstr "Auto-purged {} expired item(s) from Trash (>{} days)"
+
+msgid "Automatic Trash expiration disabled."
+msgstr "Automatic Trash expiration disabled."
+
+msgid "Trashed items older than {} days will auto-purge on unlock."
+msgstr "Trashed items older than {} days will auto-purge on unlock."
+
+msgid "Purged {} expired item(s) from Trash."
+msgstr "Purged {} expired item(s) from Trash."
+
+msgid "Purge failed: {}"
+msgstr "Purge failed: {}"
+
+msgid "Evicted {} synced file(s) ({} freed; thumbnails kept)."
+msgstr "Evicted {} synced file(s) ({} freed; thumbnails kept)."
+
+msgid "Cache eviction failed: {}"
+msgstr "Cache eviction failed: {}"
+
+msgid "{} files · {}"
+msgstr "{} files · {}"
+
+msgid "Downloading encrypted file on demand..."
+msgstr "Downloading encrypted file on demand..."
+
+msgid "Downloaded {} encrypted chunk(s) on demand"
+msgstr "Downloaded {} encrypted chunk(s) on demand"
+
+msgid "On-demand download failed: {}"
+msgstr "On-demand download failed: {}"
+
+msgid "Sync is disabled in decoy sessions."
+msgstr "Sync is disabled in decoy sessions."
+
+msgid "No remote sync backend configured."
+msgstr "No remote sync backend configured."
+
+msgid "Cancelling transfer..."
+msgstr "Cancelling transfer..."
+
+msgid "Configure a remote sync backend first."
+msgstr "Configure a remote sync backend first."
+
+msgid "Scanning and cleaning remote orphan chunks..."
+msgstr "Scanning and cleaning remote orphan chunks..."
+
+msgid "Compacting remote encrypted logs into snapshot..."
+msgstr "Compacting remote encrypted logs into snapshot..."
+
+msgid "Remote GC done: deleted {} orphan chunk(s) ({} reclaimed; {} live)"
+msgstr "Remote GC done: deleted {} orphan chunk(s) ({} reclaimed; {} live)"
+
+msgid "Compacted {} log(s) into snapshot #{} ({})"
+msgstr "Compacted {} log(s) into snapshot #{} ({})"
+
+msgid "Sync cancelled by user."
+msgstr "Sync cancelled by user."
+
+msgid "Preparing encrypted sync..."
+msgstr "Preparing encrypted sync..."
+
+msgid "Uploading chunks {}/{} ({})"
+msgstr "Uploading chunks {}/{} ({})"
+
+msgid "Pulling encrypted peer logs {}/{}..."
+msgstr "Pulling encrypted peer logs {}/{}..."
+
+msgid "Downloading chunks {}/{} ({})"
+msgstr "Downloading chunks {}/{} ({})"
+
+msgid "Applying converged metadata..."
+msgstr "Applying converged metadata..."
+
+msgid "Sync complete"
+msgstr "Sync complete"
+
+msgid "Storage Analysis & Local Cache"
+msgstr "Storage Analysis & Local Cache"
+
+msgid "Refresh"
+msgstr "Refresh"
+
+msgid "Documents & Notes"
+msgstr "Documents & Notes"
+
+msgid "Thumbnails & Previews"
+msgstr "Thumbnails & Previews"
+
+msgid "Local Encrypted Disk (CAS)"
+msgstr "Local Encrypted Disk (CAS)"
+
+msgid "Local / Cloud-Only Files"
+msgstr "Local / Cloud-Only Files"
+
+msgid "Evict already-synced original chunks from this device while keeping thumbnails."
+msgstr "Evict already-synced original chunks from this device while keeping thumbnails."
+
+msgid "Evict Local Cache"
+msgstr "Evict Local Cache"
+
+msgid "Automatic Trash Expiration"
+msgstr "Automatic Trash Expiration"
+
+msgid "Permanently purge trashed items older than the selected window on unlock."
+msgstr "Permanently purge trashed items older than the selected window on unlock."
+
+msgid "7 days"
+msgstr "7 days"
+
+msgid "30 days"
+msgstr "30 days"
+
+msgid "90 days"
+msgstr "90 days"
+
+msgid "Purge Expired Now"
+msgstr "Purge Expired Now"
+
+msgid "Download Mode"
+msgstr "Download Mode"
+
+msgid "Full Local Copy"
+msgstr "Full Local Copy"
+
+msgid "On-Demand (Sparse)"
+msgstr "On-Demand (Sparse)"
+
+msgid "Downloads thumbnails only during sync; original files are fetched and verified on demand when opened."
+msgstr "Downloads thumbnails only during sync; original files are fetched and verified on demand when opened."
+
+msgid "Downloads all encrypted file chunks locally for full offline availability."
+msgstr "Downloads all encrypted file chunks locally for full offline availability."
+
+msgid "Background Auto-Sync"
+msgstr "Background Auto-Sync"
+
+msgid "1 min"
+msgstr "1 min"
+
+msgid "Remote Maintenance"
+msgstr "Remote Maintenance"
+
+msgid "Compact Remote Logs"
+msgstr "Compact Remote Logs"
+
+msgid "Clean Orphan Chunks"
+msgstr "Clean Orphan Chunks"
+
+msgid "Stop Transfer"
+msgstr "Stop Transfer"

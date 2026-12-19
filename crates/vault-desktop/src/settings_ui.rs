@@ -16,6 +16,7 @@ use crate::{
 };
 use slint::{ModelRc, VecModel};
 use std::path::Path;
+use std::sync::Arc;
 
 const APP_SETTINGS_KEY: &str = "app_settings_v1";
 
@@ -69,7 +70,7 @@ pub fn refresh_hello_ready_for_current_path(ui: &MainWindow) {
     crate::security_ui::refresh_keyfile_ready_for_current_path(ui);
 }
 
-pub fn load_and_apply_vault_settings(ui: &MainWindow, state: &AppState, vault: &Vault) {
+pub fn load_and_apply_vault_settings(ui: &MainWindow, state: &AppState, vault: &Arc<Vault>) {
     let settings = vault
         .load_sync_meta_blob(APP_SETTINGS_KEY)
         .ok()
@@ -79,6 +80,8 @@ pub fn load_and_apply_vault_settings(ui: &MainWindow, state: &AppState, vault: &
 
     apply_settings_to_ui(ui, state, &settings);
     crate::security_ui::load_security_settings(ui, vault);
+    crate::sync_ui::load_sync_preferences_into_ui(ui, vault);
+    crate::storage_ui::run_startup_storage_and_trash_check(ui, vault);
     ui.set_settings_vault_id(encode_hex(&vault.vault_id()).into());
     refresh_settings_runtime_info(ui, state);
 }
@@ -139,6 +142,7 @@ pub fn wire_settings_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                 ui.set_settings_hello_available(win_hello::is_available());
                 ui.set_settings_hello_enabled(win_hello::has_enrolled_credential(&vid));
                 crate::security_ui::refresh_key_slots_ui(&ui, &vault);
+                crate::storage_ui::refresh_storage_analysis_ui(&ui, Arc::clone(&vault));
             } else {
                 ui.set_settings_hello_available(win_hello::is_available());
                 ui.set_settings_hello_enabled(false);

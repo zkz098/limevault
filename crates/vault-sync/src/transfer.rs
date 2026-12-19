@@ -1,0 +1,181 @@
+//! Concurrent encrypted chunk upload/download with progress tracking and safe local cache eviction.
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+
+use foldhash::{HashSet, HashSetExt};
+use futures::stream::{self, StreamExt, TryStreamExt};
+use opendal::Operator;
+use vault_store::{EvictReport, FileRecord, Vault, encode_hex};
+
+use crate::{
+    config::SyncMode,
+    crdt::VaultCrdt,
+    error::SyncError,
+    maintenance::remote_chunk_path,
+    progress::{SyncPhase, SyncProgress, check_cancelled},
+};
+
+pub(crate) const CHUNK_TRANSFER_CONCURRENCY: usize = 12;
+
+pub(crate) fn desired_chunks_for_mode(rec: &FileRecord, mode: SyncMode) -> Vec<[u8; 32]> {
+    match mode {
+        SyncMode::Full => rec.all_chunk_ids(),
+        SyncMode::OnDemand => rec
+            .media
+            .as_ref()
+            .and_then(|m| m.thumbnail.as_ref())
+            .map(|t| t.chunks.clone())
+            .unwrap_or_default(),
+    }
+}
+
+pub(crate) async fn upload_missing_chunks<F>(
+    vault: &Vault,
+    op: &Operator,
+    chunk_ids: Vec<[u8; 32]>,
+    cancel: &Option<Arc<AtomicBool>>,
+    on_progress: &Arc<F>,
+    bytes_counter: &Arc<AtomicU64>,
+) -> Result<u64, SyncError>
+where
+    F: Fn(SyncProgress) + Send + Sync + 'static,
+{
+    let unique_chunks: Vec<[u8; 32]> = chunk_ids
+        .into_iter()
+        .filter(|cid| vault.chunk_store().has_chunk(cid))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    let total = unique_chunks.len() as u64;
+    let done_counter = Arc::new(AtomicU64::new(0));
+    if total > 0 {
+        on_progress(SyncProgress {
+            phase: SyncPhase::Uploading,
+            done: 0,
+            total,
+            bytes_transferred: bytes_counter.load(Ordering::Relaxed),
+        });
+    }
+
+    let uploaded: Vec<u64> = stream::iter(unique_chunks)
+        .map(|cid| {
+            let cancel = cancel.clone();
+            let on_progress = Arc::clone(on_progress);
+            let done_counter = Arc::clone(&done_counter);
+            let bytes_counter = Arc::clone(bytes_counter);
+            async move {
+                check_cancelled(&cancel)?;
+                let path = remote_chunk_path(&cid);
+                let res = if op.exists(&path).await? {
+                    0u64
+                } else {
+                    let data = vault.chunk_store().get_chunk(&cid)?;
+                    let len = data.len() as u64;
+                    op.write(&path, data).await?;
+                    bytes_counter.fetch_add(len, Ordering::Relaxed);
+                    1u64
+                };
+                let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                on_progress(SyncProgress {
+                    phase: SyncPhase::Uploading,
+                    done,
+                    total,
+                    bytes_transferred: bytes_counter.load(Ordering::Relaxed),
+                });
+                Ok::<u64, SyncError>(res)
+            }
+        })
+        .buffer_unordered(CHUNK_TRANSFER_CONCURRENCY)
+        .try_collect()
+        .await?;
+
+    Ok(uploaded.into_iter().sum())
+}
+
+pub(crate) async fn download_missing_chunks<F>(
+    vault: &Vault,
+    op: &Operator,
+    chunk_ids: Vec<[u8; 32]>,
+    cancel: &Option<Arc<AtomicBool>>,
+    on_progress: &Arc<F>,
+    bytes_counter: &Arc<AtomicU64>,
+) -> Result<u64, SyncError>
+where
+    F: Fn(SyncProgress) + Send + Sync + 'static,
+{
+    let total = chunk_ids.len() as u64;
+    let done_counter = Arc::new(AtomicU64::new(0));
+    on_progress(SyncProgress {
+        phase: SyncPhase::Downloading,
+        done: 0,
+        total,
+        bytes_transferred: bytes_counter.load(Ordering::Relaxed),
+    });
+
+    let downloaded: Vec<u64> = stream::iter(chunk_ids)
+        .map(|cid| {
+            let cancel = cancel.clone();
+            let on_progress = Arc::clone(on_progress);
+            let done_counter = Arc::clone(&done_counter);
+            let bytes_counter = Arc::clone(bytes_counter);
+            async move {
+                check_cancelled(&cancel)?;
+                let path = remote_chunk_path(&cid);
+                let data = op.read(&path).await?.to_vec();
+                let actual_id = vault.keys().compute_chunk_id(&data);
+                if actual_id != cid {
+                    return Err(SyncError::Integrity(format!(
+                        "remote chunk {} failed keyed BLAKE3 hash check",
+                        encode_hex(&cid)
+                    )));
+                }
+                bytes_counter.fetch_add(data.len() as u64, Ordering::Relaxed);
+                let stored = vault
+                    .chunk_store()
+                    .put_chunk_with_sync(&cid, &data, false)?;
+                let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                on_progress(SyncProgress {
+                    phase: SyncPhase::Downloading,
+                    done,
+                    total,
+                    bytes_transferred: bytes_counter.load(Ordering::Relaxed),
+                });
+                Ok::<u64, SyncError>(u64::from(stored))
+            }
+        })
+        .buffer_unordered(CHUNK_TRANSFER_CONCURRENCY)
+        .try_collect()
+        .await?;
+
+    Ok(downloaded.into_iter().sum())
+}
+
+/// Evict local cold original chunks while strictly protecting any file not yet present in
+/// the last synced CRDT snapshot (so unsynced local imports are never lost).
+pub fn evict_synced_local_cache(
+    vault: &Vault,
+    budget_bytes: u64,
+) -> Result<EvictReport, SyncError> {
+    let device_id = vault.device_id()?;
+    let snap = vault.load_crdt_snapshot()?;
+    let synced_files = if let Some(bytes) = snap {
+        VaultCrdt::open(&device_id, Some(&bytes))?
+            .extract_state()?
+            .files
+    } else {
+        return Ok(EvictReport::default());
+    };
+
+    let all_local = vault.list_all_files_including_trashed()?;
+    let mut protected: HashSet<[u8; 32]> = HashSet::new();
+    for rec in &all_local {
+        if synced_files.get(&rec.uuid()) != Some(rec) {
+            protected.extend(rec.all_chunk_ids());
+        }
+    }
+    Ok(vault.evict_cold_chunks(budget_bytes, &protected)?)
+}

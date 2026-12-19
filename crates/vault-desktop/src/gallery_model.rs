@@ -347,6 +347,7 @@ impl Model for GalleryRowModel {
 
         let favorites = self.favorites.borrow();
         let selected = self.selected.borrow();
+        let vault_opt = self.vault.lock().ok().and_then(|g| g.clone());
         let mut items = Vec::with_capacity(end - start);
 
         for (offset, rec) in records[start..end].iter().enumerate() {
@@ -380,6 +381,10 @@ impl Model for GalleryRowModel {
                 (Image::default(), true)
             };
 
+            let cloud_only = vault_opt
+                .as_ref()
+                .is_some_and(|v| !v.is_record_hydrated(rec));
+
             items.push(GalleryItem {
                 index: idx as i32,
                 file_id: file_id.to_string().into(),
@@ -393,6 +398,7 @@ impl Model for GalleryRowModel {
                 selected: selected.contains(&file_id),
                 thumbnail,
                 thumb_loaded,
+                cloud_only,
             });
         }
 

@@ -8,6 +8,7 @@ import {
     ToggleSwitch,
 } from "controls.slint";
 import { SettingsSecurityTab } from "settings_security_tab.slint";
+import { SettingsStorageCard } from "settings_storage_card.slint";
 
 export component SettingsDialog inherits Rectangle {
     in property <bool> open: false;
@@ -310,6 +311,10 @@ export component SettingsDialog inherits Rectangle {
                                 Text { text: root.audio-backend-label; color: Theme.accent_primary; font-size: 12px; font-weight: 600; }
                             }
                         }
+
+                        Rectangle { height: 1px; background: Theme.border_subtle; }
+
+                        SettingsStorageCard {}
                     }
 
                     // ==================== TAB 3: ABOUT ====================

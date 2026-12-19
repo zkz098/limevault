@@ -1,6 +1,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod lifecycle_cmd;
 mod organize_cmd;
 mod remote;
 mod security_cmd;
@@ -16,6 +17,7 @@ use vault_store::Vault;
 use vault_sync::{SyncEngine, clone_from_remote, save_remote_config};
 
 use crate::{
+    lifecycle_cmd::{RemoteAction, StorageAction, run_remote, run_storage},
     organize_cmd::{AlbumAction, TagAction, run_album, run_tag},
     remote::RemoteArgs,
     security_cmd::{
@@ -170,6 +172,16 @@ enum Command {
         #[command(subcommand)]
         action: SharesAction,
     },
+    /// Analyze local storage usage, evict cold cache, or manage Trash expiration
+    Storage {
+        #[command(subcommand)]
+        action: StorageAction,
+    },
+    /// Compact remote CRDT logs, GC remote orphan chunks, or manage sparse sync
+    Remote {
+        #[command(subcommand)]
+        action: RemoteAction,
+    },
 }
 
 fn main() -> ExitCode {
@@ -274,6 +286,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } => run_note(&vault_dir, file_id, set.as_deref(), &password),
         Command::Duress { action } => run_duress(action),
         Command::Shares { action } => run_shares(action),
+        Command::Storage { action } => run_storage(action),
+        Command::Remote { action } => run_remote(action),
     }
 }
 

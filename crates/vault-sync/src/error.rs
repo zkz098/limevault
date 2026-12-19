@@ -28,6 +28,9 @@ pub enum SyncError {
 
     #[error("remote integrity error: {0}")]
     Integrity(String),
+
+    #[error("sync cancelled")]
+    Cancelled,
 }
 
 impl From<StoreError> for SyncError {

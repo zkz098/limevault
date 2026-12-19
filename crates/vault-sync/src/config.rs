@@ -7,6 +7,37 @@ use vault_store::Vault;
 use crate::error::SyncError;
 
 const REMOTE_CONFIG_KEY: &str = "remote_config_v1";
+const SYNC_PREFS_KEY: &str = "sync_prefs_v1";
+
+/// Synchronization download strategy for local device storage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SyncMode {
+    /// Download all original payloads, previews, and thumbnails locally.
+    #[default]
+    Full,
+    /// Sparse / lightweight mode: sync metadata + thumbnails only, fetching originals on demand.
+    OnDemand,
+}
+
+/// Persisted sync behavior preferences (stored encrypted inside `redb`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncPreferences {
+    pub mode: SyncMode,
+    /// Periodic background auto-sync interval in seconds (`0` = manual only).
+    pub auto_sync_interval_secs: u32,
+    /// Target local CAS disk budget in MiB for cold-chunk eviction (`0` = unlimited).
+    pub local_cache_limit_mb: u32,
+}
+
+impl Default for SyncPreferences {
+    fn default() -> Self {
+        Self {
+            mode: SyncMode::Full,
+            auto_sync_interval_secs: 0,
+            local_cache_limit_mb: 0,
+        }
+    }
+}
 
 /// Supported zero-knowledge remote storage backends via Apache OpenDAL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +158,24 @@ pub fn load_remote_config(vault: &Vault) -> Result<Option<RemoteConfig>, SyncErr
     };
     let cfg = postcard::from_bytes(&bytes).map_err(|e| SyncError::Serialization(e.to_string()))?;
     Ok(Some(cfg))
+}
+
+/// Persist `SyncPreferences` encrypted-at-rest inside the vault's `redb` database.
+pub fn save_sync_preferences(vault: &Vault, prefs: &SyncPreferences) -> Result<(), SyncError> {
+    let bytes =
+        postcard::to_allocvec(prefs).map_err(|e| SyncError::Serialization(e.to_string()))?;
+    vault.save_sync_meta_blob(SYNC_PREFS_KEY, &bytes)?;
+    Ok(())
+}
+
+/// Load `SyncPreferences` from the vault's `redb` database (defaults to Full / manual).
+pub fn load_sync_preferences(vault: &Vault) -> Result<SyncPreferences, SyncError> {
+    let Some(bytes) = vault.load_sync_meta_blob(SYNC_PREFS_KEY)? else {
+        return Ok(SyncPreferences::default());
+    };
+    let prefs =
+        postcard::from_bytes(&bytes).map_err(|e| SyncError::Serialization(e.to_string()))?;
+    Ok(prefs)
 }
 
 fn normalize_remote_root(root: &str) -> &str {
