@@ -107,28 +107,30 @@ impl EncryptedVideoSession {
         let start_secs = (start_ms as f64) / 1000.0;
 
         let vf = format!("scale={out_w}:{out_h}:flags=fast_bilinear,fps={fps:.3}");
-        let mut child = Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-ss",
-                &format!("{start_secs:.3}"),
-                "-i",
-                &self.server.url(),
-                "-an",
-                "-sn",
-                "-vf",
-                &vf,
-                "-pix_fmt",
-                "rgba",
-                "-f",
-                "rawvideo",
-                "pipe:1",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{start_secs:.3}"),
+            "-i",
+            &self.server.url(),
+            "-an",
+            "-sn",
+            "-vf",
+            &vf,
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        crate::no_window(&mut cmd);
+        let mut child = cmd
             .spawn()
             .map_err(|e| MediaError::Video(format!("failed to spawn ffmpeg: {e}")))?;
 
@@ -236,16 +238,18 @@ struct FfprobeFormat {
 }
 
 fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
-    let output = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_type,width,height,r_frame_rate,duration:format=duration",
-            "-of",
-            "json",
-            input,
-        ])
+    let mut cmd = Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type,width,height,r_frame_rate,duration:format=duration",
+        "-of",
+        "json",
+        input,
+    ]);
+    crate::no_window(&mut cmd);
+    let output = cmd
         .output()
         .map_err(|e| MediaError::Video(format!("failed to run ffprobe: {e}")))?;
 
@@ -295,23 +299,25 @@ fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
 }
 
 fn extract_video_poster_input(input: &str, seek_secs: f64) -> Result<Vec<u8>, MediaError> {
-    let output = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-ss",
-            &format!("{:.3}", seek_secs.max(0.0)),
-            "-i",
-            input,
-            "-frames:v",
-            "1",
-            "-f",
-            "image2pipe",
-            "-vcodec",
-            "png",
-            "pipe:1",
-        ])
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        &format!("{:.3}", seek_secs.max(0.0)),
+        "-i",
+        input,
+        "-frames:v",
+        "1",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "png",
+        "pipe:1",
+    ]);
+    crate::no_window(&mut cmd);
+    let output = cmd
         .output()
         .map_err(|e| MediaError::Video(format!("failed to run ffmpeg poster extract: {e}")))?;
 

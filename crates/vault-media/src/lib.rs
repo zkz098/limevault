@@ -58,6 +58,15 @@ impl From<StoreError> for MediaError {
     }
 }
 
+pub(crate) fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
 /// Import a local file into `vault`, automatically preprocessing photos (EXIF + ThumbHash
 /// + encrypted thumbnail/preview) and videos (duration + dimensions + encrypted keyframe poster).
 pub fn import_media_file(

@@ -150,28 +150,30 @@ pub struct PcmAudioFeeder {
 impl PcmAudioFeeder {
     pub fn spawn(stream_url: &str, start_ms: u64) -> Result<(Self, HeapCons<f32>), MediaError> {
         let start_secs = (start_ms as f64) / 1000.0;
-        let mut child = Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-ss",
-                &format!("{start_secs:.3}"),
-                "-i",
-                stream_url,
-                "-vn",
-                "-sn",
-                "-ac",
-                &AUDIO_CHANNELS.to_string(),
-                "-ar",
-                &AUDIO_SAMPLE_RATE.to_string(),
-                "-f",
-                "f32le",
-                "pipe:1",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{start_secs:.3}"),
+            "-i",
+            stream_url,
+            "-vn",
+            "-sn",
+            "-ac",
+            &AUDIO_CHANNELS.to_string(),
+            "-ar",
+            &AUDIO_SAMPLE_RATE.to_string(),
+            "-f",
+            "f32le",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        crate::no_window(&mut cmd);
+        let mut child = cmd
             .spawn()
             .map_err(|e| MediaError::Video(format!("failed to spawn ffmpeg audio pipe: {e}")))?;
 
