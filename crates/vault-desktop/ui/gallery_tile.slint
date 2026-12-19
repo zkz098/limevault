@@ -14,8 +14,14 @@ export component GalleryTile inherits Rectangle {
     border-width: item.selected ? 2px : 1px;
     border-color: item.selected
         ? Theme.accent_primary
-        : (tile-touch.has-hover ? Theme.border_strong : Theme.border_card);
-    animate background, border-color { duration: 120ms; }
+        : (tile-touch.has-hover ? Theme.accent_hover : Theme.border_card);
+    drop-shadow-blur: tile-touch.has-hover ? 14px : 0px;
+    drop-shadow-offset-y: tile-touch.has-hover ? 4px : 0px;
+    drop-shadow-color: Theme.shadow_card;
+    animate background, border-color, drop-shadow-blur, drop-shadow-offset-y {
+        duration: Theme.anim_fast;
+        easing: ease-out;
+    }
     clip: true;
 
     VerticalLayout {
@@ -133,6 +139,7 @@ export component GalleryTile inherits Rectangle {
         border-width: 1px;
         border-color: item.selected ? Theme.accent_hover : Theme.fg_on_dark;
         opacity: (item.selected || tile-touch.has-hover || check-touch.has-hover) ? 1.0 : 0.0;
+        animate opacity, background { duration: Theme.anim_fast; easing: ease-out; }
 
         Text {
             text: item.selected ? "✓" : "";

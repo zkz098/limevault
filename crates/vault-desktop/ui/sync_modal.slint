@@ -7,6 +7,7 @@ import {
 } from "controls.slint";
 
 export component SyncModal inherits Rectangle {
+    in property <bool> open: false;
     in-out property <int> backend-mode: 0; // 0 = Folder/NAS, 1 = WebDAV, 2 = S3
     in-out property <string> fs-root: "";
     in-out property <string> webdav-endpoint: "";
@@ -27,19 +28,26 @@ export component SyncModal inherits Rectangle {
 
     width: 100%;
     height: 100%;
+    visible: root.open || root.opacity > 0.01;
+    opacity: root.open ? 1.0 : 0.0;
+    animate opacity { duration: Theme.anim_normal; easing: ease-out; }
     background: Theme.bg_scrim;
+    backdrop-blur: Theme.blur_scrim;
 
-    TouchArea { }
+    TouchArea { enabled: root.open; }
 
     Rectangle {
         width: 540px;
         height: modal-body.preferred-height;
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 14px);
+        animate y { duration: Theme.anim_spring; easing: spring; }
         background: Theme.bg_modal;
         border-radius: 12px;
         border-width: 1px;
         border-color: Theme.border_modal;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: Theme.shadow_modal;
 
         modal-body := VerticalLayout {
             padding: 24px;

@@ -1,6 +1,6 @@
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,6 +24,7 @@ struct PlaybackShared {
     position_ms: Arc<AtomicU64>,
     duration_ms: Arc<AtomicU64>,
     gain: Arc<AudioGainState>,
+    max_edge: Arc<AtomicU32>,
 }
 
 /// Manages live encrypted video + audio playback without writing plaintext to disk.
@@ -45,8 +46,15 @@ impl VideoPlayerController {
                 position_ms: Arc::new(AtomicU64::new(0)),
                 duration_ms: Arc::new(AtomicU64::new(0)),
                 gain: Arc::new(AudioGainState::default()),
+                max_edge: Arc::new(AtomicU32::new(1280)),
             },
         }
+    }
+
+    pub fn set_max_edge(&self, max_edge: u32) {
+        self.shared
+            .max_edge
+            .store(max_edge.clamp(480, 3840), Ordering::Relaxed);
     }
 
     /// Open an encrypted video and immediately begin streaming from 0ms.
@@ -257,7 +265,11 @@ fn run_frame_loop(
     shared: PlaybackShared,
     ui_weak: Weak<MainWindow>,
 ) {
-    let Ok(mut reader) = session.spawn_stream_from(start_ms, VideoStreamConfig::default()) else {
+    let stream_cfg = VideoStreamConfig {
+        max_edge: shared.max_edge.load(Ordering::Relaxed),
+        ..VideoStreamConfig::default()
+    };
+    let Ok(mut reader) = session.spawn_stream_from(start_ms, stream_cfg) else {
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_lightbox_loading(false);

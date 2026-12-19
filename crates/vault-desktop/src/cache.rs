@@ -73,6 +73,19 @@ impl RgbaCache {
         inner.lru.put(key, buf);
     }
 
+    pub fn set_max_bytes(&self, new_max_bytes: usize) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        inner.max_bytes = new_max_bytes.max(1024 * 1024);
+        while inner.current_bytes > inner.max_bytes {
+            let Some((_, evicted)) = inner.lru.pop_lru() else {
+                break;
+            };
+            inner.current_bytes = inner.current_bytes.saturating_sub(evicted.pixels.len());
+        }
+    }
+
     pub fn clear(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.lru.clear();

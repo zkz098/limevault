@@ -384,3 +384,156 @@ msgstr "{} 个文件 · {} · {} 块 · 内存缓存 {}"
 
 msgid "{} selected"
 msgstr "已选 {} 项"
+
+msgid "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
+msgstr "基于纯 Rust + Slint 构建的零知识加密照片、视频与私密文件保管库。"
+
+msgid "About"
+msgstr "关于"
+
+msgid "Accent Color"
+msgstr "强调色"
+
+msgid "Acrylic"
+msgstr "亚克力"
+
+msgid "Amber"
+msgstr "琥珀橙"
+
+msgid "Appearance"
+msgstr "外观"
+
+msgid "Audio Accompaniment Engine"
+msgstr "音频伴音引擎"
+
+msgid "Backdrop Blur Preset"
+msgstr "背景毛玻璃预设"
+
+msgid "Change Master Password"
+msgstr "修改主密码"
+
+msgid "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
+msgstr "密码套件：Argon2id + XChaCha20-Poly1305（256 KiB 分块 AEAD）"
+
+msgid "Clear RAM Cache"
+msgstr "清空内存缓存"
+
+msgid "Color Mode"
+msgstr "主题模式"
+
+msgid "Confirm new master password"
+msgstr "请再次输入新主密码"
+
+msgid "Current RAM Cache Usage: {}"
+msgstr "当前内存缓存占用：{}"
+
+msgid "Current master password"
+msgstr "请输入当前主密码"
+
+msgid "Decoded Image RAM Cache"
+msgstr "解码图像内存缓存"
+
+msgid "Decoded RAM cache cleared"
+msgstr "已清空解码图像内存缓存"
+
+msgid "Default"
+msgstr "默认"
+
+msgid "Disable spring transitions and hover animations across all views."
+msgstr "关闭所有弹窗弹簧动效与卡片悬停过渡动画。"
+
+msgid "Done"
+msgstr "完成"
+
+msgid "Encrypted Video Streaming"
+msgstr "加密视频流式播放"
+
+msgid "Fallback ffplay (Loopback Stream)"
+msgstr "回退 ffplay（本地回环流）"
+
+msgid "Follow System"
+msgstr "跟随系统"
+
+msgid "Frosted"
+msgstr "磨砂玻璃"
+
+msgid "Lime"
+msgstr "青柠绿"
+
+msgid "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
+msgstr "本地索引：纯 Rust redb（4 KiB 页级 AEAD 整库加密）"
+
+msgid "Master password updated without re-encrypting vault files."
+msgstr "主密码已更新（无需重加密保管库文件）。"
+
+msgid "Media & Cache"
+msgstr "媒体与缓存"
+
+msgid "Memory Budget (Cleared Immediately on Vault Lock)"
+msgstr "内存预算（锁定保管库时立即清零）"
+
+msgid "Monochrome"
+msgstr "极简黑白"
+
+msgid "Native cpal (Audio Master Clock)"
+msgstr "原生 cpal（音频主时钟同步）"
+
+msgid "New master password (at least 8 characters)"
+msgstr "请输入新主密码（至少 8 位）"
+
+msgid "Password update failed: {}"
+msgstr "修改主密码失败：{}"
+
+msgid "Playback Decode Max Resolution"
+msgstr "视频播放最大解码分辨率"
+
+msgid "Please enter your current master password."
+msgstr "请输入当前主密码。"
+
+msgid "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
+msgstr "仅使用新的 Argon2id 盐值重新封装库主密钥，无需重新加密已有文件。"
+
+msgid "Reduced Motion"
+msgstr "减弱动态效果"
+
+msgid "Security"
+msgstr "安全"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Settings Center"
+msgstr "设置中心"
+
+msgid "Sky Blue"
+msgstr "天空蓝"
+
+msgid "Theme & Language"
+msgstr "主题与语言"
+
+msgid "UI Language"
+msgstr "界面语言"
+
+msgid "Update Master Password"
+msgstr "更新主密码"
+
+msgid "Updating password..."
+msgstr "正在更新主密码..."
+
+msgid "Vault Cryptography"
+msgstr "保管库密码学信息"
+
+msgid "Vault ID: {}"
+msgstr "保管库 ID：{}"
+
+msgid "Violet"
+msgstr "紫罗兰"
+
+msgid "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
+msgstr "• 密码学：Argon2id + BLAKE3 + XChaCha20-Poly1305 分块 AEAD（支持 O(1) 随机 Seek）"
+
+msgid "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
+msgstr "• 本地存储：纯 Rust redb（4 KiB 页级认证加密）+ 内容寻址密文块存储"
+
+msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
+msgstr "• 跨设备同步：Apache OpenDAL（目录/NAS、WebDAV、S3）+ Loro CRDT 加密增量日志"

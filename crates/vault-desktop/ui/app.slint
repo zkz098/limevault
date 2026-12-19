@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { Theme, ColorModePref, ThemeAccent } from "theme.slint";
+import { Theme, ColorModePref, ThemeAccent, OpacityPreset } from "theme.slint";
 import {
     CustomTextInput,
     DangerButton,
@@ -12,11 +12,12 @@ import { AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry } fro
 import { GalleryTile } from "gallery_tile.slint";
 import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
+import { SettingsDialog } from "settings_dialog.slint";
 import { Sidebar } from "sidebar.slint";
 import { SyncModal } from "sync_modal.slint";
 
 export {
-    Theme, ColorModePref, ThemeAccent,
+    Theme, ColorModePref, ThemeAccent, OpacityPreset,
     AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, TagEntry,
 }
 
@@ -74,6 +75,21 @@ export component MainWindow inherits Window {
     in-out property <string> sync-remote-root: "/";
     in-out property <string> sync-error: "";
 
+    // Settings dialog state
+    in-out property <bool> settings-open: false;
+    in-out property <int> settings-tab: 0;
+    in-out property <string> settings-current-pw: "";
+    in-out property <string> settings-new-pw: "";
+    in-out property <string> settings-confirm-pw: "";
+    in-out property <bool> settings-pw-busy: false;
+    in-out property <string> settings-pw-feedback: "";
+    in-out property <bool> settings-pw-feedback-error: false;
+    in-out property <string> settings-vault-id: "";
+    in-out property <int> settings-cache-budget-mb: 256;
+    in-out property <string> settings-cache-usage: "0 B";
+    in-out property <int> settings-video-max-edge: 1280;
+    in-out property <string> settings-audio-backend: "";
+
     // Lightbox & Video Player state
     in-out property <bool> lightbox-open: false;
     in-out property <int> lightbox-index: -1;
@@ -108,6 +124,12 @@ export component MainWindow inherits Window {
     callback open-sync-modal();
     callback browse-sync-fs-root();
     callback submit-sync();
+    callback open-settings();
+    callback save-settings();
+    callback settings-change-password();
+    callback settings-set-cache-mb(int);
+    callback settings-clear-cache();
+    callback settings-set-video-max-edge(int);
     callback verify-vault();
     callback lock-vault();
     callback filter-changed(string, int);
@@ -149,8 +171,12 @@ export component MainWindow inherits Window {
         height: 100%;
 
         key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.settings-open) { root.settings-open = false; return accept; }
+                if (root.sync-modal-open) { root.sync-modal-open = false; return accept; }
+                if (root.lightbox-open) { root.close-lightbox(); return accept; }
+            }
             if (root.lightbox-open) {
-                if (event.text == Key.Escape) { root.close-lightbox(); return accept; }
                 if (event.text == Key.LeftArrow) { root.lightbox-prev(); return accept; }
                 if (event.text == Key.RightArrow) { root.lightbox-next(); return accept; }
                 if (event.text == " " && root.lightbox-is-video) { root.video-toggle-play(); return accept; }
@@ -267,6 +293,11 @@ export component MainWindow inherits Window {
                                 enabled: !root.busy;
                                 clicked => { root.verify-vault(); }
                             }
+                            SecondaryButton {
+                                icon: @image-url("assets/icons/settings.svg");
+                                text: @tr("Settings");
+                                clicked => { root.open-settings(); }
+                            }
                             DangerButton {
                                 icon: @image-url("assets/icons/lock.svg");
                                 text: @tr("Lock");
@@ -276,11 +307,15 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Batch multi-select bar
-                if root.selected-count > 0 : Rectangle {
-                    height: 46px;
+                // Animated batch multi-select bar
+                Rectangle {
+                    height: root.selected-count > 0 ? 46px : 0px;
+                    opacity: root.selected-count > 0 ? 1.0 : 0.0;
+                    visible: root.selected-count > 0 || self.height > 0.5px;
+                    animate height, opacity { duration: Theme.anim_normal; easing: ease-out; }
+                    clip: true;
                     background: Theme.accent_tint;
-                    border-width: 1px;
+                    border-width: root.selected-count > 0 ? 1px : 0px;
                     border-color: Theme.accent_primary;
 
                     HorizontalLayout {
@@ -406,21 +441,28 @@ export component MainWindow inherits Window {
             }
         }
 
-        // Recovery key modal
-        if root.created-recovery-key != "" : Rectangle {
+        // Animated Recovery key modal
+        Rectangle {
             width: 100%;
             height: 100%;
+            visible: root.created-recovery-key != "" || self.opacity > 0.01;
+            opacity: root.created-recovery-key != "" ? 1.0 : 0.0;
+            animate opacity { duration: Theme.anim_normal; easing: ease-out; }
             background: Theme.bg_scrim;
-            TouchArea { }
+            backdrop-blur: Theme.blur_scrim;
+            TouchArea { enabled: root.created-recovery-key != ""; }
             Rectangle {
                 width: 560px;
                 height: rec-box.preferred-height;
                 x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                y: (parent.height - self.height) / 2 + (root.created-recovery-key != "" ? 0px : 14px);
+                animate y { duration: Theme.anim_spring; easing: spring; }
                 background: Theme.bg_modal;
                 border-radius: 12px;
                 border-width: 1px;
                 border-color: Theme.status_amber;
+                drop-shadow-blur: 28px;
+                drop-shadow-color: Theme.shadow_modal;
 
                 rec-box := VerticalLayout {
                     padding: 24px;
@@ -444,7 +486,8 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.sync-modal-open : SyncModal {
+        SyncModal {
+            open: root.sync-modal-open;
             backend-mode <=> root.sync-backend-mode;
             fs-root <=> root.sync-fs-root;
             webdav-endpoint <=> root.sync-webdav-endpoint;
@@ -463,7 +506,32 @@ export component MainWindow inherits Window {
             close => { root.sync-modal-open = false; root.sync-error = ""; }
         }
 
-        if root.lightbox-open : LightboxOverlay {
+        SettingsDialog {
+            open: root.settings-open;
+            active-tab <=> root.settings-tab;
+            language-index: root.language-index;
+            current-pw-input <=> root.settings-current-pw;
+            new-pw-input <=> root.settings-new-pw;
+            confirm-pw-input <=> root.settings-confirm-pw;
+            pw-busy: root.settings-pw-busy;
+            pw-feedback: root.settings-pw-feedback;
+            pw-feedback-error: root.settings-pw-feedback-error;
+            vault-id-hex: root.settings-vault-id;
+            cache-budget-mb <=> root.settings-cache-budget-mb;
+            cache-usage-text: root.settings-cache-usage;
+            video-max-edge <=> root.settings-video-max-edge;
+            audio-backend-label: root.settings-audio-backend;
+            close => { root.settings-open = false; }
+            select-language(i) => { root.select-language(i); }
+            settings-changed => { root.save-settings(); }
+            submit-change-password => { root.settings-change-password(); }
+            set-cache-budget-mb(mb) => { root.settings-set-cache-mb(mb); }
+            clear-ram-cache => { root.settings-clear-cache(); }
+            set-video-max-edge(edge) => { root.settings-set-video-max-edge(edge); }
+        }
+
+        LightboxOverlay {
+            open: root.lightbox-open;
             title-text: root.lightbox-title;
             meta-text: root.lightbox-meta;
             preview-image: root.lightbox-image;

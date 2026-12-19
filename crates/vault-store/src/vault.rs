@@ -514,6 +514,21 @@ impl Vault {
         self.header = updated;
         Ok(())
     }
+
+    /// Verify `current_password` against the on-disk `vault.header`, then atomically
+    /// re-wrap the Vault Master Key with `new_password` (safe on `&self` / `Arc<Vault>`).
+    pub fn change_password_verified(
+        &self,
+        current_password: &[u8],
+        new_password: &[u8],
+        new_argon2: Argon2Params,
+    ) -> Result<(), StoreError> {
+        let mut header = load_header(&self.root)?;
+        let _ = header.unlock_with_password(current_password)?;
+        header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
+        write_atomic(&self.root.join(HEADER_FILENAME), &header.to_bytes()?)?;
+        Ok(())
+    }
 }
 
 fn load_header(root: &Path) -> Result<VaultHeader, StoreError> {

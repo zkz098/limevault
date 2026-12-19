@@ -475,10 +475,14 @@ pub fn register_app_state(state: &Rc<AppState>) {
     });
 }
 
-pub fn trigger_refresh_on_ui(ui: &MainWindow) {
+pub fn with_app_state(f: impl FnOnce(&AppState)) {
     APP_STATE.with(|slot| {
         if let Some(rc) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
-            rc.refresh_from_vault(ui);
+            f(&rc);
         }
     });
+}
+
+pub fn trigger_refresh_on_ui(ui: &MainWindow) {
+    with_app_state(|state| state.refresh_from_vault(ui));
 }

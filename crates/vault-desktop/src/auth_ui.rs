@@ -8,7 +8,7 @@ use vault_store::Vault;
 use crate::{
     MainWindow,
     i18n::{tr, tr_fmt},
-    state::trigger_refresh_on_ui,
+    settings_ui::apply_settings_and_refresh,
 };
 
 pub fn wire_auth_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
@@ -70,7 +70,7 @@ fn wire_submit_unlock(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
                         ui.set_status_text(
                             tr("Vault unlocked (zero-knowledge session active)").into(),
                         );
-                        trigger_refresh_on_ui(&ui);
+                        apply_settings_and_refresh(&ui);
                     }
                     Err(e) => ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into()),
                 }
@@ -122,7 +122,7 @@ fn wire_submit_create(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
                         ui.set_created_recovery_key(recovery.to_display_string().into());
                         ui.set_is_unlocked(true);
                         ui.set_status_text(tr("New encrypted vault created").into());
-                        trigger_refresh_on_ui(&ui);
+                        apply_settings_and_refresh(&ui);
                     }
                     Err(e) => ui.set_auth_error(tr_fmt("Failed to create vault: {}", &[&e]).into()),
                 }
@@ -169,7 +169,7 @@ fn wire_submit_recover(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>
                         ui.set_recovery_key_input("".into());
                         ui.set_is_unlocked(true);
                         ui.set_status_text(tr("Unlocked via recovery key").into());
-                        trigger_refresh_on_ui(&ui);
+                        apply_settings_and_refresh(&ui);
                     }
                     Err(e) => ui.set_auth_error(tr_fmt("Recovery unlock failed: {}", &[&e]).into()),
                 }

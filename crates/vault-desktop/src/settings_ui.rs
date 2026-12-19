@@ -1,0 +1,281 @@
+use std::rc::Rc;
+
+use serde::{Deserialize, Serialize};
+use slint::ComponentHandle;
+use vault_crypto::Argon2Params;
+use vault_media::AudioPlaybackHandle;
+use vault_store::{Vault, encode_hex};
+
+use crate::{
+    ColorModePref, MainWindow, OpacityPreset, Theme, ThemeAccent,
+    gallery_model::format_bytes,
+    i18n::{Language, apply_translation, tr, tr_fmt},
+    state::{AppState, trigger_refresh_on_ui},
+};
+
+const APP_SETTINGS_KEY: &str = "app_settings_v1";
+
+/// User preferences persisted encrypted-at-rest inside the vault's `redb` database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppSettings {
+    pub color_mode: u8,     // 0 = System, 1 = Light, 2 = Dark
+    pub accent: u8,         // 0 = Lime, 1 = Amber, 2 = Sky, 3 = Violet, 4 = Mono
+    pub opacity_preset: u8, // 0 = Default, 1 = Acrylic, 2 = Frosted
+    pub language_index: i32,
+    pub reduced_motion: bool,
+    pub cache_budget_mb: u32,
+    pub video_max_edge: u32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            color_mode: 2,
+            accent: 0,
+            opacity_preset: 1,
+            language_index: Language::detect_system().to_index(),
+            reduced_motion: false,
+            cache_budget_mb: 256,
+            video_max_edge: 1280,
+        }
+    }
+}
+
+pub fn load_and_apply_vault_settings(ui: &MainWindow, state: &AppState, vault: &Vault) {
+    let settings = vault
+        .load_sync_meta_blob(APP_SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|bytes| postcard::from_bytes::<AppSettings>(&bytes).ok())
+        .unwrap_or_default();
+
+    apply_settings_to_ui(ui, state, &settings);
+    ui.set_settings_vault_id(encode_hex(&vault.vault_id()).into());
+    refresh_settings_runtime_info(ui, state);
+}
+
+/// Apply persisted encrypted settings (if present) and refresh the gallery immediately after unlock.
+pub fn apply_settings_and_refresh(ui: &MainWindow) {
+    crate::state::with_app_state(|state| {
+        if let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) {
+            load_and_apply_vault_settings(ui, state, &vault);
+        }
+    });
+    trigger_refresh_on_ui(ui);
+}
+
+pub fn save_current_settings(ui: &MainWindow, state: &AppState) {
+    let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    let theme = ui.global::<Theme>();
+    let settings = AppSettings {
+        color_mode: match theme.get_mode() {
+            ColorModePref::System => 0,
+            ColorModePref::Light => 1,
+            ColorModePref::Dark => 2,
+        },
+        accent: match theme.get_accent() {
+            ThemeAccent::Lime => 0,
+            ThemeAccent::Amber => 1,
+            ThemeAccent::Sky => 2,
+            ThemeAccent::Violet => 3,
+            ThemeAccent::Monochrome => 4,
+        },
+        opacity_preset: match theme.get_opacity_preset() {
+            OpacityPreset::Default => 0,
+            OpacityPreset::Acrylic => 1,
+            OpacityPreset::Frosted => 2,
+        },
+        language_index: ui.get_language_index(),
+        reduced_motion: theme.get_reduced_motion(),
+        cache_budget_mb: ui.get_settings_cache_budget_mb().max(64) as u32,
+        video_max_edge: ui.get_settings_video_max_edge().max(480) as u32,
+    };
+
+    if let Ok(bytes) = postcard::to_allocvec(&settings) {
+        let _ = vault.save_sync_meta_blob(APP_SETTINGS_KEY, &bytes);
+    }
+}
+
+pub fn wire_settings_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_open_settings(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if let Some(vault) = st.vault.lock().ok().and_then(|g| g.clone()) {
+                ui.set_settings_vault_id(encode_hex(&vault.vault_id()).into());
+            }
+            ui.set_settings_pw_feedback("".into());
+            ui.set_settings_current_pw("".into());
+            ui.set_settings_new_pw("".into());
+            ui.set_settings_confirm_pw("".into());
+            refresh_settings_runtime_info(&ui, &st);
+            ui.set_settings_open(true);
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_save_settings(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                save_current_settings(&ui, &st);
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_settings_set_cache_mb(move |mb| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let clamped = mb.clamp(64, 2048);
+            ui.set_settings_cache_budget_mb(clamped);
+            st.cache.set_max_bytes((clamped as usize) * 1024 * 1024);
+            save_current_settings(&ui, &st);
+            refresh_settings_runtime_info(&ui, &st);
+            st.refresh_from_vault(&ui);
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_settings_clear_cache(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            st.cache.clear();
+            refresh_settings_runtime_info(&ui, &st);
+            ui.set_status_text(tr("Decoded RAM cache cleared").into());
+            st.refresh_from_vault(&ui);
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        ui.on_settings_set_video_max_edge(move |edge| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.set_settings_video_max_edge(edge);
+            st.video_player.set_max_edge(edge.max(480) as u32);
+            save_current_settings(&ui, &st);
+        });
+    }
+
+    wire_change_password_callback(ui, state);
+}
+
+fn wire_change_password_callback(ui: &MainWindow, state: Rc<AppState>) {
+    let ui_weak = ui.as_weak();
+    ui.on_settings_change_password(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+
+        let cur_pw = ui.get_settings_current_pw().to_string();
+        let new_pw = ui.get_settings_new_pw().to_string();
+        let confirm_pw = ui.get_settings_confirm_pw().to_string();
+
+        if cur_pw.is_empty() {
+            set_pw_msg(&ui, tr("Please enter your current master password."), true);
+            return;
+        }
+        if new_pw.len() < 8 {
+            set_pw_msg(
+                &ui,
+                tr("Master password should be at least 8 characters."),
+                true,
+            );
+            return;
+        }
+        if new_pw != confirm_pw {
+            set_pw_msg(&ui, tr("Passwords do not match."), true);
+            return;
+        }
+
+        ui.set_settings_pw_busy(true);
+        ui.set_settings_pw_feedback("".into());
+        let ui_weak_inner = ui.as_weak();
+
+        rayon::spawn(move || {
+            let res = vault.change_password_verified(
+                cur_pw.as_bytes(),
+                new_pw.as_bytes(),
+                Argon2Params::default(),
+            );
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = ui_weak_inner.upgrade() else {
+                    return;
+                };
+                ui.set_settings_pw_busy(false);
+                match res {
+                    Ok(()) => {
+                        ui.set_settings_current_pw("".into());
+                        ui.set_settings_new_pw("".into());
+                        ui.set_settings_confirm_pw("".into());
+                        set_pw_msg(
+                            &ui,
+                            tr("Master password updated without re-encrypting vault files."),
+                            false,
+                        );
+                    }
+                    Err(e) => {
+                        let msg = tr_fmt("Password update failed: {}", &[&e]);
+                        set_pw_msg(&ui, &msg, true);
+                    }
+                }
+            });
+        });
+    });
+}
+
+fn set_pw_msg(ui: &MainWindow, msg: &str, is_err: bool) {
+    ui.set_settings_pw_feedback(msg.into());
+    ui.set_settings_pw_feedback_error(is_err);
+}
+
+fn apply_settings_to_ui(ui: &MainWindow, state: &AppState, s: &AppSettings) {
+    let theme = ui.global::<Theme>();
+    theme.set_mode(match s.color_mode {
+        0 => ColorModePref::System,
+        1 => ColorModePref::Light,
+        _ => ColorModePref::Dark,
+    });
+    theme.set_accent(match s.accent {
+        1 => ThemeAccent::Amber,
+        2 => ThemeAccent::Sky,
+        3 => ThemeAccent::Violet,
+        4 => ThemeAccent::Monochrome,
+        _ => ThemeAccent::Lime,
+    });
+    theme.set_opacity_preset(match s.opacity_preset {
+        0 => OpacityPreset::Default,
+        2 => OpacityPreset::Frosted,
+        _ => OpacityPreset::Acrylic,
+    });
+    theme.set_reduced_motion(s.reduced_motion);
+
+    let lang = Language::from_index(s.language_index);
+    apply_translation(lang);
+    ui.set_language_index(lang.to_index());
+
+    let mb = s.cache_budget_mb.clamp(64, 2048);
+    ui.set_settings_cache_budget_mb(mb as i32);
+    state.cache.set_max_bytes((mb as usize) * 1024 * 1024);
+
+    let edge = s.video_max_edge.clamp(480, 3840);
+    ui.set_settings_video_max_edge(edge as i32);
+    state.video_player.set_max_edge(edge);
+}
+
+pub fn refresh_settings_runtime_info(ui: &MainWindow, state: &AppState) {
+    ui.set_settings_cache_usage(format_bytes(state.cache.current_bytes() as u64).into());
+    let backend_label = if AudioPlaybackHandle::supports_live_gain() {
+        tr("Native cpal (Audio Master Clock)")
+    } else {
+        tr("Fallback ffplay (Loopback Stream)")
+    };
+    ui.set_settings_audio_backend(backend_label.into());
+}

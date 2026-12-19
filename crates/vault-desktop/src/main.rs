@@ -5,6 +5,7 @@ mod cache;
 mod gallery_model;
 mod i18n;
 mod organize_ui;
+mod settings_ui;
 mod state;
 mod sync_ui;
 mod video_ui;
@@ -28,6 +29,7 @@ use crate::{
     gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
     i18n::{Language, apply_translation, tr, tr_fmt},
     organize_ui::wire_organize_callbacks,
+    settings_ui::{refresh_settings_runtime_info, save_current_settings, wire_settings_callbacks},
     state::{AppState, register_app_state, trigger_refresh_on_ui},
     sync_ui::wire_sync_callbacks,
     video_ui::VideoPlayerController,
@@ -78,6 +80,7 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_language_callback(&ui, Rc::clone(&state));
     wire_auth_callbacks(&ui, Arc::clone(&vault_slot));
     wire_sync_callbacks(&ui, vault_slot);
+    wire_settings_callbacks(&ui, Rc::clone(&state));
     wire_organize_callbacks(&ui, Rc::clone(&state));
     wire_gallery_callbacks(&ui, Rc::clone(&state));
     wire_lightbox_callbacks(&ui, state);
@@ -93,7 +96,9 @@ fn wire_language_callback(ui: &MainWindow, state: Rc<AppState>) {
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_language_index(lang.to_index());
             ui.set_status_text(tr("Ready").into());
+            refresh_settings_runtime_info(&ui, &state);
             if ui.get_is_unlocked() {
+                save_current_settings(&ui, &state);
                 state.refresh_from_vault(&ui);
             }
         }
@@ -246,6 +251,7 @@ fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>) {
             ui.set_selected_count(0);
             ui.set_favorites_only(false);
             ui.set_favorites_count(0);
+            ui.set_settings_open(false);
             ui.set_sync_modal_open(false);
             ui.set_lightbox_open(false);
             ui.set_lightbox_image(Image::default());

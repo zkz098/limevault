@@ -18,7 +18,7 @@ export component PrimaryButton inherits Rectangle {
     background: !root.enabled
         ? Theme.accent_disabled_bg
         : (ta.has-hover ? (ta.pressed ? Theme.accent_pressed : Theme.accent_hover) : Theme.accent_primary);
-    animate background { duration: 120ms; }
+    animate background { duration: Theme.anim_fast; easing: ease-out; }
 
     ta := TouchArea {
         enabled: root.enabled;
@@ -76,7 +76,7 @@ export component SecondaryButton inherits Rectangle {
     border-color: !root.enabled
         ? Theme.border_subtle
         : (root.active ? Theme.accent_primary : Theme.border_strong);
-    animate background, border-color { duration: 120ms; }
+    animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
 
     ta := TouchArea {
         enabled: root.enabled;
@@ -132,7 +132,7 @@ export component DangerButton inherits Rectangle {
         ? Theme.status_danger_surface
         : (ta.has-hover ? Theme.status_danger : Theme.status_danger_bg);
     border-color: Theme.status_danger;
-    animate background { duration: 120ms; }
+    animate background { duration: Theme.anim_fast; easing: ease-out; }
 
     ta := TouchArea {
         enabled: root.enabled;
@@ -179,7 +179,7 @@ export component FilterPill inherits Rectangle {
         ? Theme.accent_tint
         : (ta.has-hover ? Theme.bg_hover : Theme.bg_elevated);
     border-color: root.active ? Theme.accent_primary : Theme.border_default;
-    animate background, border-color { duration: 120ms; }
+    animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -212,7 +212,7 @@ export component SearchInput inherits Rectangle {
     border-width: 1px;
     background: Theme.bg_card;
     border-color: ti.has-focus ? Theme.accent_primary : Theme.border_default;
-    animate border-color { duration: 140ms; }
+    animate border-color { duration: Theme.anim_normal; easing: ease-out; }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -273,7 +273,7 @@ export component CustomTextInput inherits Rectangle {
     border-width: 1px;
     background: Theme.bg_input;
     border-color: ti.has-focus ? Theme.accent_primary : Theme.border_default;
-    animate border-color { duration: 140ms; }
+    animate border-color { duration: Theme.anim_normal; easing: ease-out; }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -323,7 +323,7 @@ export component SidebarNavItem inherits Rectangle {
         ? Theme.accent_tint
         : (ta.has-hover ? Theme.bg_hover : transparent);
     border-color: root.active ? Theme.accent_primary : transparent;
-    animate background, border-color { duration: 120ms; }
+    animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -382,17 +382,94 @@ export component SidebarNavItem inherits Rectangle {
     }
 }
 
+export component ToggleSwitch inherits Rectangle {
+    in property <bool> checked: false;
+    callback toggled();
+
+    accessible-role: switch;
+    accessible-checked: root.checked;
+
+    width: 42px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.checked ? Theme.accent_primary : Theme.bg_hover;
+    border-width: 1px;
+    border-color: root.checked ? Theme.accent_hover : Theme.border_strong;
+    animate background, border-color { duration: Theme.anim_normal; easing: ease-out; }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.checked ? Theme.accent_ink : Theme.text_primary;
+        animate x, background { duration: Theme.anim_normal; easing: ease-out; }
+    }
+}
+
+export component TabButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 7px;
+    border-width: 1px;
+    background: root.active ? Theme.accent_tint : (ta.has-hover ? Theme.bg_hover : transparent);
+    border-color: root.active ? Theme.accent_primary : transparent;
+    animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        alignment: center;
+
+        if root.icon.width > 0 : VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: root.active ? Theme.accent_primary : Theme.text_muted;
+                width: 14px;
+                height: 14px;
+                image-fit: contain;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.active ? Theme.accent_primary : Theme.text_secondary;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component AccentDot inherits Rectangle {
     in property <color> swatch;
     in property <bool> active: false;
     callback clicked();
 
-    width: 16px;
-    height: 16px;
-    border-radius: 8px;
+    width: root.active ? 18px : 15px;
+    height: root.active ? 18px : 15px;
+    border-radius: self.width / 2;
     background: root.swatch;
     border-width: root.active ? 2px : 1px;
     border-color: root.active ? Theme.text_bright : Theme.border_strong;
+    animate width, height, border-width { duration: Theme.anim_fast; easing: ease-out; }
 
     TouchArea {
         mouse-cursor: pointer;

@@ -9,6 +9,7 @@ import {
 import { LightboxAlbumEntry } from "types.slint";
 
 export component LightboxOverlay inherits Rectangle {
+    in property <bool> open: false;
     in property <string> title-text;
     in property <string> meta-text;
     in property <image> preview-image;
@@ -46,9 +47,13 @@ export component LightboxOverlay inherits Rectangle {
 
     width: 100%;
     height: 100%;
+    visible: root.open || root.opacity > 0.01;
+    opacity: root.open ? 1.0 : 0.0;
+    animate opacity { duration: Theme.anim_normal; easing: ease-out; }
     background: Theme.bg_lightbox;
+    backdrop-blur: Theme.blur_scrim;
 
-    TouchArea { }
+    TouchArea { enabled: root.open; }
 
     VerticalLayout {
         width: 100%;
@@ -178,6 +183,7 @@ export component LightboxOverlay inherits Rectangle {
                 height: 100%;
                 content-width: Math.max(self.width, self.width * root.zoom);
                 content-height: Math.max(self.height, self.height * root.zoom);
+                animate content-width, content-height { duration: Theme.anim_fast; easing: ease-out; }
 
                 Image {
                     width: parent.content-width;
@@ -274,6 +280,7 @@ export component LightboxOverlay inherits Rectangle {
                             width: root.video-duration-ms > 0
                                 ? parent.width * Math.clamp(root.video-position-ms / root.video-duration-ms, 0.0, 1.0)
                                 : 0px;
+                            animate width { duration: Theme.reduced_motion ? 0ms : 80ms; easing: linear; }
                             background: Theme.accent_primary;
                         }
                     }
@@ -312,6 +319,7 @@ export component LightboxOverlay inherits Rectangle {
                         Rectangle {
                             height: 100%;
                             width: root.video-muted ? 0px : parent.width * Math.clamp(root.video-volume, 0.0, 1.0);
+                            animate width { duration: Theme.anim_fast; easing: ease-out; }
                             background: Theme.accent_hover;
                         }
                     }

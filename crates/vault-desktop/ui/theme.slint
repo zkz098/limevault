@@ -6,9 +6,18 @@ export enum ColorModePref { System, Light, Dark }
 
 export enum ThemeAccent { Lime, Amber, Sky, Violet, Monochrome }
 
+export enum OpacityPreset { Default, Acrylic, Frosted }
+
 export global Theme {
     in-out property <ColorModePref> mode: ColorModePref.Dark;
     in-out property <ThemeAccent> accent: ThemeAccent.Lime;
+    in-out property <OpacityPreset> opacity_preset: OpacityPreset.Acrylic;
+    in-out property <bool> reduced_motion: false;
+
+    // Motion duration tokens (automatically collapse to 0ms when reduced_motion is enabled)
+    in property <duration> anim_fast: reduced_motion ? 0ms : 110ms;
+    in property <duration> anim_normal: reduced_motion ? 0ms : 170ms;
+    in property <duration> anim_spring: reduced_motion ? 0ms : 220ms;
 
     in-out property <bool> dark: mode == ColorModePref.Dark
         || (mode == ColorModePref.System && Palette.color-scheme == ColorScheme.dark);
@@ -75,8 +84,11 @@ export global Theme {
     in property <color> status_danger_surface: dark ? #2c1417 : #fef2f2;
     in property <color> status_danger_text: dark ? #fca5a5 : #b91c1c;
 
-    // Overlays & scrims
+    // Overlays, shadows & backdrop blur
     in property <color> bg_scrim: dark ? #000000cc : #00000077;
+    in property <color> shadow_modal: dark ? #000000aa : #00000033;
+    in property <color> shadow_card: dark ? #00000066 : #00000018;
+    in property <length> blur_scrim: opacity_preset == OpacityPreset.Frosted ? 14px : (opacity_preset == OpacityPreset.Acrylic ? 6px : 0px);
     in property <color> bg_lightbox: dark ? #0b0d10f5 : #111419f2;
     in property <color> bg_pill_dark: #000000bb;
     in property <color> fg_on_dark: #ffffff;

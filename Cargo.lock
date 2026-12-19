@@ -6451,8 +6451,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "lru",
+ "postcard",
  "rayon",
  "rfd",
+ "serde",
  "slint",
  "slint-build",
  "sys-locale",

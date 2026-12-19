@@ -384,3 +384,156 @@ msgstr "{} files · {} · {} chunks · RAM {}"
 
 msgid "{} selected"
 msgstr "{} selected"
+
+msgid "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
+msgstr "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
+
+msgid "About"
+msgstr "About"
+
+msgid "Accent Color"
+msgstr "Accent Color"
+
+msgid "Acrylic"
+msgstr "Acrylic"
+
+msgid "Amber"
+msgstr "Amber"
+
+msgid "Appearance"
+msgstr "Appearance"
+
+msgid "Audio Accompaniment Engine"
+msgstr "Audio Accompaniment Engine"
+
+msgid "Backdrop Blur Preset"
+msgstr "Backdrop Blur Preset"
+
+msgid "Change Master Password"
+msgstr "Change Master Password"
+
+msgid "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
+msgstr "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
+
+msgid "Clear RAM Cache"
+msgstr "Clear RAM Cache"
+
+msgid "Color Mode"
+msgstr "Color Mode"
+
+msgid "Confirm new master password"
+msgstr "Confirm new master password"
+
+msgid "Current RAM Cache Usage: {}"
+msgstr "Current RAM Cache Usage: {}"
+
+msgid "Current master password"
+msgstr "Current master password"
+
+msgid "Decoded Image RAM Cache"
+msgstr "Decoded Image RAM Cache"
+
+msgid "Decoded RAM cache cleared"
+msgstr "Decoded RAM cache cleared"
+
+msgid "Default"
+msgstr "Default"
+
+msgid "Disable spring transitions and hover animations across all views."
+msgstr "Disable spring transitions and hover animations across all views."
+
+msgid "Done"
+msgstr "Done"
+
+msgid "Encrypted Video Streaming"
+msgstr "Encrypted Video Streaming"
+
+msgid "Fallback ffplay (Loopback Stream)"
+msgstr "Fallback ffplay (Loopback Stream)"
+
+msgid "Follow System"
+msgstr "Follow System"
+
+msgid "Frosted"
+msgstr "Frosted"
+
+msgid "Lime"
+msgstr "Lime"
+
+msgid "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
+msgstr "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
+
+msgid "Master password updated without re-encrypting vault files."
+msgstr "Master password updated without re-encrypting vault files."
+
+msgid "Media & Cache"
+msgstr "Media & Cache"
+
+msgid "Memory Budget (Cleared Immediately on Vault Lock)"
+msgstr "Memory Budget (Cleared Immediately on Vault Lock)"
+
+msgid "Monochrome"
+msgstr "Monochrome"
+
+msgid "Native cpal (Audio Master Clock)"
+msgstr "Native cpal (Audio Master Clock)"
+
+msgid "New master password (at least 8 characters)"
+msgstr "New master password (at least 8 characters)"
+
+msgid "Password update failed: {}"
+msgstr "Password update failed: {}"
+
+msgid "Playback Decode Max Resolution"
+msgstr "Playback Decode Max Resolution"
+
+msgid "Please enter your current master password."
+msgstr "Please enter your current master password."
+
+msgid "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
+msgstr "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
+
+msgid "Reduced Motion"
+msgstr "Reduced Motion"
+
+msgid "Security"
+msgstr "Security"
+
+msgid "Settings"
+msgstr "Settings"
+
+msgid "Settings Center"
+msgstr "Settings Center"
+
+msgid "Sky Blue"
+msgstr "Sky Blue"
+
+msgid "Theme & Language"
+msgstr "Theme & Language"
+
+msgid "UI Language"
+msgstr "UI Language"
+
+msgid "Update Master Password"
+msgstr "Update Master Password"
+
+msgid "Updating password..."
+msgstr "Updating password..."
+
+msgid "Vault Cryptography"
+msgstr "Vault Cryptography"
+
+msgid "Vault ID: {}"
+msgstr "Vault ID: {}"
+
+msgid "Violet"
+msgstr "Violet"
+
+msgid "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
+msgstr "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
+
+msgid "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
+msgstr "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
+
+msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
+msgstr "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"

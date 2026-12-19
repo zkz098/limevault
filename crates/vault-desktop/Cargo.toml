@@ -12,8 +12,10 @@ audio-cpal = ["vault-media/audio-cpal"]
 [dependencies]
 chrono.workspace = true
 lru.workspace = true
+postcard.workspace = true
 rayon.workspace = true
 rfd.workspace = true
+serde.workspace = true
 slint.workspace = true
 sys-locale.workspace = true
 tokio.workspace = true
