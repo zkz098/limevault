@@ -157,10 +157,10 @@ export component LockScreen inherits Rectangle {
 
             if root.auth-mode == 2 : VerticalLayout {
                 spacing: 6px;
-                Text { text: @tr("Recovery Key (Base32)"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                Text { text: @tr("Recovery Key (Base32 or M Shamir Shares)"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
                 CustomTextInput {
                     text <=> root.recovery-key-input;
-                    placeholder: "XXXX-XXXX-XXXX-...";
+                    placeholder: "XXXX-XXXX-... / PVS1-1OF3-T2-... PVS1-2OF3-T2-...";
                     enabled: !root.auth-busy;
                     accepted => { root.submit-recover(); }
                 }

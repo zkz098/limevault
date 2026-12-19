@@ -223,4 +223,26 @@ proptest! {
         let unlocked_rec = parsed.unlock_with_recovery_key(&recovery).unwrap();
         prop_assert_eq!(unlocked_rec.vmk().as_bytes(), keys.vmk().as_bytes());
     }
+
+    #[test]
+    fn shamir_split_combine_roundtrip_arbitrary_keys(
+        secret in any::<[u8; 32]>(),
+        threshold in 2u8..=5u8,
+        extra in 0u8..=4u8,
+    ) {
+        let total = threshold + extra;
+        let key = vault_crypto::RecoveryKey::from_bytes(secret);
+        let shares = vault_crypto::split_recovery_key(&key, threshold, total).unwrap();
+        prop_assert_eq!(shares.len(), total as usize);
+
+        // Take the last `threshold` shares and roundtrip through display strings
+        let subset: Vec<vault_crypto::RecoveryShare> = shares
+            .iter()
+            .rev()
+            .take(threshold as usize)
+            .map(|s| vault_crypto::RecoveryShare::from_display_string(&s.to_display_string()).unwrap())
+            .collect();
+        let recovered = vault_crypto::combine_recovery_shares(&subset).unwrap();
+        prop_assert_eq!(recovered.as_bytes(), key.as_bytes());
+    }
 }

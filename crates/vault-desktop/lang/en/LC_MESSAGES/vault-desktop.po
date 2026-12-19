@@ -781,8 +781,6 @@ msgstr "Recent Vaults"
 msgid "Recovery Key"
 msgstr "Recovery Key"
 
-msgid "Recovery Key (Base32)"
-msgstr "Recovery Key (Base32)"
 
 msgid "Recovery key rotated — previous recovery key is now invalid."
 msgstr "Recovery key rotated — previous recovery key is now invalid."
@@ -1188,3 +1186,108 @@ msgstr "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encrypti
 
 msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
 msgstr "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
+
+msgid "Invalid recovery share: {}"
+msgstr "Invalid recovery share: {}"
+
+msgid "Failed to combine recovery shares: {}"
+msgstr "Failed to combine recovery shares: {}"
+
+msgid "Enter a valid recovery key first."
+msgstr "Enter a valid recovery key first."
+
+msgid "Generated {} shares (any {} required to recover)."
+msgstr "Generated {} shares (any {} required to recover)."
+
+msgid "Split failed: {}"
+msgstr "Split failed: {}"
+
+msgid "Save Recovery Key Shares"
+msgstr "Save Recovery Key Shares"
+
+msgid "Recovery shares saved to file."
+msgstr "Recovery shares saved to file."
+
+msgid "Save failed: {}"
+msgstr "Save failed: {}"
+
+msgid "Duress password must be at least 4 characters."
+msgstr "Duress password must be at least 4 characters."
+
+msgid "Duress passwords do not match."
+msgstr "Duress passwords do not match."
+
+msgid "Duress password configured — unlocking with it opens an isolated decoy vault."
+msgstr "Duress password configured — unlocking with it opens an isolated decoy vault."
+
+msgid "Duress setup failed: {}"
+msgstr "Duress setup failed: {}"
+
+msgid "Duress password removed and decoy space deleted."
+msgstr "Duress password removed and decoy space deleted."
+
+msgid "Failed to remove duress space: {}"
+msgstr "Failed to remove duress space: {}"
+
+msgid "Auto-locked on OS screen lock or sleep — keys zeroized"
+msgstr "Auto-locked on OS screen lock or sleep — keys zeroized"
+
+msgid "Recovery Key (Base32 or M Shamir Shares)"
+msgstr "Recovery Key (Base32 or M Shamir Shares)"
+
+msgid "Optional: Split into Shamir Threshold Shares"
+msgstr "Optional: Split into Shamir Threshold Shares"
+
+msgid "Copy"
+msgstr "Copy"
+
+msgid "Save Shares"
+msgstr "Save Shares"
+
+msgid "Window Capture Protection (Anti-Screenshot / Screen Recording)"
+msgstr "Window Capture Protection (Anti-Screenshot / Screen Recording)"
+
+msgid "Blocks screen capture, recording tools, and Alt+Tab thumbnails from capturing vault window contents (OS-enforced)."
+msgstr "Blocks screen capture, recording tools, and Alt+Tab thumbnails from capturing vault window contents (OS-enforced)."
+
+msgid "Auto-Lock on OS Screen Lock & System Sleep"
+msgstr "Auto-Lock on OS Screen Lock & System Sleep"
+
+msgid "Immediately locks the vault and zeroizes keys when the operating system locks (Win+L) or resumes from sleep/hibernate."
+msgstr "Immediately locks the vault and zeroizes keys when the operating system locks (Win+L) or resumes from sleep/hibernate."
+
+msgid "Recovery Key Threshold Splitting (Shamir M-of-N)"
+msgstr "Recovery Key Threshold Splitting (Shamir M-of-N)"
+
+msgid "Split a recovery key into N independent shares so any M shares reconstruct it, while fewer than M reveal zero information."
+msgstr "Split a recovery key into N independent shares so any M shares reconstruct it, while fewer than M reveal zero information."
+
+msgid "Paste recovery key (XXXX-XXXX-...) to split..."
+msgstr "Paste recovery key (XXXX-XXXX-...) to split..."
+
+msgid "Duress Password & Decoy Space"
+msgstr "Duress Password & Decoy Space"
+
+msgid "Active: Unlocking with the duress password opens an isolated decoy vault with separate keys and database. Real files remain hidden."
+msgstr "Active: Unlocking with the duress password opens an isolated decoy vault with separate keys and database. Real files remain hidden."
+
+msgid "Set an alternate password that opens a clean, isolated decoy vault space under coercion without revealing your real files."
+msgstr "Set an alternate password that opens a clean, isolated decoy vault space under coercion without revealing your real files."
+
+msgid "Duress password (different from master password)"
+msgstr "Duress password (different from master password)"
+
+msgid "Confirm duress password"
+msgstr "Confirm duress password"
+
+msgid "Configuring..."
+msgstr "Configuring..."
+
+msgid "Update Duress Password"
+msgstr "Update Duress Password"
+
+msgid "Enable Duress Space"
+msgstr "Enable Duress Space"
+
+msgid "Remove Decoy Space"
+msgstr "Remove Decoy Space"

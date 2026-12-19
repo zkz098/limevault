@@ -55,7 +55,7 @@ lru = "0.13"
 mimalloc = { version = "0.1", default-features = false }
 rayon = "1.10"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030", "renderer-femtovg", "renderer-software"] }
 slint-build = "1.19"
 sys-locale = "0.3"
 windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI"] }

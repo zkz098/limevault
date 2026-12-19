@@ -15,6 +15,7 @@ mod i18n;
 mod import_ui;
 mod organize_ui;
 mod recent;
+mod security_advanced_ui;
 mod security_ui;
 mod settings_ui;
 mod state;
@@ -24,6 +25,7 @@ mod video_ui;
 mod viewer_callbacks;
 mod viewer_ui;
 mod win_hello;
+mod window_protect;
 mod workers;
 
 use std::cell::RefCell;

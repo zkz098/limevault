@@ -781,8 +781,6 @@ msgstr "最近打开的保管库"
 msgid "Recovery Key"
 msgstr "恢复密钥"
 
-msgid "Recovery Key (Base32)"
-msgstr "恢复密钥 (Base32)"
 
 msgid "Recovery key rotated — previous recovery key is now invalid."
 msgstr "恢复密钥已轮换 — 旧恢复密钥已立即失效。"
@@ -1188,3 +1186,108 @@ msgstr "• 本地存储：纯 Rust redb（4 KiB 页级认证加密）+ 内容�
 
 msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
 msgstr "• 跨设备同步：Apache OpenDAL（目录/NAS、WebDAV、S3）+ Loro CRDT 加密增量日志"
+
+msgid "Invalid recovery share: {}"
+msgstr "恢复分片无效：{}"
+
+msgid "Failed to combine recovery shares: {}"
+msgstr "合并恢复分片失败：{}"
+
+msgid "Enter a valid recovery key first."
+msgstr "请先输入有效的恢复密钥。"
+
+msgid "Generated {} shares (any {} required to recover)."
+msgstr "已生成 {} 份分片（任意 {} 份即可恢复）。"
+
+msgid "Split failed: {}"
+msgstr "拆分失败：{}"
+
+msgid "Save Recovery Key Shares"
+msgstr "保存恢复密钥分片"
+
+msgid "Recovery shares saved to file."
+msgstr "恢复密钥分片已保存至文件。"
+
+msgid "Save failed: {}"
+msgstr "保存失败：{}"
+
+msgid "Duress password must be at least 4 characters."
+msgstr "胁迫密码长度至少为 4 个字符。"
+
+msgid "Duress passwords do not match."
+msgstr "两次输入的胁迫密码不一致。"
+
+msgid "Duress password configured — unlocking with it opens an isolated decoy vault."
+msgstr "胁迫密码已启用 — 使用该密码解锁将进入隔离的诱饵空间。"
+
+msgid "Duress setup failed: {}"
+msgstr "胁迫密码配置失败：{}"
+
+msgid "Duress password removed and decoy space deleted."
+msgstr "已移除胁迫密码并删除诱饵空间。"
+
+msgid "Failed to remove duress space: {}"
+msgstr "移除诱饵空间失败：{}"
+
+msgid "Auto-locked on OS screen lock or sleep — keys zeroized"
+msgstr "检测到系统锁屏或休眠，已自动锁定 — 密钥已清零"
+
+msgid "Recovery Key (Base32 or M Shamir Shares)"
+msgstr "恢复密钥（Base32 或 M 份 Shamir 分片）"
+
+msgid "Optional: Split into Shamir Threshold Shares"
+msgstr "可选：拆分为 Shamir 门限分片"
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Save Shares"
+msgstr "保存分片"
+
+msgid "Window Capture Protection (Anti-Screenshot / Screen Recording)"
+msgstr "窗口防截屏保护（禁止截屏与录屏）"
+
+msgid "Blocks screen capture, recording tools, and Alt+Tab thumbnails from capturing vault window contents (OS-enforced)."
+msgstr "通过系统级保护阻止截屏、录屏软件及 Alt+Tab 缩略图捕获保管库窗口内容。"
+
+msgid "Auto-Lock on OS Screen Lock & System Sleep"
+msgstr "系统锁屏与休眠自动锁定"
+
+msgid "Immediately locks the vault and zeroizes keys when the operating system locks (Win+L) or resumes from sleep/hibernate."
+msgstr "在操作系统锁屏（Win+L）或从休眠/睡眠唤醒时立即锁定保管库并擦除内存密钥。"
+
+msgid "Recovery Key Threshold Splitting (Shamir M-of-N)"
+msgstr "恢复密钥门限拆分（Shamir M-of-N）"
+
+msgid "Split a recovery key into N independent shares so any M shares reconstruct it, while fewer than M reveal zero information."
+msgstr "将恢复密钥拆分为 N 份独立分片：任意 M 份即可重构原密钥，少于 M 份不泄露任何信息。"
+
+msgid "Paste recovery key (XXXX-XXXX-...) to split..."
+msgstr "粘贴恢复密钥（XXXX-XXXX-...）进行拆分..."
+
+msgid "Duress Password & Decoy Space"
+msgstr "胁迫密码与诱饵空间"
+
+msgid "Active: Unlocking with the duress password opens an isolated decoy vault with separate keys and database. Real files remain hidden."
+msgstr "已启用：使用胁迫密码解锁将打开独立的密钥与加密诱饵空间，真实文件保持完全隐藏。"
+
+msgid "Set an alternate password that opens a clean, isolated decoy vault space under coercion without revealing your real files."
+msgstr "设置备用胁迫密码，在受胁迫解锁时进入干净隔离的诱饵保管库，不暴露真实文件。"
+
+msgid "Duress password (different from master password)"
+msgstr "胁迫密码（需与主密码不同）"
+
+msgid "Confirm duress password"
+msgstr "确认胁迫密码"
+
+msgid "Configuring..."
+msgstr "配置中..."
+
+msgid "Update Duress Password"
+msgstr "更新胁迫密码"
+
+msgid "Enable Duress Space"
+msgstr "启用诱饵空间"
+
+msgid "Remove Decoy Space"
+msgstr "移除诱饵空间"

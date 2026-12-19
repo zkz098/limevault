@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { CustomTextInput, PrimaryButton, SecondaryButton } from "controls.slint";
 import { SecurityState } from "security_state.slint";
@@ -17,8 +18,8 @@ export component RecoveryKeyModal inherits Rectangle {
     TouchArea { enabled: root.recovery-key != ""; }
 
     Rectangle {
-        width: 560px;
-        height: rec-box.preferred-height;
+        width: 600px;
+        height: Math.min(parent.height - 48px, rec-box.preferred-height);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2 + (root.recovery-key != "" ? 0px : 14px);
         animate y { duration: Theme.anim_spring; easing: spring; }
@@ -28,10 +29,11 @@ export component RecoveryKeyModal inherits Rectangle {
         border-color: Theme.status_amber;
         drop-shadow-blur: 28px;
         drop-shadow-color: Theme.shadow_modal;
+        clip: true;
 
         rec-box := VerticalLayout {
             padding: 24px;
-            spacing: 14px;
+            spacing: 12px;
             Text { text: @tr("Save Your Recovery Key"); color: Theme.status_amber; font-size: 18px; font-weight: 700; }
             Text {
                 text: @tr("Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password.");
@@ -49,12 +51,74 @@ export component RecoveryKeyModal inherits Rectangle {
                 font-size: 11px;
                 font-weight: 600;
             }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            // Optional Shamir M-of-N threshold splitting
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: space-between;
+                Text {
+                    text: @tr("Optional: Split into Shamir Threshold Shares");
+                    color: Theme.text_label;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    SecondaryButton {
+                        button-height: 28px;
+                        text: "2 / 3";
+                        clicked => { SecurityState.split-recovery-key(2, 3); }
+                    }
+                    SecondaryButton {
+                        button-height: 28px;
+                        text: "3 / 5";
+                        clicked => { SecurityState.split-recovery-key(3, 5); }
+                    }
+                }
+            }
+
+            if SecurityState.shamir-feedback != "" : Text {
+                text: SecurityState.shamir-feedback;
+                color: SecurityState.shamir-feedback-error ? Theme.status_danger_text : Theme.accent_primary;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            if SecurityState.recovery-shares.length > 0 : ScrollView {
+                height: Math.min(180px, SecurityState.recovery-shares.length * 42px + 8px);
+                VerticalLayout {
+                    spacing: 6px;
+                    for share[idx] in SecurityState.recovery-shares : HorizontalLayout {
+                        spacing: 6px;
+                        CustomTextInput {
+                            text: share;
+                            read-only: true;
+                        }
+                        SecondaryButton {
+                            button-height: 34px;
+                            text: @tr("Copy");
+                            clicked => { SecurityState.copy-secret-to-clipboard(share); }
+                        }
+                    }
+                }
+            }
+
             HorizontalLayout {
                 alignment: space-between;
                 spacing: 10px;
-                SecondaryButton {
-                    text: @tr("Copy Key");
-                    clicked => { SecurityState.copy-secret-to-clipboard(root.recovery-key); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    SecondaryButton {
+                        text: @tr("Copy Key");
+                        clicked => { SecurityState.copy-secret-to-clipboard(root.recovery-key); }
+                    }
+                    if SecurityState.recovery-shares.length > 0 : SecondaryButton {
+                        text: @tr("Save Shares");
+                        clicked => { SecurityState.save-recovery-shares(); }
+                    }
                 }
                 PrimaryButton { text: @tr("I Have Saved It Safely"); clicked => { root.dismiss(); } }
             }

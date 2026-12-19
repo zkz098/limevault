@@ -3,7 +3,10 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 use uuid::Uuid;
-use vault_crypto::{ExtraSlotKind, generate_keyfile_bytes};
+use vault_crypto::{
+    Argon2Params, ExtraSlotKind, RecoveryKey, RecoveryShare, combine_recovery_shares,
+    generate_keyfile_bytes, split_recovery_key,
+};
 use vault_store::{Vault, encode_hex};
 
 #[derive(Debug, Subcommand)]
@@ -248,4 +251,121 @@ fn parse_hex_16(hex: &str) -> Result<[u8; 16], Box<dyn std::error::Error>> {
         out[i] = u8::from_str_radix(s, 16)?;
     }
     Ok(out)
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DuressAction {
+    /// Configure or replace the duress password & isolated decoy space
+    Set {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+        #[arg(long)]
+        duress_password: String,
+        #[arg(long, default_value_t = false)]
+        fast_kdf: bool,
+    },
+    /// Show whether a duress decoy space is configured
+    Status {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Remove the duress password slot and delete the decoy database
+    Clear {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SharesAction {
+    /// Split a recovery key into M-of-N Shamir threshold shares
+    Split {
+        #[arg(long)]
+        recovery_key: String,
+        #[arg(long, default_value_t = 2)]
+        threshold: u8,
+        #[arg(long, default_value_t = 3)]
+        total: u8,
+    },
+    /// Reconstruct a recovery key from M Shamir shares
+    Combine {
+        #[arg(required = true)]
+        shares: Vec<String>,
+    },
+}
+
+pub fn run_duress(action: DuressAction) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        DuressAction::Set {
+            vault_dir,
+            password,
+            duress_password,
+            fast_kdf,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            let params = if fast_kdf {
+                Argon2Params::fast_for_tests()
+            } else {
+                Argon2Params::default()
+            };
+            vault.set_duress_password(password.as_bytes(), duress_password.as_bytes(), params)?;
+            println!("Configured duress password & isolated decoy space.");
+        }
+        DuressAction::Status {
+            vault_dir,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            println!(
+                "Duress decoy space: {}",
+                if vault.has_duress_space() {
+                    "configured"
+                } else {
+                    "not configured"
+                }
+            );
+        }
+        DuressAction::Clear {
+            vault_dir,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            if vault.clear_duress_password()? {
+                println!("Removed duress password and deleted decoy space.");
+            } else {
+                println!("No duress space was configured.");
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn run_shares(action: SharesAction) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        SharesAction::Split {
+            recovery_key,
+            threshold,
+            total,
+        } => {
+            let key = RecoveryKey::from_display_string(&recovery_key)?;
+            let shares = split_recovery_key(&key, threshold, total)?;
+            println!("Generated {total} shares (any {threshold} required to reconstruct):");
+            for s in shares {
+                println!("  {}", s.to_display_string());
+            }
+        }
+        SharesAction::Combine { shares } => {
+            let parsed: Vec<RecoveryShare> = shares
+                .iter()
+                .map(|s| RecoveryShare::from_display_string(s))
+                .collect::<Result<_, _>>()?;
+            let key = combine_recovery_shares(&parsed)?;
+            println!("Reconstructed recovery key:");
+            println!("  {}", key.to_display_string());
+        }
+    }
+    Ok(())
 }

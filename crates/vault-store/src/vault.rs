@@ -44,6 +44,7 @@ pub struct Vault {
     pub(crate) keys: VaultKeys,
     pub(crate) db: Database,
     pub(crate) chunks: ChunkStore,
+    pub(crate) is_decoy: bool,
 }
 
 impl std::fmt::Debug for Vault {
@@ -85,6 +86,7 @@ impl Vault {
                 keys,
                 db,
                 chunks,
+                is_decoy: false,
             },
             recovery_key,
         ))
@@ -132,7 +134,19 @@ impl Vault {
         keys: VaultKeys,
     ) -> Result<Self, StoreError> {
         let chunks = ChunkStore::new(root.join(CHUNKS_DIRNAME))?;
-        let db = open_encrypted_db(root.join(INDEX_FILENAME), keys.local_db_key().clone())?;
+        let (db, is_decoy) =
+            match open_encrypted_db(root.join(INDEX_FILENAME), keys.local_db_key().clone()) {
+                Ok(db) => (db, false),
+                Err(primary_err) => {
+                    let decoy_path = root.join(derive_decoy_db_filename(keys.local_db_key()));
+                    if decoy_path.exists() {
+                        let decoy_db = open_encrypted_db(decoy_path, keys.local_db_key().clone())?;
+                        (decoy_db, true)
+                    } else {
+                        return Err(primary_err);
+                    }
+                }
+            };
         init_all_tables(&db)?;
         let vault_id = header.vault_id;
         Ok(Self {
@@ -142,6 +156,7 @@ impl Vault {
             keys,
             db,
             chunks,
+            is_decoy,
         })
     }
 
@@ -500,6 +515,11 @@ impl Vault {
         new_password: &[u8],
         new_argon2: Argon2Params,
     ) -> Result<(), StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
         let mut updated = self.current_header()?;
         updated.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
         self.persist_header(updated)
@@ -513,6 +533,11 @@ impl Vault {
         new_password: &[u8],
         new_argon2: Argon2Params,
     ) -> Result<(), StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
         let mut header = load_header(&self.root)?;
         let _ = header.unlock_with_password(current_password)?;
         header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
@@ -529,7 +554,18 @@ pub(crate) fn load_header(root: &Path) -> Result<VaultHeader, StoreError> {
     Ok(VaultHeader::from_bytes(&bytes)?)
 }
 
-fn open_encrypted_db(path: PathBuf, key: vault_crypto::LocalDbKey) -> Result<Database, StoreError> {
+pub(crate) fn open_encrypted_db(
+    path: PathBuf,
+    key: vault_crypto::LocalDbKey,
+) -> Result<Database, StoreError> {
     let backend = EncryptedPageBackend::open_or_create(path, key)?;
     Ok(Database::builder().create_with_backend(backend)?)
+}
+
+/// Deterministically derive an innocuous encrypted DB filename for a decoy `LocalDbKey`.
+pub(crate) fn derive_decoy_db_filename(local_db_key: &vault_crypto::LocalDbKey) -> String {
+    const CTX_DECOY_DB_NAME: &str = "private-vault.v1.decoy-db-name";
+    let digest = blake3::derive_key(CTX_DECOY_DB_NAME, local_db_key.as_bytes());
+    let hex = crate::cas::encode_hex(&digest[..6]);
+    format!("cache_{hex}.redb.enc")
 }

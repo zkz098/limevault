@@ -60,15 +60,31 @@ impl Vault {
     }
 
     /// Return all enrolled v2 extra key slots (keyfiles and extra password slots).
+    /// Hidden duress slots are filtered out, and decoy sessions see no slots.
     pub fn list_extra_slots(&self) -> Vec<ExtraKeySlot> {
+        if self.is_decoy {
+            return Vec::new();
+        }
+        let hidden = self.duress_slot_id();
         self.header
             .read()
-            .map(|g| g.extra_slots.clone())
+            .map(|g| {
+                g.extra_slots
+                    .iter()
+                    .filter(|s| hidden.as_ref() != Some(&s.slot_id))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
     /// Rotate the vault's recovery key immediately (the previous recovery key becomes invalid).
     pub fn rotate_recovery_key(&self) -> Result<RecoveryKey, StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
         let mut header = self.current_header()?;
         let new_recovery = header.rotate_recovery_key(self.keys.vmk())?;
         self.persist_header(header)?;
@@ -80,6 +96,11 @@ impl Vault {
         &self,
         current_password: &[u8],
     ) -> Result<RecoveryKey, StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
         let mut header = load_header(&self.root)?;
         let _ = header.unlock_with_password(current_password)?;
         let new_recovery = header.rotate_recovery_key(self.keys.vmk())?;
@@ -93,6 +114,11 @@ impl Vault {
         label: impl Into<String>,
         keyfile_bytes: &[u8],
     ) -> Result<[u8; 16], StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
         let mut header = self.current_header()?;
         let slot_id = header.add_keyfile_slot(self.keys.vmk(), label, keyfile_bytes)?;
         self.persist_header(header)?;
@@ -106,6 +132,11 @@ impl Vault {
         password: &[u8],
         argon2: Argon2Params,
     ) -> Result<[u8; 16], StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
         let mut header = self.current_header()?;
         let slot_id = header.add_password_slot(self.keys.vmk(), label, password, argon2)?;
         self.persist_header(header)?;
@@ -114,6 +145,11 @@ impl Vault {
 
     /// Revoke an enrolled v2 extra key slot by its `slot_id`.
     pub fn remove_extra_slot(&self, slot_id: &[u8; 16]) -> Result<bool, StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
         let mut header = self.current_header()?;
         if !header.remove_extra_slot(slot_id) {
             return Ok(false);

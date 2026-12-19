@@ -127,6 +127,17 @@ impl Vault {
         Ok(())
     }
 
+    /// Delete an encrypted key-value blob from the local `redb` sync metadata table.
+    pub fn delete_sync_meta_blob(&self, key: &str) -> Result<bool, StoreError> {
+        let write_txn = self.db.begin_write()?;
+        let removed = {
+            let mut table = write_txn.open_table(SYNC_META_TABLE)?;
+            table.remove(key)?.is_some()
+        };
+        write_txn.commit()?;
+        Ok(removed)
+    }
+
     /// Atomically upsert a remotely synced `FileRecord` into the local encrypted index,
     /// maintaining timeline ordering and chunk reference counts. Returns `true` if changed.
     pub fn upsert_synced_record(&self, record: &FileRecord) -> Result<bool, StoreError> {

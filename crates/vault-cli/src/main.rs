@@ -19,8 +19,8 @@ use crate::{
     organize_cmd::{AlbumAction, TagAction, run_album, run_tag},
     remote::RemoteArgs,
     security_cmd::{
-        KeyfileAction, TrashAction, run_keyfile, run_note, run_rename, run_rotate_recovery,
-        run_trash,
+        DuressAction, KeyfileAction, SharesAction, TrashAction, run_duress, run_keyfile, run_note,
+        run_rename, run_rotate_recovery, run_shares, run_trash,
     },
 };
 
@@ -160,6 +160,16 @@ enum Command {
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
     },
+    /// Configure or remove a duress password & isolated decoy space
+    Duress {
+        #[command(subcommand)]
+        action: DuressAction,
+    },
+    /// Split or reconstruct a recovery key using M-of-N Shamir threshold shares
+    Shares {
+        #[command(subcommand)]
+        action: SharesAction,
+    },
 }
 
 fn main() -> ExitCode {
@@ -262,6 +272,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             set,
             password,
         } => run_note(&vault_dir, file_id, set.as_deref(), &password),
+        Command::Duress { action } => run_duress(action),
+        Command::Shares { action } => run_shares(action),
     }
 }
 

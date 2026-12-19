@@ -8,6 +8,7 @@ pub mod error;
 pub mod header;
 mod header_aead;
 pub mod keys;
+pub mod shamir;
 
 pub use chunk::{
     AEAD_TAG_LEN, ChunkSource, DEFAULT_CHUNK_SIZE, DEFAULT_STREAM_CACHE_CHUNKS,
@@ -21,6 +22,10 @@ pub use header::{
 pub use keys::{
     ChunkIdKey, FileDek, KeyEncryptionKey, LocalDbKey, MetaLogKey, RecoveryKey, VaultKeys,
     VaultMasterKey, random_bytes_16, random_bytes_32, random_nonce_24,
+};
+pub use shamir::{
+    MAX_RECOVERY_SHARES, MIN_RECOVERY_THRESHOLD, RecoveryShare, combine_recovery_shares,
+    split_recovery_key,
 };
 
 #[cfg(test)]

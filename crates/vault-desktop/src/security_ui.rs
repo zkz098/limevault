@@ -18,17 +18,27 @@ use vault_store::{Vault, encode_hex};
 use crate::{
     KeySlotEntry, MainWindow, SecurityState, clipboard,
     i18n::{tr, tr_fmt},
+    security_advanced_ui,
     state::AppState,
+    window_protect::{self, OsLockMonitor},
     workers,
 };
 
 const SECURITY_SETTINGS_KEY: &str = "security_settings_v1";
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecuritySettings {
     pub auto_lock_minutes: u32,
     pub privacy_shield_enabled: bool,
     pub clipboard_clear_seconds: u32,
+    #[serde(default = "default_true")]
+    pub screen_capture_protection: bool,
+    #[serde(default = "default_true")]
+    pub lock_on_os_lock: bool,
 }
 
 impl Default for SecuritySettings {
@@ -37,12 +47,15 @@ impl Default for SecuritySettings {
             auto_lock_minutes: 10,
             privacy_shield_enabled: false,
             clipboard_clear_seconds: 30,
+            screen_capture_protection: true,
+            lock_on_os_lock: true,
         }
     }
 }
 
 pub struct SecurityRuntime {
     pub clipboard_deadline: Arc<Mutex<Option<Instant>>>,
+    pub os_lock_monitor: Arc<OsLockMonitor>,
     pub _ticker: Timer,
 }
 
@@ -58,8 +71,14 @@ pub fn load_security_settings(ui: &MainWindow, vault: &Vault) {
     sec.set_auto_lock_minutes(settings.auto_lock_minutes as i32);
     sec.set_privacy_shield_enabled(settings.privacy_shield_enabled);
     sec.set_clipboard_clear_seconds(settings.clipboard_clear_seconds as i32);
+    sec.set_screen_capture_protection(settings.screen_capture_protection);
+    sec.set_lock_on_os_lock(settings.lock_on_os_lock);
     sec.set_privacy_shield_active(false);
+    sec.set_is_decoy_session(vault.is_decoy());
+    sec.set_duress_enabled(vault.has_duress_space());
+    sec.set_duress_feedback("".into());
     sec.invoke_touch_activity();
+    let _ = window_protect::apply_capture_protection(ui, settings.screen_capture_protection);
     refresh_key_slots_ui(ui, vault);
 }
 
@@ -69,6 +88,8 @@ pub fn save_security_settings(ui: &MainWindow, vault: &Vault) {
         auto_lock_minutes: sec.get_auto_lock_minutes().max(0) as u32,
         privacy_shield_enabled: sec.get_privacy_shield_enabled(),
         clipboard_clear_seconds: sec.get_clipboard_clear_seconds().max(0) as u32,
+        screen_capture_protection: sec.get_screen_capture_protection(),
+        lock_on_os_lock: sec.get_lock_on_os_lock(),
     };
     if let Ok(bytes) = postcard::to_allocvec(&settings) {
         let _ = vault.save_sync_meta_blob(SECURITY_SETTINGS_KEY, &bytes);
@@ -108,23 +129,32 @@ pub fn wire_security_callbacks(ui: &MainWindow, state: Rc<AppState>) -> Security
     let last_activity = Arc::new(Mutex::new(Instant::now()));
     let clipboard_clear_gen = Arc::new(AtomicU64::new(0));
     let clipboard_deadline: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+    let os_lock_monitor = Arc::new(OsLockMonitor::new());
 
-    wire_preference_callbacks(ui, Rc::clone(&state), Arc::clone(&last_activity));
+    wire_preference_callbacks(
+        ui,
+        Rc::clone(&state),
+        Arc::clone(&last_activity),
+        Arc::clone(&os_lock_monitor),
+    );
     wire_clipboard_callback(
         ui,
         Arc::clone(&clipboard_clear_gen),
         Arc::clone(&clipboard_deadline),
     );
     wire_recovery_and_keyfile_callbacks(ui, Rc::clone(&state));
+    security_advanced_ui::wire_advanced_security_callbacks(ui, state);
 
     let ticker = start_security_ticker(
         ui,
         Arc::clone(&last_activity),
         Arc::clone(&clipboard_deadline),
+        Arc::clone(&os_lock_monitor),
     );
 
     SecurityRuntime {
         clipboard_deadline,
+        os_lock_monitor,
         _ticker: ticker,
     }
 }
@@ -133,6 +163,7 @@ fn wire_preference_callbacks(
     ui: &MainWindow,
     state: Rc<AppState>,
     last_activity: Arc<Mutex<Instant>>,
+    os_lock_monitor: Arc<OsLockMonitor>,
 ) {
     let sec = ui.global::<SecurityState>();
     {
@@ -196,10 +227,48 @@ fn wire_preference_callbacks(
     }
     {
         let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
         sec.on_set_clipboard_clear_seconds(move |secs| {
             let Some(ui) = ui_weak.upgrade() else { return };
             ui.global::<SecurityState>()
                 .set_clipboard_clear_seconds(secs.clamp(0, 300));
+            if let Some(vault) = st.vault.lock().ok().and_then(|g| g.clone()) {
+                save_security_settings(&ui, &vault);
+            }
+        });
+    }
+    wire_protection_toggles(ui, state, os_lock_monitor);
+}
+
+fn wire_protection_toggles(
+    ui: &MainWindow,
+    state: Rc<AppState>,
+    os_lock_monitor: Arc<OsLockMonitor>,
+) {
+    let sec = ui.global::<SecurityState>();
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        let mon = Arc::clone(&os_lock_monitor);
+        sec.on_toggle_screen_capture_protection(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let s = ui.global::<SecurityState>();
+            let next = !s.get_screen_capture_protection();
+            s.set_screen_capture_protection(next);
+            mon.sync_capture_protection(&ui, next);
+            if let Some(vault) = st.vault.lock().ok().and_then(|g| g.clone()) {
+                save_security_settings(&ui, &vault);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        sec.on_toggle_lock_on_os_lock(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let s = ui.global::<SecurityState>();
+            let next = !s.get_lock_on_os_lock();
+            s.set_lock_on_os_lock(next);
+            os_lock_monitor.reset_state();
             if let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) {
                 save_security_settings(&ui, &vault);
             }
@@ -424,12 +493,20 @@ fn start_security_ticker(
     ui: &MainWindow,
     last_activity: Arc<Mutex<Instant>>,
     clipboard_deadline: Arc<Mutex<Option<Instant>>>,
+    os_lock_monitor: Arc<OsLockMonitor>,
 ) -> Timer {
     let timer = Timer::default();
     let ui_weak = ui.as_weak();
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         let Some(ui) = ui_weak.upgrade() else { return };
+        let sec = ui.global::<SecurityState>();
+        os_lock_monitor.sync_capture_protection(&ui, sec.get_screen_capture_protection());
         tick_clipboard_countdown(&ui, &clipboard_deadline);
+        if os_lock_monitor.poll_should_lock(sec.get_lock_on_os_lock(), ui.get_is_unlocked()) {
+            ui.invoke_lock_vault();
+            ui.set_status_text(tr("Auto-locked on OS screen lock or sleep — keys zeroized").into());
+            return;
+        }
         tick_idle_and_shield(&ui, &last_activity);
     });
     timer
@@ -489,9 +566,13 @@ pub fn clear_clipboard_on_lock(runtime: &SecurityRuntime, ui: &MainWindow) {
         .ok()
         .and_then(|mut g| g.take())
         .is_some();
-    ui.global::<SecurityState>().set_clipboard_countdown(0);
-    ui.global::<SecurityState>()
-        .set_privacy_shield_active(false);
+    runtime.os_lock_monitor.reset_state();
+    let sec = ui.global::<SecurityState>();
+    sec.set_clipboard_countdown(0);
+    sec.set_privacy_shield_active(false);
+    sec.set_is_decoy_session(false);
+    sec.set_duress_enabled(false);
+    sec.invoke_clear_recovery_shares();
     if had_secret {
         workers::spawn_io(|| {
             let _ = clipboard::clear_clipboard();

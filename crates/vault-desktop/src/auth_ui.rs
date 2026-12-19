@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use slint::ComponentHandle;
-use vault_crypto::{Argon2Params, RecoveryKey};
+use vault_crypto::{Argon2Params, RecoveryKey, RecoveryShare, combine_recovery_shares};
 use vault_store::Vault;
 
 use crate::{
@@ -28,6 +28,7 @@ pub fn wire_auth_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vau
     ui.on_dismiss_recovery_modal(move || {
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_created_recovery_key("".into());
+            ui.global::<SecurityState>().invoke_clear_recovery_shares();
         }
     });
 }
@@ -254,10 +255,10 @@ fn wire_submit_recover(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>
             ui.set_auth_error(tr("Please enter both vault directory and recovery key.").into());
             return;
         }
-        let recovery = match RecoveryKey::from_display_string(&rk_str) {
+        let recovery = match parse_recovery_key_or_shares(&rk_str) {
             Ok(rk) => rk,
-            Err(_) => {
-                ui.set_auth_error(tr("Invalid recovery key format.").into());
+            Err(msg) => {
+                ui.set_auth_error(msg.into());
                 return;
             }
         };
@@ -347,5 +348,27 @@ fn wire_keyfile_unlock_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<A
                 });
             });
         });
+    }
+}
+
+/// Accept either a standard Base32 Recovery Key or M Shamir shares (`PVS1-...`) separated by
+/// whitespace, commas, or semicolons.
+fn parse_recovery_key_or_shares(input: &str) -> Result<RecoveryKey, String> {
+    let trimmed = input.trim();
+    if trimmed.to_ascii_uppercase().contains("PVS1-") {
+        let tokens: Vec<&str> = trimmed
+            .split(|c: char| c.is_ascii_whitespace() || c == ',' || c == ';')
+            .filter(|s| !s.is_empty() && !s.starts_with('#'))
+            .collect();
+        let shares: Vec<RecoveryShare> = tokens
+            .iter()
+            .map(|t| RecoveryShare::from_display_string(t))
+            .collect::<Result<_, _>>()
+            .map_err(|e| tr_fmt("Invalid recovery share: {}", &[&e]))?;
+        combine_recovery_shares(&shares)
+            .map_err(|e| tr_fmt("Failed to combine recovery shares: {}", &[&e]))
+    } else {
+        RecoveryKey::from_display_string(trimmed)
+            .map_err(|_| tr("Invalid recovery key format.").to_string())
     }
 }

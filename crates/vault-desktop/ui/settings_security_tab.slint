@@ -95,6 +95,42 @@ export component SettingsSecurityTab inherits VerticalLayout {
         }
     }
 
+    HorizontalLayout {
+        spacing: 14px;
+        alignment: space-between;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Text { text: @tr("Window Capture Protection (Anti-Screenshot / Screen Recording)"); color: Theme.text_primary; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+            Text { text: @tr("Blocks screen capture, recording tools, and Alt+Tab thumbnails from capturing vault window contents (OS-enforced)."); color: Theme.text_muted; font-size: 11px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            ToggleSwitch {
+                checked: SecurityState.screen-capture-protection;
+                toggled => { SecurityState.toggle-screen-capture-protection(); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 14px;
+        alignment: space-between;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Text { text: @tr("Auto-Lock on OS Screen Lock & System Sleep"); color: Theme.text_primary; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+            Text { text: @tr("Immediately locks the vault and zeroizes keys when the operating system locks (Win+L) or resumes from sleep/hibernate."); color: Theme.text_muted; font-size: 11px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            ToggleSwitch {
+                checked: SecurityState.lock-on-os-lock;
+                toggled => { SecurityState.toggle-lock-on-os-lock(); }
+            }
+        }
+    }
+
     Rectangle { height: 1px; background: Theme.border_subtle; }
 
     // v2 Multi-Slot Keyfiles & Recovery Key Rotation
@@ -184,6 +220,156 @@ export component SettingsSecurityTab inherits VerticalLayout {
                         font-size: 11px;
                         wrap: word-wrap;
                     }
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+    // Shamir M-of-N Recovery Key Splitting
+    Text { text: @tr("Recovery Key Threshold Splitting (Shamir M-of-N)"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+    Rectangle {
+        background: Theme.bg_card;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border_card;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Text {
+                text: @tr("Split a recovery key into N independent shares so any M shares reconstruct it, while fewer than M reveal zero information.");
+                color: Theme.text_muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                CustomTextInput {
+                    text <=> SecurityState.shamir-source-key;
+                    placeholder: @tr("Paste recovery key (XXXX-XXXX-...) to split...");
+                }
+                SecondaryButton {
+                    text: "2 / 3";
+                    clicked => { SecurityState.split-recovery-key(2, 3); }
+                }
+                SecondaryButton {
+                    text: "3 / 5";
+                    clicked => { SecurityState.split-recovery-key(3, 5); }
+                }
+            }
+            if SecurityState.shamir-feedback != "" : Rectangle {
+                background: SecurityState.shamir-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: SecurityState.shamir-feedback-error ? Theme.status_danger : Theme.accent_primary;
+                HorizontalLayout {
+                    padding: 8px;
+                    Text {
+                        text: SecurityState.shamir-feedback;
+                        color: SecurityState.shamir-feedback-error ? Theme.status_danger_text : Theme.accent_primary;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            for share in SecurityState.recovery-shares : HorizontalLayout {
+                spacing: 8px;
+                CustomTextInput {
+                    text: share;
+                    read-only: true;
+                }
+                SecondaryButton {
+                    button-height: 34px;
+                    text: @tr("Copy");
+                    clicked => { SecurityState.copy-secret-to-clipboard(share); }
+                }
+            }
+            if SecurityState.recovery-shares.length > 0 : HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                PrimaryButton {
+                    text: @tr("Save Shares");
+                    clicked => { SecurityState.save-recovery-shares(); }
+                }
+                SecondaryButton {
+                    text: @tr("Clear");
+                    clicked => { SecurityState.clear-recovery-shares(); }
+                }
+            }
+        }
+    }
+
+    // Duress Password & Isolated Decoy Space (hidden inside decoy sessions for plausible deniability)
+    if !SecurityState.is-decoy-session : Rectangle { height: 1px; background: Theme.border_subtle; }
+    if !SecurityState.is-decoy-session : Text { text: @tr("Duress Password & Decoy Space"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+    if !SecurityState.is-decoy-session : Rectangle {
+        background: Theme.bg_card;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border_card;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Text {
+                text: SecurityState.duress-enabled
+                    ? @tr("Active: Unlocking with the duress password opens an isolated decoy vault with separate keys and database. Real files remain hidden.")
+                    : @tr("Set an alternate password that opens a clean, isolated decoy vault space under coercion without revealing your real files.");
+                color: SecurityState.duress-enabled ? Theme.accent_primary : Theme.text_muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                spacing: 8px;
+                CustomTextInput {
+                    password: true;
+                    text <=> SecurityState.duress-real-pw-input;
+                    placeholder: @tr("Current master password");
+                    enabled: !SecurityState.duress-busy;
+                }
+                CustomTextInput {
+                    password: true;
+                    text <=> SecurityState.duress-pw-input;
+                    placeholder: @tr("Duress password (different from master password)");
+                    enabled: !SecurityState.duress-busy;
+                }
+                CustomTextInput {
+                    password: true;
+                    text <=> SecurityState.duress-confirm-pw-input;
+                    placeholder: @tr("Confirm duress password");
+                    enabled: !SecurityState.duress-busy;
+                    accepted => { SecurityState.submit-set-duress-password(); }
+                }
+            }
+            if SecurityState.duress-feedback != "" : Rectangle {
+                background: SecurityState.duress-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: SecurityState.duress-feedback-error ? Theme.status_danger : Theme.accent_primary;
+                HorizontalLayout {
+                    padding: 8px;
+                    Text {
+                        text: SecurityState.duress-feedback;
+                        color: SecurityState.duress-feedback-error ? Theme.status_danger_text : Theme.accent_primary;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                PrimaryButton {
+                    text: SecurityState.duress-busy
+                        ? @tr("Configuring...")
+                        : (SecurityState.duress-enabled ? @tr("Update Duress Password") : @tr("Enable Duress Space"));
+                    enabled: !SecurityState.duress-busy;
+                    clicked => { SecurityState.submit-set-duress-password(); }
+                }
+                if SecurityState.duress-enabled : DangerButton {
+                    text: @tr("Remove Decoy Space");
+                    enabled: !SecurityState.duress-busy;
+                    clicked => { SecurityState.clear-duress-password(); }
                 }
             }
         }

@@ -7,6 +7,8 @@ export global SecurityState {
     in-out property <int> auto-lock-minutes: 10; // 0 = Off, 5, 10, 15, 30
     in-out property <bool> privacy-shield-enabled: false;
     in-out property <int> clipboard-clear-seconds: 30; // 0 = Off, 15, 30, 60
+    in-out property <bool> screen-capture-protection: true;
+    in-out property <bool> lock-on-os-lock: true;
 
     // Runtime security state
     in-out property <bool> privacy-shield-active: false;
@@ -21,12 +23,32 @@ export global SecurityState {
     in-out property <bool> security-feedback-error: false;
     in-out property <bool> security-busy: false;
 
+    // Shamir M-of-N recovery share splitting state
+    in-out property <string> shamir-source-key: "";
+    in-out property <int> shamir-threshold: 2;
+    in-out property <int> shamir-total: 3;
+    in-out property <[string]> recovery-shares: [];
+    in-out property <string> shamir-feedback: "";
+    in-out property <bool> shamir-feedback-error: false;
+
+    // Duress password & decoy space state (hidden inside decoy sessions)
+    in-out property <bool> is-decoy-session: false;
+    in-out property <bool> duress-enabled: false;
+    in-out property <string> duress-real-pw-input: "";
+    in-out property <string> duress-pw-input: "";
+    in-out property <string> duress-confirm-pw-input: "";
+    in-out property <bool> duress-busy: false;
+    in-out property <string> duress-feedback: "";
+    in-out property <bool> duress-feedback-error: false;
+
     // LockScreen keyfile unlock state
     in-out property <bool> keyfile-ready-for-path: false;
     in-out property <string> unlock-keyfile-path: "";
 
     callback set-auto-lock-minutes(int);
     callback toggle-privacy-shield-pref();
+    callback toggle-screen-capture-protection();
+    callback toggle-lock-on-os-lock();
     callback activate-privacy-shield();
     callback dismiss-privacy-shield();
     callback set-clipboard-clear-seconds(int);
@@ -37,6 +59,11 @@ export global SecurityState {
     callback remove-key-slot(string);
     callback browse-unlock-keyfile();
     callback submit-keyfile-unlock();
+    callback split-recovery-key(int, int);
+    callback save-recovery-shares();
+    callback clear-recovery-shares();
+    callback submit-set-duress-password();
+    callback clear-duress-password();
     callback touch-activity();
 }
 

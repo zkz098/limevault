@@ -15,6 +15,9 @@ pub enum CryptoError {
     #[error("invalid recovery key format")]
     InvalidRecoveryKey,
 
+    #[error("invalid recovery share: {0}")]
+    InvalidRecoveryShare(String),
+
     #[error("invalid chunk parameters: {0}")]
     InvalidChunk(String),
 

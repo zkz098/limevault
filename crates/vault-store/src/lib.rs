@@ -5,6 +5,7 @@
 
 pub mod batch_ops;
 pub mod cas;
+pub mod duress;
 pub mod encrypted_backend;
 pub mod error;
 pub mod header_ops;
