@@ -1,0 +1,19 @@
+[package]
+name = "vault-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+fast_image_resize.workspace = true
+image.workspace = true
+kamadak-exif.workspace = true
+thiserror.workspace = true
+thumbhash.workspace = true
+vault-store = { path = "../vault-store" }
+
+[dev-dependencies]
+tempfile.workspace = true
+vault-crypto = { path = "../vault-crypto" }

@@ -1,0 +1,117 @@
+import { ActionButton } from "components.slint";
+import { Theme } from "theme.slint";
+
+export component LightboxOverlay inherits Rectangle {
+    in property <string> title-text;
+    in property <string> meta-text;
+    in property <image> preview-image;
+    in property <bool> loading: false;
+    in property <bool> is-original: false;
+    in property <bool> is-image: true;
+    in-out property <float> zoom: 1.0;
+
+    callback close();
+    callback prev();
+    callback next();
+    callback load-original();
+    callback export-file();
+    callback delete-file();
+
+    width: 100%;
+    height: 100%;
+    background: Theme.c09090bf2;
+
+    TouchArea { }
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        Rectangle {
+            height: 54px;
+            background: Theme.c18181be6;
+            border-width: 1px;
+            border-color: Theme.c27272a;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: space-between;
+                spacing: 12px;
+
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: root.title-text; color: Theme.cfafafa; font-size: 14px; font-weight: 600; overflow: elide; }
+                    Text { text: root.meta-text; color: Theme.ca1a1aa; font-size: 11px; overflow: elide; }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    if root.is-image : ActionButton {
+                        label: "-";
+                        clicked => { root.zoom = Math.max(0.5, root.zoom - 0.25); }
+                    }
+                    if root.is-image : ActionButton {
+                        label: Math.round(root.zoom * 100) + "%";
+                        clicked => { root.zoom = 1.0; }
+                    }
+                    if root.is-image : ActionButton {
+                        label: "+";
+                        clicked => { root.zoom = Math.min(4.0, root.zoom + 0.25); }
+                    }
+                    if root.is-image && !root.is-original : ActionButton {
+                        label: "Full Original";
+                        enabled: !root.loading;
+                        clicked => { root.load-original(); }
+                    }
+                    ActionButton { label: "Export..."; clicked => { root.export-file(); } }
+                    ActionButton { label: "Delete"; danger: true; clicked => { root.delete-file(); } }
+                    ActionButton { label: "Close (Esc)"; primary: true; clicked => { root.close(); } }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            if root.is-image : Flickable {
+                width: 100%;
+                height: 100%;
+                viewport-width: Math.max(self.width, self.width * root.zoom);
+                viewport-height: Math.max(self.height, self.height * root.zoom);
+
+                Image {
+                    width: parent.viewport-width;
+                    height: parent.viewport-height;
+                    source: root.preview-image;
+                    image-fit: contain;
+                }
+            }
+
+            if !root.is-image : VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                Text { text: "Non-image file (video playback arrives in Step 4)"; color: Theme.cd4d4d8; font-size: 16px; horizontal-alignment: center; }
+                Text { text: "Use 'Export...' to decrypt and save a verified copy to disk."; color: Theme.ca1a1aa; font-size: 13px; horizontal-alignment: center; }
+            }
+
+            if root.loading : Rectangle {
+                x: (parent.width - 150px) / 2;
+                y: 16px;
+                width: 150px;
+                height: 28px;
+                border-radius: 14px;
+                background: Theme.c18181bdd;
+                border-width: 1px;
+                border-color: Theme.c3f3f46;
+                Text { text: "Decrypting in RAM..."; color: Theme.ce4e4e7; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+            }
+
+            ActionButton { x: 16px; y: (parent.height - self.height) / 2; label: "<"; clicked => { root.prev(); } }
+            ActionButton { x: parent.width - self.width - 16px; y: (parent.height - self.height) / 2; label: ">"; clicked => { root.next(); } }
+        }
+    }
+}

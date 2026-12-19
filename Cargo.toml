@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/vault-crypto",
+    "crates/vault-store",
+    "crates/vault-media",
+    "crates/vault-sync",
+    "crates/vault-cli",
+    "crates/vault-desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.85"
+
+[workspace.dependencies]
+# Pure-Rust Cryptography
+argon2 = "0.5"
+blake3 = "1.8"
+chacha20poly1305 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = { version = "1.8", features = ["derive"] }
+
+# Pure-Rust Storage & Serialization
+redb = "2.6"
+serde = { version = "1.0", features = ["derive"] }
+postcard = { version = "1.1", features = ["alloc"] }
+uuid = { version = "1.16", features = ["v7", "serde"] }
+base32 = "0.5"
+thiserror = "2.0"
+
+# Pure-Rust Media Pipeline
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+fast_image_resize = { version = "5.1", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
+kamadak-exif = "0.6"
+thumbhash = "0.1"
+
+# Pure-Rust Cross-Device Sync
+futures = "0.3"
+loro = "1.4"
+opendal = { version = "0.52", default-features = false, features = ["services-fs", "services-webdav", "services-s3"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
+
+# Desktop UI & Concurrency
+lru = "0.13"
+rayon = "1.10"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+slint = { version = "1.10", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software"] }
+slint-build = "1.10"
+
+# CLI & Testing
+clap = { version = "4.5", features = ["derive", "env"] }
+tempfile = "3.19"

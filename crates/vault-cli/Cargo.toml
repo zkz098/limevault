@@ -1,0 +1,15 @@
+[package]
+name = "vault-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+clap.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+vault-crypto = { path = "../vault-crypto" }
+vault-media = { path = "../vault-media" }
+vault-store = { path = "../vault-store" }
+vault-sync = { path = "../vault-sync" }

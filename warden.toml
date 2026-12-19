@@ -1,0 +1,91 @@
+# cargo-warden configuration for Private Vault
+
+[dag]
+roots = [
+    "crates/vault-cli/src",
+    "crates/vault-crypto/src",
+    "crates/vault-desktop/src",
+    "crates/vault-media/src",
+    "crates/vault-store/src",
+    "crates/vault-sync/src",
+]
+forbid_imports = []
+
+[dag.workspace]
+# Enforce strict layered architecture across workspace crates:
+# crypto -> store -> (media, sync) -> (cli, desktop)
+[[dag.workspace.layers]]
+name = "crypto"
+crates = ["vault-crypto"]
+allow = []
+
+[[dag.workspace.layers]]
+name = "store"
+crates = ["vault-store"]
+allow = ["crypto"]
+
+[[dag.workspace.layers]]
+name = "services"
+crates = ["vault-media", "vault-sync"]
+allow = ["crypto", "store"]
+
+[[dag.workspace.layers]]
+name = "apps"
+crates = ["vault-cli", "vault-desktop"]
+allow = ["crypto", "store", "services"]
+
+[ci_parity]
+workflow = ".github/workflows/ci.yml"
+test_patterns = ["cargo test", "nextest"]
+ignore_crates = []
+
+[slint_theme]
+ui_dir = "crates/vault-desktop/ui"
+out_file = "crates/vault-desktop/ui/theme.slint"
+unchanged_colors = ["ffffff", "000000"]
+respect_gitignore = true
+
+[hygiene]
+paths = ["crates"]
+ignore_tests = true
+forbid_unsafe = true
+forbid_expect = false
+forbid_println = false
+
+[manifest]
+check_features = true
+
+[complexity]
+max = 20
+paths = ["crates"]
+ignore_tests = true
+ignore = ["target"]
+respect_gitignore = true
+
+[file_length]
+max_lines = 600
+extensions = ["rs", "slint"]
+paths = ["crates"]
+ignore = ["target", "tests"]
+mode = "physical"
+respect_gitignore = true
+
+[check]
+fmt = true
+clippy = false
+doc = false
+parallel = true
+
+[gate]
+include_checks = true
+parallel = true
+
+[[gate.test_groups]]
+name = "core"
+packages = ["vault-crypto", "vault-store", "vault-media", "vault-sync"]
+features = []
+
+[[gate.test_groups]]
+name = "apps"
+packages = ["vault-cli", "vault-desktop"]
+features = []

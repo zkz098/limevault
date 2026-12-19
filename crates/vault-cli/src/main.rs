@@ -1,0 +1,359 @@
+mod remote;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::{Parser, Subcommand};
+use uuid::Uuid;
+use vault_crypto::{Argon2Params, RecoveryKey};
+use vault_store::Vault;
+use vault_sync::{SyncEngine, clone_from_remote, save_remote_config};
+
+use crate::remote::RemoteArgs;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "vault-cli",
+    about = "Private Vault CLI (pure-Rust crypto, encrypted redb, media pipeline & sync)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Initialize a new encrypted vault directory
+    Init {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+        #[arg(long, default_value_t = false)]
+        fast_kdf: bool,
+    },
+    /// Import a local file (auto-generates EXIF/ThumbHash/thumbnails for photos)
+    Import {
+        vault_dir: PathBuf,
+        source: PathBuf,
+        #[arg(long)]
+        virtual_path: Option<String>,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// List stored files in the vault
+    Ls {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Decrypt and export a file by UUID
+    Export {
+        vault_dir: PathBuf,
+        file_id: Uuid,
+        dest: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Delete a file by UUID and garbage-collect unreferenced chunks
+    Delete {
+        vault_dir: PathBuf,
+        file_id: Uuid,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Cryptographically verify all chunks and plaintext digests in the vault
+    Verify {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Change master password (using current password or recovery key)
+    Passwd {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: Option<String>,
+        #[arg(long)]
+        recovery_key: Option<String>,
+        #[arg(long)]
+        new_password: String,
+        #[arg(long, default_value_t = false)]
+        fast_kdf: bool,
+    },
+    /// Synchronize local vault with a zero-knowledge OpenDAL remote
+    Sync {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Bootstrap a new local device replica directly from a remote vault
+    CloneRemote {
+        dest_vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    match cli.command {
+        Command::Init {
+            vault_dir,
+            password,
+            fast_kdf,
+        } => cmd_init(&vault_dir, &password, fast_kdf),
+        Command::Import {
+            vault_dir,
+            source,
+            virtual_path,
+            password,
+        } => cmd_import(&vault_dir, &source, virtual_path.as_deref(), &password),
+        Command::Ls {
+            vault_dir,
+            password,
+        } => cmd_ls(&vault_dir, &password),
+        Command::Export {
+            vault_dir,
+            file_id,
+            dest,
+            password,
+        } => cmd_export(&vault_dir, file_id, &dest, &password),
+        Command::Delete {
+            vault_dir,
+            file_id,
+            password,
+        } => cmd_delete(&vault_dir, file_id, &password),
+        Command::Verify {
+            vault_dir,
+            password,
+        } => cmd_verify(&vault_dir, &password),
+        Command::Passwd {
+            vault_dir,
+            password,
+            recovery_key,
+            new_password,
+            fast_kdf,
+        } => cmd_passwd(
+            &vault_dir,
+            password.as_deref(),
+            recovery_key.as_deref(),
+            &new_password,
+            fast_kdf,
+        ),
+        Command::Sync {
+            vault_dir,
+            password,
+            remote,
+        } => cmd_sync(&vault_dir, &password, remote),
+        Command::CloneRemote {
+            dest_vault_dir,
+            password,
+            remote,
+        } => cmd_clone_remote(&dest_vault_dir, &password, remote),
+    }
+}
+
+fn cmd_init(
+    vault_dir: &PathBuf,
+    password: &str,
+    fast_kdf: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let params = if fast_kdf {
+        Argon2Params::fast_for_tests()
+    } else {
+        Argon2Params::default()
+    };
+    let (_vault, recovery) = Vault::init(vault_dir, password.as_bytes(), params)?;
+    println!("Initialized vault at {}", vault_dir.display());
+    println!("SAVE YOUR RECOVERY KEY (shown once):");
+    println!("  {}", recovery.to_display_string());
+    Ok(())
+}
+
+fn cmd_import(
+    vault_dir: &PathBuf,
+    source: &PathBuf,
+    virtual_path: Option<&str>,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    let rec = vault_media::import_media_file(&vault, source, virtual_path)?;
+    let media_info = rec
+        .media
+        .as_ref()
+        .map(|m| {
+            format!(
+                ", {}x{}, thumb={}",
+                m.width,
+                m.height,
+                m.thumbnail.is_some()
+            )
+        })
+        .unwrap_or_default();
+    println!(
+        "Imported {} -> {} (id={}, size={} B, chunks={}{})",
+        source.display(),
+        rec.virtual_path,
+        rec.uuid(),
+        rec.plain_size,
+        rec.chunks.len(),
+        media_info
+    );
+    Ok(())
+}
+
+fn cmd_ls(vault_dir: &PathBuf, password: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    let files = vault.list_files()?;
+    let stats = vault.stats()?;
+    println!(
+        "Vault files: {} | total plain size: {} B | unique chunks: {}",
+        stats.file_count, stats.total_plain_bytes, stats.unique_chunk_count
+    );
+    for f in files {
+        println!(
+            "  {}  {:>10} B  {:<24}  {}",
+            f.uuid(),
+            f.plain_size,
+            f.mime_type,
+            f.virtual_path
+        );
+    }
+    Ok(())
+}
+
+fn cmd_export(
+    vault_dir: &PathBuf,
+    file_id: Uuid,
+    dest: &PathBuf,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    let written = vault.export_file(file_id, dest)?;
+    println!(
+        "Exported {} -> {} ({} B, BLAKE3 verified)",
+        file_id,
+        dest.display(),
+        written
+    );
+    Ok(())
+}
+
+fn cmd_delete(
+    vault_dir: &PathBuf,
+    file_id: Uuid,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    if vault.delete_file(file_id)? {
+        println!("Deleted file {file_id}");
+    } else {
+        println!("File not found: {file_id}");
+    }
+    Ok(())
+}
+
+fn cmd_verify(vault_dir: &PathBuf, password: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    let report = vault.verify_all()?;
+    println!(
+        "Verified {} files ({} chunks): {}",
+        report.files_checked,
+        report.chunks_checked,
+        if report.is_ok() { "OK" } else { "FAILED" }
+    );
+    for fail in &report.failures {
+        eprintln!(
+            "  FAIL {} ({}): {}",
+            fail.file_id, fail.virtual_path, fail.reason
+        );
+    }
+    if !report.is_ok() {
+        return Err("vault integrity check failed".into());
+    }
+    Ok(())
+}
+
+fn cmd_passwd(
+    vault_dir: &PathBuf,
+    password: Option<&str>,
+    recovery_key: Option<&str>,
+    new_password: &str,
+    fast_kdf: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut vault = match (password, recovery_key) {
+        (Some(pw), _) => Vault::open_with_password(vault_dir, pw.as_bytes())?,
+        (None, Some(rk)) => {
+            let parsed = RecoveryKey::from_display_string(rk)?;
+            Vault::open_with_recovery_key(vault_dir, &parsed)?
+        }
+        (None, None) => return Err("provide either --password or --recovery-key".into()),
+    };
+    let params = if fast_kdf {
+        Argon2Params::fast_for_tests()
+    } else {
+        Argon2Params::default()
+    };
+    vault.change_password(new_password.as_bytes(), params)?;
+    println!("Password updated successfully (vault data was not re-encrypted).");
+    Ok(())
+}
+
+fn cmd_sync(
+    vault_dir: &PathBuf,
+    password: &str,
+    remote: RemoteArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = remote.into_remote_config()?;
+    let vault = Arc::new(Vault::open_with_password(vault_dir, password.as_bytes())?);
+    save_remote_config(&vault, &cfg)?;
+    let engine = SyncEngine::from_config(vault, &cfg)?;
+
+    let rt = tokio::runtime::Runtime::new()?;
+    let report = rt.block_on(engine.sync())?;
+    println!(
+        "Sync complete ({}): pushed_logs={}, pulled_logs={}, uploaded_chunks={}, downloaded_chunks={}, upserted_files={}, deleted_files={}",
+        cfg.display_summary(),
+        report.pushed_logs,
+        report.pulled_logs,
+        report.uploaded_chunks,
+        report.downloaded_chunks,
+        report.upserted_files,
+        report.deleted_files
+    );
+    Ok(())
+}
+
+fn cmd_clone_remote(
+    dest_vault_dir: &PathBuf,
+    password: &str,
+    remote: RemoteArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = remote.into_remote_config()?;
+    let rt = tokio::runtime::Runtime::new()?;
+    let (_vault, report) =
+        rt.block_on(clone_from_remote(dest_vault_dir, password.as_bytes(), &cfg))?;
+    println!(
+        "Cloned remote ({}) -> {}: pulled_logs={}, downloaded_chunks={}, upserted_files={}",
+        cfg.display_summary(),
+        dest_vault_dir.display(),
+        report.pulled_logs,
+        report.downloaded_chunks,
+        report.upserted_files
+    );
+    Ok(())
+}

@@ -1,0 +1,155 @@
+import { LineEdit } from "std-widgets.slint";
+import { ActionButton, FilterChip } from "components.slint";
+import { Theme } from "theme.slint";
+
+export component LockScreen inherits Rectangle {
+    in-out property <int> auth-mode: 0; // 0 = Unlock, 1 = Create, 2 = Recover
+    in-out property <string> vault-path: "";
+    in-out property <string> password-input: "";
+    in-out property <string> confirm-password-input: "";
+    in-out property <string> recovery-key-input: "";
+    in-out property <string> auth-error: "";
+    in property <bool> auth-busy: false;
+
+    callback browse-vault-dir();
+    callback submit-unlock();
+    callback submit-create();
+    callback submit-recover();
+
+    width: 100%;
+    height: 100%;
+    background: Theme.c09090b;
+
+    Rectangle {
+        width: 480px;
+        height: auth-card.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.c18181b;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.c27272a;
+
+        auth-card := VerticalLayout {
+            padding: 28px;
+            spacing: 14px;
+
+            Text {
+                text: "Private Vault";
+                color: Theme.cfafafa;
+                font-size: 26px;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Zero-Knowledge Encrypted Photo & File Safe";
+                color: Theme.ca1a1aa;
+                font-size: 13px;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: center;
+                FilterChip {
+                    label: "Unlock";
+                    active: root.auth-mode == 0;
+                    clicked => { root.auth-mode = 0; root.auth-error = ""; }
+                }
+                FilterChip {
+                    label: "Create New";
+                    active: root.auth-mode == 1;
+                    clicked => { root.auth-mode = 1; root.auth-error = ""; }
+                }
+                FilterChip {
+                    label: "Recovery Key";
+                    active: root.auth-mode == 2;
+                    clicked => { root.auth-mode = 2; root.auth-error = ""; }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Vault Directory"; color: Theme.cd4d4d8; font-size: 12px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.vault-path;
+                        placeholder-text: "/path/to/my-vault";
+                        enabled: !root.auth-busy;
+                    }
+                    ActionButton {
+                        label: "Browse...";
+                        enabled: !root.auth-busy;
+                        clicked => { root.browse-vault-dir(); }
+                    }
+                }
+            }
+
+            if root.auth-mode == 0 || root.auth-mode == 1 : VerticalLayout {
+                spacing: 6px;
+                Text { text: "Master Password"; color: Theme.cd4d4d8; font-size: 12px; }
+                LineEdit {
+                    input-type: password;
+                    text <=> root.password-input;
+                    placeholder-text: "Enter master password";
+                    enabled: !root.auth-busy;
+                    accepted => {
+                        if (root.auth-mode == 0) { root.submit-unlock(); }
+                        else { root.submit-create(); }
+                    }
+                }
+            }
+
+            if root.auth-mode == 1 : VerticalLayout {
+                spacing: 6px;
+                Text { text: "Confirm Master Password"; color: Theme.cd4d4d8; font-size: 12px; }
+                LineEdit {
+                    input-type: password;
+                    text <=> root.confirm-password-input;
+                    placeholder-text: "Re-enter master password";
+                    enabled: !root.auth-busy;
+                    accepted => { root.submit-create(); }
+                }
+            }
+
+            if root.auth-mode == 2 : VerticalLayout {
+                spacing: 6px;
+                Text { text: "Recovery Key (Base32)"; color: Theme.cd4d4d8; font-size: 12px; }
+                LineEdit {
+                    text <=> root.recovery-key-input;
+                    placeholder-text: "XXXX-XXXX-XXXX-...";
+                    enabled: !root.auth-busy;
+                    accepted => { root.submit-recover(); }
+                }
+            }
+
+            if root.auth-error != "" : Rectangle {
+                background: Theme.c450a0a;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.c991b1b;
+                HorizontalLayout {
+                    padding: 10px;
+                    Text { text: root.auth-error; color: Theme.cfca5a5; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+
+            ActionButton {
+                label: root.auth-busy
+                    ? "Deriving key (Argon2id)..."
+                    : (root.auth-mode == 0
+                        ? "Unlock Vault"
+                        : (root.auth-mode == 1 ? "Create Encrypted Vault" : "Unlock with Recovery Key"));
+                primary: true;
+                enabled: !root.auth-busy;
+                clicked => {
+                    if (root.auth-mode == 0) { root.submit-unlock(); }
+                    else if (root.auth-mode == 1) { root.submit-create(); }
+                    else { root.submit-recover(); }
+                }
+            }
+        }
+    }
+}

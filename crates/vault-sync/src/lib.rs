@@ -1,0 +1,180 @@
+//! Pure-Rust zero-knowledge cross-device sync engine for Private Vault.
+//!
+//! Combines Apache OpenDAL (Local/NAS FS, WebDAV, S3-compatible object storage) with
+//! Loro CRDT Append-Only encrypted metadata logs (`meta/logs/<device_id>/<seq>.enc`)
+//! and content-addressed immutable encrypted chunk transfer.
+
+pub mod config;
+pub mod crdt;
+pub mod crypto_log;
+pub mod engine;
+pub mod error;
+
+pub use config::{RemoteConfig, load_remote_config, save_remote_config};
+pub use engine::{SyncEngine, SyncReport, clone_from_remote};
+pub use error::SyncError;
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io::Read;
+    use std::sync::Arc;
+
+    use tempfile::tempdir;
+    use vault_crypto::Argon2Params;
+    use vault_store::Vault;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn multi_device_offline_concurrent_edits_converge_without_conflict() {
+        let tmp = tempdir().unwrap();
+        let remote_dir = tmp.path().join("remote-cloud");
+        let dev_a_dir = tmp.path().join("device-a");
+        let dev_b_dir = tmp.path().join("device-b");
+        let remote_cfg = RemoteConfig::Fs {
+            root: remote_dir.clone(),
+        };
+
+        // 1. Device A creates vault, imports File 1, and pushes to remote
+        let (vault_a, _) =
+            Vault::init(&dev_a_dir, b"sync-pass", Argon2Params::fast_for_tests()).unwrap();
+        let vault_a = Arc::new(vault_a);
+        let f1 = vault_a
+            .import_reader("/photos/one.jpg", "image/jpeg", &b"photo-one-bytes"[..])
+            .unwrap();
+
+        let engine_a = SyncEngine::from_config(Arc::clone(&vault_a), &remote_cfg).unwrap();
+        let rep_a1 = engine_a.sync().await.unwrap();
+        assert_eq!(rep_a1.pushed_logs, 1);
+        assert_eq!(rep_a1.uploaded_chunks, 1);
+
+        // 2. Device B clones from remote and receives File 1
+        let (vault_b, rep_b1) = clone_from_remote(&dev_b_dir, b"sync-pass", &remote_cfg)
+            .await
+            .unwrap();
+        assert_eq!(rep_b1.pulled_logs, 1);
+        assert_eq!(rep_b1.downloaded_chunks, 1);
+        assert_eq!(rep_b1.upserted_files, 1);
+        assert!(vault_b.verify_all().unwrap().is_ok());
+
+        let mut b_bytes = Vec::new();
+        vault_b
+            .open_stream(f1.uuid())
+            .unwrap()
+            .read_to_end(&mut b_bytes)
+            .unwrap();
+        assert_eq!(b_bytes, b"photo-one-bytes");
+
+        // 3. Offline concurrent changes:
+        //    - Device A adds File 2
+        //    - Device B deletes File 1 AND adds File 3
+        let f2 = vault_a
+            .import_reader("/photos/two.jpg", "image/jpeg", &b"photo-two-bytes"[..])
+            .unwrap();
+        assert!(vault_b.delete_file(f1.uuid()).unwrap());
+        let f3 = vault_b
+            .import_reader("/photos/three.jpg", "image/jpeg", &b"photo-three-bytes"[..])
+            .unwrap();
+
+        let engine_b = SyncEngine::from_config(Arc::clone(&vault_b), &remote_cfg).unwrap();
+
+        // Sync A -> Sync B -> Sync A
+        let _ = engine_a.sync().await.unwrap();
+        let rep_b2 = engine_b.sync().await.unwrap();
+        assert_eq!(rep_b2.pushed_logs, 1);
+        assert_eq!(rep_b2.pulled_logs, 1);
+
+        let rep_a2 = engine_a.sync().await.unwrap();
+        assert_eq!(rep_a2.pulled_logs, 1);
+        assert_eq!(rep_a2.upserted_files, 1); // received File 3
+        assert_eq!(rep_a2.deleted_files, 1); // File 1 deleted by B
+
+        // Both devices converge to exact same set {File 2, File 3} and pass verify_all()
+        let ids_a: Vec<_> = vault_a
+            .list_files()
+            .unwrap()
+            .iter()
+            .map(|r| r.uuid())
+            .collect();
+        let ids_b: Vec<_> = vault_b
+            .list_files()
+            .unwrap()
+            .iter()
+            .map(|r| r.uuid())
+            .collect();
+        assert_eq!(ids_a.len(), 2);
+        assert_eq!(ids_b.len(), 2);
+        assert!(ids_a.contains(&f2.uuid()) && ids_a.contains(&f3.uuid()));
+        assert!(ids_b.contains(&f2.uuid()) && ids_b.contains(&f3.uuid()));
+        assert!(!ids_a.contains(&f1.uuid()));
+        assert!(vault_a.verify_all().unwrap().is_ok());
+        assert!(vault_b.verify_all().unwrap().is_ok());
+
+        // Subsequent sync is a clean no-op
+        assert!(engine_a.sync().await.unwrap().is_noop());
+        assert!(engine_b.sync().await.unwrap().is_noop());
+    }
+
+    #[tokio::test]
+    async fn sync_rejects_mismatched_vault_and_tampered_remote_log() {
+        let tmp = tempdir().unwrap();
+        let remote_cfg = RemoteConfig::Fs {
+            root: tmp.path().join("remote"),
+        };
+
+        let (vault1, _) = Vault::init(
+            tmp.path().join("v1"),
+            b"pass",
+            Argon2Params::fast_for_tests(),
+        )
+        .unwrap();
+        let vault1 = Arc::new(vault1);
+        vault1
+            .import_reader("/secret.txt", "text/plain", &b"hello"[..])
+            .unwrap();
+        SyncEngine::from_config(Arc::clone(&vault1), &remote_cfg)
+            .unwrap()
+            .sync()
+            .await
+            .unwrap();
+
+        // A completely unrelated vault must be rejected by vault_id mismatch
+        let (vault_other, _) = Vault::init(
+            tmp.path().join("v_other"),
+            b"pass",
+            Argon2Params::fast_for_tests(),
+        )
+        .unwrap();
+        let err = SyncEngine::from_config(Arc::new(vault_other), &remote_cfg)
+            .unwrap()
+            .sync()
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SyncError::VaultMismatch));
+
+        // Tampering with a remote encrypted log must fail AEAD authentication on a peer
+        let logs_dir = tmp.path().join("remote/meta/logs");
+        let dev_dir = fs::read_dir(&logs_dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let log_file = fs::read_dir(&dev_dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut bytes = fs::read(&log_file).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0xff;
+        fs::write(&log_file, &bytes).unwrap();
+
+        let err = clone_from_remote(tmp.path().join("v_peer"), b"pass", &remote_cfg)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SyncError::Crypto(_)));
+    }
+}

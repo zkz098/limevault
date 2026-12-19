@@ -1,0 +1,348 @@
+mod auth_ui;
+mod cache;
+mod gallery_model;
+mod state;
+mod sync_ui;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+
+use slint::{ComponentHandle, Image, ModelRc};
+use uuid::Uuid;
+use vault_media::import_media_file;
+use vault_store::Vault;
+
+use crate::{
+    auth_ui::wire_auth_callbacks,
+    cache::RgbaCache,
+    gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
+    state::{AppState, register_app_state, trigger_refresh_on_ui},
+    sync_ui::wire_sync_callbacks,
+};
+
+slint::include_modules!();
+
+/// Default total decoded RGBA cache budget (256 MiB across thumbnails + previews).
+const IMAGE_CACHE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
+
+fn main() -> Result<(), slint::PlatformError> {
+    let ui = MainWindow::new()?;
+    if let Some(arg_path) = std::env::args().nth(1) {
+        ui.set_vault_path(arg_path.into());
+    }
+
+    let vault_slot: Arc<Mutex<Option<Arc<Vault>>>> = Arc::new(Mutex::new(None));
+    let cache = Arc::new(RgbaCache::new(IMAGE_CACHE_BUDGET_BYTES));
+    let generation = Arc::new(AtomicU64::new(0));
+    let gallery_model = GalleryRowModel::new(
+        Arc::clone(&cache),
+        Arc::clone(&vault_slot),
+        Arc::clone(&generation),
+    );
+    register_active_gallery_model(&gallery_model);
+    ui.set_gallery_rows(ModelRc::from(gallery_model.clone()));
+
+    let state = Rc::new(AppState {
+        vault: Arc::clone(&vault_slot),
+        all_records: RefCell::new(Vec::new()),
+        cache,
+        gallery_model,
+        generation,
+        lightbox_request_id: Arc::new(AtomicU64::new(0)),
+    });
+    register_app_state(&state);
+
+    wire_auth_callbacks(&ui, Arc::clone(&vault_slot));
+    wire_sync_callbacks(&ui, vault_slot);
+    wire_gallery_callbacks(&ui, Rc::clone(&state));
+    wire_lightbox_callbacks(&ui, state);
+
+    ui.run()
+}
+
+fn wire_gallery_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_filter_changed(move |query, filter| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state_ref.apply_filter(&ui, &query, filter);
+            }
+        });
+    }
+
+    {
+        let state_ref = Rc::clone(&state);
+        ui.on_viewport_width_changed(move |width_px| {
+            let usable = (width_px - 32.0).max(208.0);
+            let cols = ((usable + 12.0) / (196.0 + 12.0)).floor() as usize;
+            state_ref.gallery_model.set_columns(cols.max(1));
+        });
+    }
+
+    wire_import_callback(ui, Arc::clone(&state.vault));
+    wire_verify_callback(ui, Arc::clone(&state.vault));
+    wire_lock_callback(ui, state);
+}
+
+fn wire_import_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
+    let ui_weak = ui.as_weak();
+    ui.on_import_files(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(vault) = vault_slot.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+        let Some(paths) = rfd::FileDialog::new()
+            .set_title("Import Files into Private Vault")
+            .pick_files()
+        else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+
+        let total = paths.len();
+        ui.set_busy(true);
+        ui.set_status_text(format!("Encrypting & importing 0/{total} files...").into());
+        let ui_weak_inner = ui.as_weak();
+
+        rayon::spawn(move || {
+            let mut ok_count = 0usize;
+            let mut err_count = 0usize;
+            for (i, path) in paths.into_iter().enumerate() {
+                match import_media_file(&vault, &path, None) {
+                    Ok(_) => ok_count += 1,
+                    Err(_) => err_count += 1,
+                }
+                let done = i + 1;
+                let ui_prog = ui_weak_inner.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_prog.upgrade() {
+                        ui.set_status_text(
+                            format!("Encrypting & importing {done}/{total} files...").into(),
+                        );
+                    }
+                });
+            }
+
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak_inner.upgrade() {
+                    ui.set_busy(false);
+                    ui.set_status_text(
+                        format!("Imported {ok_count} files ({err_count} failed)").into(),
+                    );
+                    trigger_refresh_on_ui(&ui);
+                }
+            });
+        });
+    });
+}
+
+fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
+    let ui_weak = ui.as_weak();
+    ui.on_verify_vault(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let Some(vault) = vault_slot.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+        ui.set_busy(true);
+        ui.set_status_text("Verifying all encrypted chunks & BLAKE3 digests...".into());
+        let ui_weak_inner = ui.as_weak();
+
+        rayon::spawn(move || {
+            let res = vault.verify_all();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = ui_weak_inner.upgrade() else {
+                    return;
+                };
+                ui.set_busy(false);
+                match res {
+                    Ok(report) if report.is_ok() => ui.set_status_text(
+                        format!(
+                            "Integrity OK: {} files ({} encrypted chunks verified)",
+                            report.files_checked, report.chunks_checked
+                        )
+                        .into(),
+                    ),
+                    Ok(report) => ui.set_status_text(
+                        format!(
+                            "Integrity FAILED: {} corrupted file(s) out of {}",
+                            report.failures.len(),
+                            report.files_checked
+                        )
+                        .into(),
+                    ),
+                    Err(e) => ui.set_status_text(format!("Verification error: {e}").into()),
+                }
+            });
+        });
+    });
+}
+
+fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>) {
+    let ui_weak = ui.as_weak();
+    ui.on_lock_vault(move || {
+        state.generation.fetch_add(1, Ordering::SeqCst);
+        state.lightbox_request_id.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = state.vault.lock() {
+            *guard = None;
+        }
+        state.cache.clear();
+        state.all_records.borrow_mut().clear();
+        state.gallery_model.set_records(Vec::new());
+
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_sync_modal_open(false);
+            ui.set_lightbox_open(false);
+            ui.set_lightbox_image(Image::default());
+            ui.set_total_filtered_items(0);
+            ui.set_stats_summary("".into());
+            ui.set_status_text("Vault locked — keys zeroized from memory".into());
+            ui.set_is_unlocked(false);
+        }
+    });
+}
+
+fn wire_lightbox_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_open_item(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state_ref.open_lightbox(&ui, idx, false);
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_close_lightbox(move || {
+            state_ref.lightbox_request_id.fetch_add(1, Ordering::SeqCst);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_lightbox_open(false);
+                ui.set_lightbox_image(Image::default());
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_lightbox_prev(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let cur = ui.get_lightbox_index();
+                if cur > 0 {
+                    state_ref.open_lightbox(&ui, cur - 1, false);
+                }
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_lightbox_next(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let cur = ui.get_lightbox_index();
+                let len = state_ref.gallery_model.len() as i32;
+                if cur >= 0 && cur + 1 < len {
+                    state_ref.open_lightbox(&ui, cur + 1, false);
+                }
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let state_ref = Rc::clone(&state);
+        ui.on_lightbox_load_original(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let cur = ui.get_lightbox_index();
+                state_ref.open_lightbox(&ui, cur, true);
+            }
+        });
+    }
+
+    wire_lightbox_export(ui, Rc::clone(&state));
+    wire_lightbox_delete(ui, state);
+}
+
+fn wire_lightbox_export(ui: &MainWindow, state: Rc<AppState>) {
+    let ui_weak = ui.as_weak();
+    ui.on_lightbox_export(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let cur = ui.get_lightbox_index();
+        if cur < 0 {
+            return;
+        }
+        let Some(rec) = state.gallery_model.record_at(cur as usize) else {
+            return;
+        };
+        let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+        let Some(dest) = rfd::FileDialog::new()
+            .set_title("Export Decrypted File")
+            .set_file_name(&rec.name)
+            .save_file()
+        else {
+            return;
+        };
+
+        let file_id: Uuid = rec.uuid();
+        let ui_weak_inner = ui.as_weak();
+        ui.set_status_text(format!("Decrypting and exporting {}...", rec.name).into());
+
+        rayon::spawn(move || {
+            let res = vault.export_file(file_id, &dest);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak_inner.upgrade() {
+                    match res {
+                        Ok(n) => ui.set_status_text(
+                            format!(
+                                "Exported {} ({}, BLAKE3 verified)",
+                                dest.display(),
+                                format_bytes(n)
+                            )
+                            .into(),
+                        ),
+                        Err(e) => ui.set_status_text(format!("Export failed: {e}").into()),
+                    }
+                }
+            });
+        });
+    });
+}
+
+fn wire_lightbox_delete(ui: &MainWindow, state: Rc<AppState>) {
+    let ui_weak = ui.as_weak();
+    ui.on_lightbox_delete(move || {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let cur = ui.get_lightbox_index();
+        if cur < 0 {
+            return;
+        }
+        let Some(rec) = state.gallery_model.record_at(cur as usize) else {
+            return;
+        };
+        let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+
+        match vault.delete_file(rec.uuid()) {
+            Ok(_) => {
+                ui.set_lightbox_open(false);
+                ui.set_lightbox_image(Image::default());
+                ui.set_status_text(format!("Deleted {} and freed chunks", rec.name).into());
+                state.refresh_from_vault(&ui);
+            }
+            Err(e) => ui.set_status_text(format!("Delete failed: {e}").into()),
+        }
+    });
+}

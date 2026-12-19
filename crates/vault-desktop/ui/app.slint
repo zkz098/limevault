@@ -1,0 +1,408 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { ActionButton, FilterChip, GalleryItem, GalleryRow } from "components.slint";
+import { LightboxOverlay } from "lightbox.slint";
+import { LockScreen } from "lock_screen.slint";
+import { SyncModal } from "sync_modal.slint";
+import { Theme } from "theme.slint";
+
+export { GalleryItem, GalleryRow }
+
+export component MainWindow inherits Window {
+    title: "Private Vault — Encrypted Photo & File Safe";
+    min-width: 960px;
+    min-height: 640px;
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    background: Theme.c09090b;
+
+    // Auth / Lock Screen state
+    in-out property <bool> is-unlocked: false;
+    in-out property <int> auth-mode: 0;
+    in-out property <string> vault-path: "";
+    in-out property <string> password-input: "";
+    in-out property <string> confirm-password-input: "";
+    in-out property <string> recovery-key-input: "";
+    in-out property <string> auth-error: "";
+    in-out property <bool> auth-busy: false;
+    in-out property <string> created-recovery-key: "";
+
+    // Gallery state
+    in-out property <string> stats-summary: "";
+    in-out property <string> status-text: "Ready";
+    in-out property <bool> busy: false;
+    in-out property <string> search-query: "";
+    in-out property <int> media-filter: 0;
+    in-out property <[GalleryRow]> gallery-rows: [];
+    in-out property <int> total-filtered-items: 0;
+
+    // Sync modal state
+    in-out property <bool> sync-modal-open: false;
+    in-out property <int> sync-backend-mode: 0;
+    in-out property <string> sync-fs-root: "";
+    in-out property <string> sync-webdav-endpoint: "";
+    in-out property <string> sync-webdav-user: "";
+    in-out property <string> sync-webdav-password: "";
+    in-out property <string> sync-s3-endpoint: "";
+    in-out property <string> sync-s3-region: "auto";
+    in-out property <string> sync-s3-bucket: "";
+    in-out property <string> sync-s3-access-key: "";
+    in-out property <string> sync-s3-secret-key: "";
+    in-out property <string> sync-remote-root: "/";
+    in-out property <string> sync-error: "";
+
+    // Lightbox state
+    in-out property <bool> lightbox-open: false;
+    in-out property <int> lightbox-index: -1;
+    in-out property <string> lightbox-title: "";
+    in-out property <string> lightbox-meta: "";
+    in-out property <image> lightbox-image;
+    in-out property <bool> lightbox-loading: false;
+    in-out property <bool> lightbox-is-original: false;
+    in-out property <bool> lightbox-is-image: true;
+    in-out property <float> lightbox-zoom: 1.0;
+
+    // Auth callbacks
+    callback browse-vault-dir();
+    callback submit-unlock();
+    callback submit-create();
+    callback submit-recover();
+    callback dismiss-recovery-modal();
+
+    // Gallery & Sync callbacks
+    callback import-files();
+    callback open-sync-modal();
+    callback browse-sync-fs-root();
+    callback submit-sync();
+    callback verify-vault();
+    callback lock-vault();
+    callback filter-changed(string, int);
+    callback viewport-width-changed(float);
+    callback open-item(int);
+
+    // Lightbox callbacks
+    callback close-lightbox();
+    callback lightbox-prev();
+    callback lightbox-next();
+    callback lightbox-load-original();
+    callback lightbox-export();
+    callback lightbox-delete();
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if (root.lightbox-open) {
+                if (event.text == Key.Escape) { root.close-lightbox(); return accept; }
+                if (event.text == Key.LeftArrow) { root.lightbox-prev(); return accept; }
+                if (event.text == Key.RightArrow) { root.lightbox-next(); return accept; }
+                if (event.text == "+" || event.text == "=") {
+                    root.lightbox-zoom = Math.min(4.0, root.lightbox-zoom + 0.25);
+                    return accept;
+                }
+                if (event.text == "-") {
+                    root.lightbox-zoom = Math.max(0.5, root.lightbox-zoom - 0.25);
+                    return accept;
+                }
+                if (event.text == "0") {
+                    root.lightbox-zoom = 1.0;
+                    return accept;
+                }
+            }
+            reject
+        }
+
+        if !root.is-unlocked : LockScreen {
+            auth-mode <=> root.auth-mode;
+            vault-path <=> root.vault-path;
+            password-input <=> root.password-input;
+            confirm-password-input <=> root.confirm-password-input;
+            recovery-key-input <=> root.recovery-key-input;
+            auth-error <=> root.auth-error;
+            auth-busy: root.auth-busy;
+            browse-vault-dir => { root.browse-vault-dir(); }
+            submit-unlock => { root.submit-unlock(); }
+            submit-create => { root.submit-create(); }
+            submit-recover => { root.submit-recover(); }
+        }
+
+        if root.is-unlocked : VerticalLayout {
+            width: 100%;
+            height: 100%;
+
+            Rectangle {
+                height: 58px;
+                background: Theme.c18181b;
+                border-width: 1px;
+                border-color: Theme.c27272a;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+
+                        Text {
+                            text: "Private Vault";
+                            color: Theme.cfafafa;
+                            font-size: 16px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        LineEdit {
+                            width: 200px;
+                            placeholder-text: "Search files...";
+                            text <=> root.search-query;
+                            edited(txt) => { root.filter-changed(txt, root.media-filter); }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: center;
+                            FilterChip {
+                                label: "All";
+                                active: root.media-filter == 0;
+                                clicked => { root.media-filter = 0; root.filter-changed(root.search-query, 0); }
+                            }
+                            FilterChip {
+                                label: "Photos";
+                                active: root.media-filter == 1;
+                                clicked => { root.media-filter = 1; root.filter-changed(root.search-query, 1); }
+                            }
+                            FilterChip {
+                                label: "Videos";
+                                active: root.media-filter == 2;
+                                clicked => { root.media-filter = 2; root.filter-changed(root.search-query, 2); }
+                            }
+                            FilterChip {
+                                label: "Other";
+                                active: root.media-filter == 3;
+                                clicked => { root.media-filter = 3; root.filter-changed(root.search-query, 3); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+
+                        ActionButton { label: "+ Import"; primary: true; enabled: !root.busy; clicked => { root.import-files(); } }
+                        ActionButton { label: "Sync"; enabled: !root.busy; clicked => { root.open-sync-modal(); } }
+                        ActionButton { label: "Verify"; enabled: !root.busy; clicked => { root.verify-vault(); } }
+                        ActionButton { label: "Lock"; danger: true; clicked => { root.lock-vault(); } }
+                    }
+                }
+            }
+
+            gallery-area := Rectangle {
+                vertical-stretch: 1;
+                background: Theme.c09090b;
+
+                changed width => { root.viewport-width-changed(self.width / 1px); }
+
+                if root.total-filtered-items == 0 : VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Text { text: "No encrypted files to display"; color: Theme.ca1a1aa; font-size: 16px; horizontal-alignment: center; }
+                    Text { text: "Click '+ Import' to encrypt photos/files or 'Sync' to pull from a remote vault."; color: Theme.c71717a; font-size: 13px; horizontal-alignment: center; }
+                }
+
+                if root.total-filtered-items > 0 : ListView {
+                    width: 100%;
+                    height: 100%;
+
+                    for row in root.gallery-rows : Rectangle {
+                        height: 238px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 12px;
+                            alignment: start;
+
+                            for item in row.items : Rectangle {
+                                width: 196px;
+                                height: 222px;
+                                border-radius: 10px;
+                                background: tile-touch.has-hover ? Theme.c27272a : Theme.c18181b;
+                                border-width: 1px;
+                                border-color: tile-touch.has-hover ? Theme.c3b82f6 : Theme.c27272a;
+                                clip: true;
+
+                                VerticalLayout {
+                                    padding: 0px;
+                                    spacing: 0px;
+
+                                    Rectangle {
+                                        height: 168px;
+                                        background: Theme.c111113;
+                                        clip: true;
+
+                                        if item.is-image : Image {
+                                            width: 100%;
+                                            height: 100%;
+                                            source: item.thumbnail;
+                                            image-fit: cover;
+                                        }
+
+                                        if !item.is-image : VerticalLayout {
+                                            alignment: center;
+                                            Text {
+                                                text: item.is-video ? "VIDEO" : "FILE";
+                                                color: item.is-video ? Theme.c60a5fa : Theme.ca1a1aa;
+                                                font-size: 18px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+
+                                        if item.is-image && !item.thumb-loaded : Rectangle {
+                                            x: 8px;
+                                            y: 8px;
+                                            width: 56px;
+                                            height: 18px;
+                                            border-radius: 4px;
+                                            background: Theme.c00000099;
+                                            Text {
+                                                text: "Decrypting";
+                                                color: Theme.ce4e4e7;
+                                                font-size: 9px;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        padding-top: 6px;
+                                        padding-bottom: 6px;
+                                        spacing: 2px;
+
+                                        Text { text: item.name; color: Theme.cf4f4f5; font-size: 12px; font-weight: 500; overflow: elide; }
+                                        Text { text: item.meta-label; color: Theme.ca1a1aa; font-size: 10px; overflow: elide; }
+                                    }
+                                }
+
+                                tile-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-item(item.index); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 28px;
+                background: Theme.c18181b;
+                border-width: 1px;
+                border-color: Theme.c27272a;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    alignment: space-between;
+
+                    Text { text: root.status-text; color: Theme.ca1a1aa; font-size: 11px; vertical-alignment: center; }
+                    Text { text: root.stats-summary; color: Theme.c71717a; font-size: 11px; vertical-alignment: center; }
+                }
+            }
+        }
+
+        if root.created-recovery-key != "" : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.c000000cc;
+
+            TouchArea { }
+
+            Rectangle {
+                width: 560px;
+                height: rec-box.preferred-height;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.c18181b;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.cf59e0b;
+
+                rec-box := VerticalLayout {
+                    padding: 24px;
+                    spacing: 14px;
+
+                    Text { text: "Save Your Recovery Key"; color: Theme.cfbbf24; font-size: 18px; font-weight: 700; }
+                    Text {
+                        text: "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password.";
+                        color: Theme.cd4d4d8;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        background: Theme.c09090b;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Theme.c3f3f46;
+                        HorizontalLayout {
+                            padding: 12px;
+                            LineEdit { text: root.created-recovery-key; read-only: true; horizontal-stretch: 1; }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        ActionButton {
+                            label: "I Have Saved It Safely";
+                            primary: true;
+                            clicked => { root.dismiss-recovery-modal(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.sync-modal-open : SyncModal {
+            backend-mode <=> root.sync-backend-mode;
+            fs-root <=> root.sync-fs-root;
+            webdav-endpoint <=> root.sync-webdav-endpoint;
+            webdav-user <=> root.sync-webdav-user;
+            webdav-password <=> root.sync-webdav-password;
+            s3-endpoint <=> root.sync-s3-endpoint;
+            s3-region <=> root.sync-s3-region;
+            s3-bucket <=> root.sync-s3-bucket;
+            s3-access-key <=> root.sync-s3-access-key;
+            s3-secret-key <=> root.sync-s3-secret-key;
+            remote-root <=> root.sync-remote-root;
+            busy: root.busy;
+            error-text: root.sync-error;
+            browse-fs-root => { root.browse-sync-fs-root(); }
+            run-sync => { root.submit-sync(); }
+            close => { root.sync-modal-open = false; root.sync-error = ""; }
+        }
+
+        if root.lightbox-open : LightboxOverlay {
+            title-text: root.lightbox-title;
+            meta-text: root.lightbox-meta;
+            preview-image: root.lightbox-image;
+            loading: root.lightbox-loading;
+            is-original: root.lightbox-is-original;
+            is-image: root.lightbox-is-image;
+            zoom <=> root.lightbox-zoom;
+            close => { root.close-lightbox(); }
+            prev => { root.lightbox-prev(); }
+            next => { root.lightbox-next(); }
+            load-original => { root.lightbox-load-original(); }
+            export-file => { root.lightbox-export(); }
+            delete-file => { root.lightbox-delete(); }
+        }
+    }
+}
