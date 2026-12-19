@@ -10,20 +10,74 @@ msgstr ""
 msgid "+ tag (Enter)"
 msgstr "+ 標籤 (Enter)"
 
+msgid "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
+msgstr "基於純 Rust + Slint 建構的零知識加密相片、影片與私密檔案保管庫。"
+
+msgid "About"
+msgstr "關於"
+
+msgid "Accent Color"
+msgstr "強調色"
+
 msgid "Access Key ID"
 msgstr "Access Key ID"
 
-msgid "Added {} file(s) to album"
-msgstr "已將 {} 個檔案加入相簿"
+msgid "Acrylic"
+msgstr "壓克力"
+
+msgid "Add Files"
+msgstr "新增檔案"
+
+msgid "Add Folders"
+msgstr "新增資料夾"
+
+msgid "Add multiple files or whole directories to encrypt and import them in one batch."
+msgstr "新增一個或多個檔案、整個資料夾，一次性加密並批次匯入保險庫。"
 
 msgid "Added tag '#{}' to {} file(s)"
 msgstr "已加入標籤 '#{}' 至 {} 個檔案"
+
+msgid "Added {} file(s) to album"
+msgstr "已將 {} 個檔案加入相簿"
 
 msgid "All Files"
 msgstr "全部檔案"
 
 msgid "Already up to date ({})"
 msgstr "已是最新 ({})"
+
+msgid "Amber"
+msgstr "琥珀橘"
+
+msgid "Appearance"
+msgstr "外觀"
+
+msgid "Assign to Album"
+msgstr "歸入指定相簿"
+
+msgid "Audio Accompaniment Engine"
+msgstr "音訊伴音引擎"
+
+msgid "Auto Album by Folder"
+msgstr "按資料夾自動建相簿"
+
+msgid "Backdrop Blur Preset"
+msgstr "背景毛玻璃預設"
+
+msgid "Batch Import"
+msgstr "批次匯入"
+
+msgid "Batch Tags (comma-separated)"
+msgstr "批次標籤（逗號分隔）"
+
+msgid "Batch import cancelled: {} imported, {} skipped, {} failed"
+msgstr "批次匯入已取消：成功 {} 個，跳過 {} 個，失敗 {} 個"
+
+msgid "Batch import done: {} imported, {} skipped, {} failed"
+msgstr "批次匯入完成：成功 {} 個，跳過 {} 個，失敗 {} 個"
+
+msgid "Batch import done: {} imported, {} skipped, {} failed ({} album(s) created)"
+msgstr "批次匯入完成：成功 {} 個，跳過 {} 個，失敗 {} 個（新建 {} 個相簿）"
 
 msgid "Batch tag..."
 msgstr "批次標記..."
@@ -37,8 +91,23 @@ msgstr "儲存貯體名稱"
 msgid "Cancel"
 msgstr "取消"
 
+msgid "Cancel Import"
+msgstr "取消匯入"
+
+msgid "Change Master Password"
+msgstr "變更主密碼"
+
+msgid "Check content digest before encrypting to avoid duplicate copies."
+msgstr "加密前校驗檔案 BLAKE3 摘要，自動跳過保險庫中已存在的相同檔案。"
+
+msgid "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
+msgstr "密碼套件：Argon2id + XChaCha20-Poly1305（256 KiB 分塊 AEAD）"
+
 msgid "Clear"
 msgstr "清除"
+
+msgid "Clear RAM Cache"
+msgstr "清除記憶體快取"
 
 msgid "Click Export to decrypt and save a BLAKE3-verified copy."
 msgstr "點擊「匯出」可在本地解密並儲存經 BLAKE3 驗證的副本。"
@@ -49,8 +118,14 @@ msgstr "點擊「匯入」加密相片或影片，或點擊「同步」從遠端
 msgid "Close"
 msgstr "關閉"
 
+msgid "Color Mode"
+msgstr "主題模式"
+
 msgid "Confirm Master Password"
 msgstr "確認主密碼"
+
+msgid "Confirm new master password"
+msgstr "請再次輸入新主密碼"
 
 msgid "Create Encrypted Vault"
 msgstr "建立加密保管庫"
@@ -67,8 +142,20 @@ msgstr "已建立虛擬相簿「{}」"
 msgid "Cross-Device Encrypted Sync"
 msgstr "跨裝置加密同步"
 
+msgid "Current RAM Cache Usage: {}"
+msgstr "目前記憶體快取使用量：{}"
+
+msgid "Current master password"
+msgstr "請輸入目前主密碼"
+
 msgid "Dark"
 msgstr "深色"
+
+msgid "Decoded Image RAM Cache"
+msgstr "解碼影像記憶體快取"
+
+msgid "Decoded RAM cache cleared"
+msgstr "已清除解碼影像記憶體快取"
 
 msgid "Decrypting"
 msgstr "解密中"
@@ -78,6 +165,9 @@ msgstr "正在解密並匯出 {}..."
 
 msgid "Decrypting in RAM..."
 msgstr "正在記憶體中解密..."
+
+msgid "Default"
+msgstr "預設"
 
 msgid "Delete"
 msgstr "刪除"
@@ -97,14 +187,29 @@ msgstr "已刪除 {} 並回收空閒區塊"
 msgid "Deriving key (Argon2id)..."
 msgstr "正在衍生金鑰 (Argon2id)..."
 
+msgid "Disable spring transitions and hover animations across all views."
+msgstr "關閉所有彈窗彈簧動效與卡片懸停過渡動畫。"
+
+msgid "Done"
+msgstr "完成"
+
 msgid "Encrypted Document / Binary File"
 msgstr "加密文件 / 二進位檔案"
 
 msgid "Encrypted Edition"
 msgstr "零知識加密版"
 
+msgid "Encrypted Video Streaming"
+msgstr "加密影片串流播放"
+
 msgid "Encrypting & importing {}/{} files..."
 msgstr "正在加密並匯入 {}/{} 個檔案..."
+
+msgid "Encrypting & indexing in background..."
+msgstr "正在背景加密並寫入索引..."
+
+msgid "Encrypting: {}"
+msgstr "正在加密：{}"
 
 msgid "Endpoint URL (optional for AWS S3)"
 msgstr "服務端點 URL（AWS S3 可留空）"
@@ -133,11 +238,20 @@ msgstr "解碼圖片失敗: {}"
 msgid "Failed to read vault index: {}"
 msgstr "讀取保管庫索引失敗: {}"
 
+msgid "Failed: {}"
+msgstr "失敗：{}"
+
+msgid "Fallback ffplay (Loopback Stream)"
+msgstr "回退 ffplay（本地迴環串流）"
+
 msgid "Favorites"
 msgstr "我的最愛"
 
 msgid "File"
 msgstr "檔案"
+
+msgid "Files & Folders"
+msgstr "待匯入檔案與資料夾"
 
 msgid "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
 msgstr "所有檔案區塊與 CRDT 中繼資料日誌皆在本地經 AEAD 加密後才上傳；同步憑證僅存於本地加密資料庫中。"
@@ -145,17 +259,35 @@ msgstr "所有檔案區塊與 CRDT 中繼資料日誌皆在本地經 AEAD 加密
 msgid "Folder / NAS"
 msgstr "資料夾 / NAS"
 
+msgid "Folder · {} file(s) · {}"
+msgstr "資料夾 · {} 個檔案 · {}"
+
+msgid "Follow System"
+msgstr "跟隨系統"
+
+msgid "Frosted"
+msgstr "磨砂玻璃"
+
 msgid "I Have Saved It Safely"
 msgstr "我已妥善保存"
+
+msgid "Ignore non-media documents, hidden files, and OS temp files."
+msgstr "自動忽略非媒體文件、隱藏檔案以及系統暫存檔。"
 
 msgid "Import"
 msgstr "匯入"
 
-msgid "Import Files into Private Vault"
-msgstr "匯入檔案至私密保管庫"
+msgid "Import Options"
+msgstr "匯入選項"
 
-msgid "Imported {} files ({} failed)"
-msgstr "已匯入 {} 個檔案（{} 個失敗）"
+msgid "Imported folders will automatically create or reuse matching virtual albums."
+msgstr "匯入的每個資料夾及其子目錄將自動建立或複用同名虛擬相簿。"
+
+msgid "Imported: {}"
+msgstr "已匯入：{}"
+
+msgid "Include nested subdirectories when folders are added."
+msgstr "新增資料夾時遞迴掃描其下所有巢狀子目錄。"
 
 msgid "Integrity FAILED: {} corrupted file(s) out of {}"
 msgstr "完整性驗證失敗：{} 個檔案損毀（共 {} 個）"
@@ -172,6 +304,12 @@ msgstr "媒體庫"
 msgid "Light"
 msgstr "淺色"
 
+msgid "Lime"
+msgstr "青檸綠"
+
+msgid "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
+msgstr "本地索引：純 Rust redb（4 KiB 頁級 AEAD 整庫加密）"
+
 msgid "Lock"
 msgstr "鎖定"
 
@@ -181,17 +319,50 @@ msgstr "主密碼"
 msgid "Master password should be at least 8 characters."
 msgstr "主密碼長度至少需 8 個字元。"
 
+msgid "Master password updated without re-encrypting vault files."
+msgstr "主密碼已更新（無須重新加密保管庫檔案）。"
+
+msgid "Media & Cache"
+msgstr "媒體與快取"
+
+msgid "Media files only (photos & videos)"
+msgstr "僅匯入媒體檔案（圖片與影片）"
+
+msgid "Memory Budget (Cleared Immediately on Vault Lock)"
+msgstr "記憶體預算（鎖定保管庫時立即清零）"
+
+msgid "Monochrome"
+msgstr "極簡黑白"
+
+msgid "Native cpal (Audio Master Clock)"
+msgstr "原生 cpal（音訊主時鐘同步）"
+
 msgid "New album..."
 msgstr "新建相簿..."
 
 msgid "New encrypted vault created"
 msgstr "已建立新的加密保管庫"
 
+msgid "New master password (at least 8 characters)"
+msgstr "請輸入新主密碼（至少 8 個字元）"
+
+msgid "No Album"
+msgstr "不歸入相簿"
+
 msgid "No encrypted files in this view"
 msgstr "目前檢視下暫無加密檔案"
 
+msgid "No files or folders queued yet"
+msgstr "尚未新增待匯入檔案或資料夾"
+
 msgid "No tags yet"
 msgstr "尚無標籤"
+
+msgid "Or enter a new album name..."
+msgstr "或輸入新相簿名稱..."
+
+msgid "Organization"
+msgstr "整理與歸類"
 
 msgid "Original"
 msgstr "檢視原圖"
@@ -201,6 +372,9 @@ msgstr "其他檔案"
 
 msgid "Password"
 msgstr "密碼"
+
+msgid "Password update failed: {}"
+msgstr "變更主密碼失敗：{}"
 
 msgid "Passwords do not match."
 msgstr "兩次輸入的密碼不相符。"
@@ -214,11 +388,17 @@ msgstr "相片"
 msgid "Play"
 msgstr "播放"
 
+msgid "Playback Decode Max Resolution"
+msgstr "影片播放最大解碼解析度"
+
 msgid "Please enter both vault directory and master password."
 msgstr "請輸入保管庫目錄與主密碼。"
 
 msgid "Please enter both vault directory and recovery key."
 msgstr "請輸入保管庫目錄與復原金鑰。"
+
+msgid "Please enter your current master password."
+msgstr "請輸入目前主密碼。"
 
 msgid "Please select a directory for the new vault."
 msgstr "請選擇新保管庫的存放目錄。"
@@ -232,11 +412,20 @@ msgstr "私密保管庫"
 msgid "Private Vault — Encrypted Photo & File Safe"
 msgstr "私密保管庫 — 零知識加密相簿與檔案保險箱"
 
+msgid "Quick Unlock with Windows Hello"
+msgstr "使用 Windows Hello 快速解鎖"
+
 msgid "Re-enter master password"
 msgstr "請再次輸入主密碼"
 
+msgid "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
+msgstr "僅使用新的 Argon2id 鹽值重新封裝庫主金鑰，無須重新加密既有檔案。"
+
 msgid "Ready"
 msgstr "就緒"
+
+msgid "Recent Vaults"
+msgstr "最近開啟的保管庫"
 
 msgid "Recovery Key"
 msgstr "復原金鑰"
@@ -246,6 +435,9 @@ msgstr "復原金鑰 (Base32)"
 
 msgid "Recovery unlock failed: {}"
 msgstr "使用復原金鑰解鎖失敗: {}"
+
+msgid "Reduced Motion"
+msgstr "減少動態效果"
 
 msgid "Region"
 msgstr "區域"
@@ -265,11 +457,23 @@ msgstr "儲存並立即同步"
 msgid "Save Your Recovery Key"
 msgstr "請妥善保存您的復原金鑰"
 
+msgid "Scan subfolders recursively"
+msgstr "遞迴掃描子資料夾"
+
 msgid "Search files..."
 msgstr "搜尋檔案..."
 
 msgid "Secret Access Key"
 msgstr "Secret Access Key"
+
+msgid "Security"
+msgstr "安全性"
+
+msgid "Select Files for Batch Import"
+msgstr "選擇要批次匯入的檔案"
+
+msgid "Select Folders for Batch Import"
+msgstr "選擇要批次匯入的資料夾"
 
 msgid "Select Private Vault Directory"
 msgstr "選擇私密保管庫目錄"
@@ -283,6 +487,21 @@ msgstr "選擇本地資料夾或已掛載的 NAS 目錄..."
 msgid "Select or enter vault folder path..."
 msgstr "選擇或輸入保管庫目錄路徑..."
 
+msgid "Settings"
+msgstr "設定"
+
+msgid "Settings Center"
+msgstr "設定中心"
+
+msgid "Skip duplicate files (BLAKE3)"
+msgstr "自動跳過重複檔案（BLAKE3）"
+
+msgid "Skipped: {}"
+msgstr "已跳過：{}"
+
+msgid "Sky Blue"
+msgstr "天空藍"
+
 msgid "Star"
 msgstr "收藏"
 
@@ -291,6 +510,12 @@ msgstr "已收藏"
 
 msgid "Starred {} selected file(s)"
 msgstr "已收藏選取的 {} 個檔案"
+
+msgid "Start Import"
+msgstr "開始批次匯入"
+
+msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
+msgstr "將庫主金鑰安全存入 Windows 認證管理員（僅限本機，絕不同步雲端），通過 PIN、指紋或臉部驗證後即可快速解鎖。"
 
 msgid "Streaming encrypted video..."
 msgstr "正在記憶體串流解密影片..."
@@ -313,6 +538,12 @@ msgstr "同步中..."
 msgid "TAGS"
 msgstr "標籤篩選"
 
+msgid "Theme & Language"
+msgstr "主題與語言"
+
+msgid "UI Language"
+msgstr "介面語言"
+
 msgid "Unlock"
 msgstr "解鎖"
 
@@ -325,11 +556,20 @@ msgstr "解鎖失敗: {}"
 msgid "Unlock with Recovery Key"
 msgstr "使用復原金鑰解鎖"
 
+msgid "Unlock with Windows Hello"
+msgstr "使用 Windows Hello 解鎖"
+
 msgid "Unlocked via recovery key"
 msgstr "已透過復原金鑰解鎖"
 
 msgid "Unsupported sync backend mode."
 msgstr "不支援的同步後端類型。"
+
+msgid "Update Master Password"
+msgstr "更新主密碼"
+
+msgid "Updating password..."
+msgstr "正在更新主密碼..."
 
 msgid "Username"
 msgstr "使用者名稱"
@@ -337,8 +577,14 @@ msgstr "使用者名稱"
 msgid "VIRTUAL ALBUMS"
 msgstr "虛擬相簿"
 
+msgid "Vault Cryptography"
+msgstr "保管庫密碼學資訊"
+
 msgid "Vault Directory"
 msgstr "保管庫目錄"
+
+msgid "Vault ID: {}"
+msgstr "保管庫 ID：{}"
 
 msgid "Vault locked — keys zeroized from memory"
 msgstr "保管庫已鎖定 — 記憶體金鑰已清零"
@@ -346,11 +592,20 @@ msgstr "保管庫已鎖定 — 記憶體金鑰已清零"
 msgid "Vault unlocked (zero-knowledge session active)"
 msgstr "保管庫已解鎖（零知識工作階段生效）"
 
+msgid "Vault unlocked via Windows Hello"
+msgstr "已透過 Windows Hello 解鎖保管庫"
+
 msgid "Verification error: {}"
 msgstr "驗證發生錯誤: {}"
 
 msgid "Verify"
 msgstr "驗證"
+
+msgid "Verify your identity to enable Windows Hello for Private Vault"
+msgstr "請驗證身分以為私密保管庫啟用 Windows Hello 快速解鎖"
+
+msgid "Verify your identity to unlock Private Vault"
+msgstr "請驗證身分以解鎖私密保管庫"
 
 msgid "Verifying all encrypted chunks & BLAKE3 digests..."
 msgstr "正在驗證全部密文區塊與 BLAKE3 摘要..."
@@ -364,197 +619,17 @@ msgstr "影片播放錯誤: {}"
 msgid "Videos"
 msgstr "影片"
 
+msgid "Violet"
+msgstr "紫羅蘭"
+
+msgid "Virtual Album Assignment"
+msgstr "虛擬相簿歸類"
+
 msgid "WebDAV endpoint URL"
 msgstr "WebDAV 端點 URL"
 
 msgid "WebDAV endpoint URL is required."
 msgstr "請填寫 WebDAV 端點 URL。"
-
-msgid "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
-msgstr "請將此金鑰抄錄並離線妥善保存。該金鑰僅顯示一次，可在忘記主密碼時復原並解鎖您的保管庫。"
-
-msgid "Zero-Knowledge Encrypted Safe"
-msgstr "零知識密碼學安全保險箱"
-
-msgid "{} files · {} · {} chunks · RAM {}"
-msgstr "{} 個檔案 · {} · {} 區塊 · 記憶體快取 {}"
-
-msgid "{} selected"
-msgstr "已選 {} 項"
-
-msgid "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
-msgstr "基於純 Rust + Slint 建構的零知識加密相片、影片與私密檔案保管庫。"
-
-msgid "About"
-msgstr "關於"
-
-msgid "Accent Color"
-msgstr "強調色"
-
-msgid "Acrylic"
-msgstr "壓克力"
-
-msgid "Amber"
-msgstr "琥珀橘"
-
-msgid "Appearance"
-msgstr "外觀"
-
-msgid "Audio Accompaniment Engine"
-msgstr "音訊伴音引擎"
-
-msgid "Backdrop Blur Preset"
-msgstr "背景毛玻璃預設"
-
-msgid "Change Master Password"
-msgstr "變更主密碼"
-
-msgid "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
-msgstr "密碼套件：Argon2id + XChaCha20-Poly1305（256 KiB 分塊 AEAD）"
-
-msgid "Clear RAM Cache"
-msgstr "清除記憶體快取"
-
-msgid "Color Mode"
-msgstr "主題模式"
-
-msgid "Confirm new master password"
-msgstr "請再次輸入新主密碼"
-
-msgid "Current RAM Cache Usage: {}"
-msgstr "目前記憶體快取使用量：{}"
-
-msgid "Current master password"
-msgstr "請輸入目前主密碼"
-
-msgid "Decoded Image RAM Cache"
-msgstr "解碼影像記憶體快取"
-
-msgid "Decoded RAM cache cleared"
-msgstr "已清除解碼影像記憶體快取"
-
-msgid "Default"
-msgstr "預設"
-
-msgid "Disable spring transitions and hover animations across all views."
-msgstr "關閉所有彈窗彈簧動效與卡片懸停過渡動畫。"
-
-msgid "Done"
-msgstr "完成"
-
-msgid "Encrypted Video Streaming"
-msgstr "加密影片串流播放"
-
-msgid "Fallback ffplay (Loopback Stream)"
-msgstr "回退 ffplay（本地迴環串流）"
-
-msgid "Follow System"
-msgstr "跟隨系統"
-
-msgid "Frosted"
-msgstr "磨砂玻璃"
-
-msgid "Lime"
-msgstr "青檸綠"
-
-msgid "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
-msgstr "本地索引：純 Rust redb（4 KiB 頁級 AEAD 整庫加密）"
-
-msgid "Master password updated without re-encrypting vault files."
-msgstr "主密碼已更新（無須重新加密保管庫檔案）。"
-
-msgid "Media & Cache"
-msgstr "媒體與快取"
-
-msgid "Memory Budget (Cleared Immediately on Vault Lock)"
-msgstr "記憶體預算（鎖定保管庫時立即清零）"
-
-msgid "Monochrome"
-msgstr "極簡黑白"
-
-msgid "Native cpal (Audio Master Clock)"
-msgstr "原生 cpal（音訊主時鐘同步）"
-
-msgid "New master password (at least 8 characters)"
-msgstr "請輸入新主密碼（至少 8 個字元）"
-
-msgid "Password update failed: {}"
-msgstr "變更主密碼失敗：{}"
-
-msgid "Playback Decode Max Resolution"
-msgstr "影片播放最大解碼解析度"
-
-msgid "Please enter your current master password."
-msgstr "請輸入目前主密碼。"
-
-msgid "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
-msgstr "僅使用新的 Argon2id 鹽值重新封裝庫主金鑰，無須重新加密既有檔案。"
-
-msgid "Reduced Motion"
-msgstr "減少動態效果"
-
-msgid "Security"
-msgstr "安全性"
-
-msgid "Settings"
-msgstr "設定"
-
-msgid "Settings Center"
-msgstr "設定中心"
-
-msgid "Sky Blue"
-msgstr "天空藍"
-
-msgid "Theme & Language"
-msgstr "主題與語言"
-
-msgid "UI Language"
-msgstr "介面語言"
-
-msgid "Update Master Password"
-msgstr "更新主密碼"
-
-msgid "Updating password..."
-msgstr "正在更新主密碼..."
-
-msgid "Vault Cryptography"
-msgstr "保管庫密碼學資訊"
-
-msgid "Vault ID: {}"
-msgstr "保管庫 ID：{}"
-
-msgid "Violet"
-msgstr "紫羅蘭"
-
-msgid "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
-msgstr "• 密碼學：Argon2id + BLAKE3 + XChaCha20-Poly1305 分塊 AEAD（支援 O(1) 隨機 Seek）"
-
-msgid "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
-msgstr "• 本地儲存：純 Rust redb（4 KiB 頁級認證加密）+ 內容尋址密文區塊儲存"
-
-msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
-msgstr "• 跨裝置同步：Apache OpenDAL（資料夾/NAS、WebDAV、S3）+ Loro CRDT 加密增量日誌"
-
-msgid "Quick Unlock with Windows Hello"
-msgstr "使用 Windows Hello 快速解鎖"
-
-msgid "Recent Vaults"
-msgstr "最近開啟的保管庫"
-
-msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
-msgstr "將庫主金鑰安全存入 Windows 認證管理員（僅限本機，絕不同步雲端），通過 PIN、指紋或臉部驗證後即可快速解鎖。"
-
-msgid "Unlock with Windows Hello"
-msgstr "使用 Windows Hello 解鎖"
-
-msgid "Vault unlocked via Windows Hello"
-msgstr "已透過 Windows Hello 解鎖保管庫"
-
-msgid "Verify your identity to enable Windows Hello for Private Vault"
-msgstr "請驗證身分以為私密保管庫啟用 Windows Hello 快速解鎖"
-
-msgid "Verify your identity to unlock Private Vault"
-msgstr "請驗證身分以解鎖私密保管庫"
 
 msgid "Windows Hello (PIN / Fingerprint / Face)"
 msgstr "Windows Hello（PIN / 指紋 / 臉部）"
@@ -573,3 +648,36 @@ msgstr "已啟用 Windows Hello 快速解鎖。"
 
 msgid "Windows Hello verification was canceled."
 msgstr "已取消 Windows Hello 驗證。"
+
+msgid "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
+msgstr "請將此金鑰抄錄並離線妥善保存。該金鑰僅顯示一次，可在忘記主密碼時復原並解鎖您的保管庫。"
+
+msgid "Zero-Knowledge Encrypted Safe"
+msgstr "零知識密碼學安全保險箱"
+
+msgid "Zero-knowledge local encryption (XChaCha20-Poly1305)"
+msgstr "零知識本機加密（XChaCha20-Poly1305）"
+
+msgid "e.g. Travel, Family, 2026"
+msgstr "例如：旅行, 家庭, 2026"
+
+msgid "{} file(s) ready · {}"
+msgstr "已就緒 {} 個檔案 · {}"
+
+msgid "{} files · {} · {} chunks · RAM {}"
+msgstr "{} 個檔案 · {} · {} 區塊 · 記憶體快取 {}"
+
+msgid "{} non-media skipped"
+msgstr "已過濾 {} 個非媒體檔案"
+
+msgid "{} selected"
+msgstr "已選 {} 項"
+
+msgid "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
+msgstr "• 密碼學：Argon2id + BLAKE3 + XChaCha20-Poly1305 分塊 AEAD（支援 O(1) 隨機 Seek）"
+
+msgid "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
+msgstr "• 本地儲存：純 Rust redb（4 KiB 頁級認證加密）+ 內容尋址密文區塊儲存"
+
+msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
+msgstr "• 跨裝置同步：Apache OpenDAL（資料夾/NAS、WebDAV、S3）+ Loro CRDT 加密增量日誌"

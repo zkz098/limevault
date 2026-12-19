@@ -1,0 +1,584 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import {
+    CustomTextInput,
+    DangerButton,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+    ToggleSwitch,
+} from "controls.slint";
+import { AlbumEntry, ImportSourceEntry } from "types.slint";
+
+export global ImportState {
+    in-out property <bool> open: false;
+    in-out property <[ImportSourceEntry]> sources: [];
+    in-out property <int> scanned-file-count: 0;
+    in-out property <int> filtered-out-count: 0;
+    in-out property <string> total-size-text: "0 B";
+    in-out property <bool> recursive: true;
+    in-out property <bool> media-only: false;
+    in-out property <bool> skip-duplicates: true;
+    in-out property <int> album-mode: 0; // 0 = None, 1 = Target Album, 2 = By Folder Name
+    in-out property <string> selected-album-id: "";
+    in-out property <string> new-album-name: "";
+    in-out property <string> tags-input: "";
+
+    in-out property <bool> running: false;
+    in-out property <bool> finished: false;
+    in-out property <int> progress-done: 0;
+    in-out property <int> progress-total: 0;
+    in-out property <int> imported-count: 0;
+    in-out property <int> skipped-count: 0;
+    in-out property <int> failed-count: 0;
+    in-out property <string> current-file: "";
+    in-out property <string> summary-text: "";
+    in-out property <bool> summary-has-error: false;
+
+    callback add-files();
+    callback add-folders();
+    callback remove-source(int);
+    callback clear-sources();
+    callback options-changed();
+    callback start-import();
+    callback cancel-import();
+    callback close-modal();
+}
+
+component OptionToggleRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    spacing: 16px;
+    alignment: space-between;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            color: root.enabled ? Theme.text_primary : Theme.text_muted;
+            font-size: 12px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.subtitle;
+            color: Theme.text_muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        ToggleSwitch {
+            checked: root.checked;
+            toggled => {
+                if (root.enabled) {
+                    root.toggled();
+                }
+            }
+        }
+    }
+}
+
+export component ImportModal inherits Rectangle {
+    in property <[AlbumEntry]> albums: [];
+
+    width: 100%;
+    height: 100%;
+    visible: ImportState.open || self.opacity > 0.01;
+    opacity: ImportState.open ? 1.0 : 0.0;
+    animate opacity { duration: Theme.anim_normal; easing: ease-out; }
+    background: Theme.bg_scrim;
+    backdrop-blur: Theme.blur_scrim;
+
+    TouchArea { enabled: ImportState.open; }
+
+    Rectangle {
+        width: Math.min(parent.width - 48px, 680px);
+        height: Math.min(parent.height - 48px, 640px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (ImportState.open ? 0px : 16px);
+        animate y { duration: Theme.anim_spring; easing: spring; }
+        background: Theme.bg_modal;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.border_modal;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: Theme.shadow_modal;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            // Header
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("assets/icons/plus.svg");
+                            colorize: Theme.accent_primary;
+                            width: 18px;
+                            height: 18px;
+                        }
+                    }
+                    Text {
+                        text: @tr("Batch Import");
+                        color: Theme.text_primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        icon: @image-url("assets/icons/close.svg");
+                        enabled: !ImportState.running;
+                        clicked => { ImportState.close-modal(); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            // Scrollable configuration & progress body
+            sv := ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+
+                VerticalLayout {
+                    width: sv.visible-width;
+                    padding-left: 2px;
+                    padding-right: 14px;
+                    padding-top: 2px;
+                    padding-bottom: 12px;
+                    spacing: 18px;
+                    alignment: start;
+
+                    // Section 1: Sources
+                    VerticalLayout {
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 10px;
+
+                            Text {
+                                text: @tr("Files & Folders");
+                                color: Theme.accent_hover;
+                                font-size: 13px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+
+                                SecondaryButton {
+                                    icon: @image-url("assets/icons/file.svg");
+                                    text: @tr("Add Files");
+                                    enabled: !ImportState.running;
+                                    clicked => { ImportState.add-files(); }
+                                }
+                                SecondaryButton {
+                                    icon: @image-url("assets/icons/folder.svg");
+                                    text: @tr("Add Folders");
+                                    enabled: !ImportState.running;
+                                    clicked => { ImportState.add-folders(); }
+                                }
+                                if ImportState.sources.length > 0 : SecondaryButton {
+                                    text: @tr("Clear");
+                                    enabled: !ImportState.running;
+                                    clicked => { ImportState.clear-sources(); }
+                                }
+                            }
+                        }
+
+                        if ImportState.sources.length == 0 : Rectangle {
+                            background: Theme.bg_card;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.border_card;
+
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 6px;
+                                alignment: center;
+                                Text {
+                                    text: @tr("No files or folders queued yet");
+                                    color: Theme.text_primary;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: @tr("Add multiple files or whole directories to encrypt and import them in one batch.");
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if ImportState.sources.length > 0 : Rectangle {
+                            background: Theme.bg_card;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.border_card;
+
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+
+                                for src[idx] in ImportState.sources : Rectangle {
+                                    height: 40px;
+                                    border-radius: 7px;
+                                    background: Theme.bg_elevated;
+                                    border-width: 1px;
+                                    border-color: Theme.border_subtle;
+
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 8px;
+                                        spacing: 10px;
+                                        alignment: space-between;
+
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            horizontal-stretch: 1;
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    source: src.is-dir
+                                                        ? @image-url("assets/icons/folder.svg")
+                                                        : @image-url("assets/icons/file.svg");
+                                                    colorize: src.is-dir ? Theme.accent_primary : Theme.text_muted;
+                                                    width: 15px;
+                                                    height: 15px;
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                horizontal-stretch: 1;
+                                                spacing: 1px;
+                                                Text {
+                                                    text: src.name;
+                                                    color: Theme.text_primary;
+                                                    font-size: 12px;
+                                                    font-weight: 600;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: src.detail;
+                                                    color: Theme.text_dim;
+                                                    font-size: 10px;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 26px;
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: !ImportState.running && rm-ta.has-hover
+                                                    ? Theme.status_danger_surface
+                                                    : transparent;
+                                                Image {
+                                                    source: @image-url("assets/icons/close.svg");
+                                                    colorize: !ImportState.running && rm-ta.has-hover
+                                                        ? Theme.status_danger
+                                                        : Theme.text_dim;
+                                                    width: 12px;
+                                                    height: 12px;
+                                                    x: (parent.width - self.width) / 2;
+                                                    y: (parent.height - self.height) / 2;
+                                                }
+                                                rm-ta := TouchArea {
+                                                    enabled: !ImportState.running;
+                                                    mouse-cursor: !ImportState.running ? pointer : default;
+                                                    clicked => { ImportState.remove-source(idx); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if ImportState.sources.length > 0 : HorizontalLayout {
+                            spacing: 10px;
+                            alignment: space-between;
+                            Text {
+                                text: @tr("{} file(s) ready · {}", ImportState.scanned-file-count, ImportState.total-size-text);
+                                color: Theme.accent_primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+                            if ImportState.filtered-out-count > 0 : Text {
+                                text: @tr("{} non-media skipped", ImportState.filtered-out-count);
+                                color: Theme.text_muted;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+                    // Section 2: Import Options
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text { text: @tr("Import Options"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+
+                        OptionToggleRow {
+                            title: @tr("Scan subfolders recursively");
+                            subtitle: @tr("Include nested subdirectories when folders are added.");
+                            checked: ImportState.recursive;
+                            enabled: !ImportState.running;
+                            toggled => {
+                                ImportState.recursive = !ImportState.recursive;
+                                ImportState.options-changed();
+                            }
+                        }
+
+                        OptionToggleRow {
+                            title: @tr("Media files only (photos & videos)");
+                            subtitle: @tr("Ignore non-media documents, hidden files, and OS temp files.");
+                            checked: ImportState.media-only;
+                            enabled: !ImportState.running;
+                            toggled => {
+                                ImportState.media-only = !ImportState.media-only;
+                                ImportState.options-changed();
+                            }
+                        }
+
+                        OptionToggleRow {
+                            title: @tr("Skip duplicate files (BLAKE3)");
+                            subtitle: @tr("Check content digest before encrypting to avoid duplicate copies.");
+                            checked: ImportState.skip-duplicates;
+                            enabled: !ImportState.running;
+                            toggled => { ImportState.skip-duplicates = !ImportState.skip-duplicates; }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+                    // Section 3: Organization (Album & Batch Tags)
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text { text: @tr("Organization"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text { text: @tr("Virtual Album Assignment"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
+                            FlexboxLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                FilterPill {
+                                    label: @tr("No Album");
+                                    active: ImportState.album-mode == 0;
+                                    clicked => { if (!ImportState.running) { ImportState.album-mode = 0; } }
+                                }
+                                FilterPill {
+                                    label: @tr("Assign to Album");
+                                    active: ImportState.album-mode == 1;
+                                    clicked => { if (!ImportState.running) { ImportState.album-mode = 1; } }
+                                }
+                                FilterPill {
+                                    label: @tr("Auto Album by Folder");
+                                    active: ImportState.album-mode == 2;
+                                    clicked => { if (!ImportState.running) { ImportState.album-mode = 2; } }
+                                }
+                            }
+                        }
+
+                        if ImportState.album-mode == 1 : VerticalLayout {
+                            spacing: 8px;
+
+                            if root.albums.length > 0 : FlexboxLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                for alb in root.albums : FilterPill {
+                                    label: alb.name;
+                                    active: ImportState.selected-album-id == alb.album-id && ImportState.new-album-name == "";
+                                    clicked => {
+                                        if (!ImportState.running) {
+                                            ImportState.selected-album-id = alb.album-id;
+                                            ImportState.new-album-name = "";
+                                        }
+                                    }
+                                }
+                            }
+
+                            CustomTextInput {
+                                text <=> ImportState.new-album-name;
+                                placeholder: @tr("Or enter a new album name...");
+                                enabled: !ImportState.running;
+                                edited(txt) => {
+                                    if (txt != "") {
+                                        ImportState.selected-album-id = "";
+                                    }
+                                }
+                            }
+                        }
+
+                        if ImportState.album-mode == 2 : Text {
+                            text: @tr("Imported folders will automatically create or reuse matching virtual albums.");
+                            color: Theme.text_muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text { text: @tr("Batch Tags (comma-separated)"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
+                            CustomTextInput {
+                                text <=> ImportState.tags-input;
+                                placeholder: @tr("e.g. Travel, Family, 2026");
+                                enabled: !ImportState.running;
+                            }
+                        }
+                    }
+
+                    // Section 4: Progress & Result
+                    if ImportState.running || ImportState.finished : Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: ImportState.finished
+                            ? (ImportState.summary-has-error ? Theme.status_danger : Theme.accent_primary)
+                            : Theme.border_strong;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 10px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: ImportState.running
+                                        ? @tr("Encrypting: {}", ImportState.current-file)
+                                        : ImportState.summary-text;
+                                    color: ImportState.finished && ImportState.summary-has-error
+                                        ? Theme.status_danger_text
+                                        : Theme.text_primary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: ImportState.progress-done + " / " + ImportState.progress-total;
+                                    color: Theme.accent_primary;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                }
+                            }
+
+                            Rectangle {
+                                height: 8px;
+                                border-radius: 4px;
+                                background: Theme.border_subtle;
+                                clip: true;
+
+                                Rectangle {
+                                    height: 100%;
+                                    width: ImportState.progress-total > 0
+                                        ? parent.width * Math.clamp(ImportState.progress-done / ImportState.progress-total, 0.0, 1.0)
+                                        : 0px;
+                                    animate width { duration: Theme.anim_fast; easing: ease-out; }
+                                    background: ImportState.summary-has-error && ImportState.finished
+                                        ? Theme.status_amber
+                                        : Theme.accent_primary;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 16px;
+                                alignment: start;
+                                Text {
+                                    text: @tr("Imported: {}", ImportState.imported-count);
+                                    color: Theme.status_success;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: @tr("Skipped: {}", ImportState.skipped-count);
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: @tr("Failed: {}", ImportState.failed-count);
+                                    color: ImportState.failed-count > 0 ? Theme.status_danger_text : Theme.text_dim;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            // Footer actions
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 12px;
+
+                Text {
+                    text: ImportState.running
+                        ? @tr("Encrypting & indexing in background...")
+                        : @tr("Zero-knowledge local encryption (XChaCha20-Poly1305)");
+                    color: Theme.text_muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    if ImportState.running : DangerButton {
+                        icon: @image-url("assets/icons/close.svg");
+                        text: @tr("Cancel Import");
+                        clicked => { ImportState.cancel-import(); }
+                    }
+
+                    if !ImportState.running : SecondaryButton {
+                        text: @tr("Close");
+                        clicked => { ImportState.close-modal(); }
+                    }
+
+                    if !ImportState.running : PrimaryButton {
+                        icon: @image-url("assets/icons/plus.svg");
+                        text: @tr("Start Import");
+                        enabled: ImportState.scanned-file-count > 0;
+                        clicked => { ImportState.start-import(); }
+                    }
+                }
+            }
+        }
+    }
+}

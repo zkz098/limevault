@@ -51,12 +51,12 @@ export component SyncModal inherits Rectangle {
 
         modal-body := VerticalLayout {
             padding: 24px;
-            spacing: 14px;
+            spacing: 16px;
 
             HorizontalLayout {
                 alignment: space-between;
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 10px;
                     VerticalLayout {
                         alignment: center;
                         Image {
@@ -74,10 +74,13 @@ export component SyncModal inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
-                SecondaryButton {
-                    icon: @image-url("assets/icons/close.svg");
-                    enabled: !root.busy;
-                    clicked => { root.close(); }
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        icon: @image-url("assets/icons/close.svg");
+                        enabled: !root.busy;
+                        clicked => { root.close(); }
+                    }
                 }
             }
 
@@ -148,7 +151,7 @@ export component SyncModal inherits Rectangle {
 
             HorizontalLayout {
                 alignment: end;
-                spacing: 8px;
+                spacing: 10px;
                 SecondaryButton {
                     text: @tr("Cancel");
                     enabled: !root.busy;

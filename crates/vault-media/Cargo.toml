@@ -11,6 +11,7 @@ default = []
 audio-cpal = ["dep:cpal"]
 
 [dependencies]
+blake3.workspace = true
 chrono.workspace = true
 cpal = { workspace = true, optional = true }
 fast_image_resize.workspace = true

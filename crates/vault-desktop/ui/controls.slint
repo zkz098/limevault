@@ -6,15 +6,16 @@ export component PrimaryButton inherits Rectangle {
     in property <string> text: "";
     in property <image> icon;
     in property <bool> enabled: true;
+    in property <length> button-height: 36px;
     callback clicked();
 
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
 
-    height: 32px;
-    min-width: root.text != "" ? 76px : 32px;
-    border-radius: 6px;
+    height: root.button-height;
+    min-width: root.button-height;
+    border-radius: 7px;
     background: !root.enabled
         ? Theme.accent_disabled_bg
         : (ta.has-hover ? (ta.pressed ? Theme.accent_pressed : Theme.accent_hover) : Theme.accent_primary);
@@ -27,9 +28,9 @@ export component PrimaryButton inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: root.text != "" ? 12px : 8px;
-        padding-right: root.text != "" ? 12px : 8px;
-        spacing: root.text != "" && root.icon.width > 0 ? 6px : 0px;
+        padding-left: root.text != "" ? 14px : 9px;
+        padding-right: root.text != "" ? 14px : 9px;
+        spacing: root.text != "" && root.icon.width > 0 ? 7px : 0px;
         alignment: center;
 
         if root.icon.width > 0 : VerticalLayout {
@@ -58,15 +59,16 @@ export component SecondaryButton inherits Rectangle {
     in property <image> icon;
     in property <bool> active: false;
     in property <bool> enabled: true;
+    in property <length> button-height: 36px;
     callback clicked();
 
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
 
-    height: 32px;
-    min-width: root.text != "" ? 54px : 32px;
-    border-radius: 6px;
+    height: root.button-height;
+    min-width: root.button-height;
+    border-radius: 7px;
     border-width: 1px;
     background: !root.enabled
         ? Theme.bg_card
@@ -85,9 +87,9 @@ export component SecondaryButton inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: root.text != "" ? 10px : 8px;
-        padding-right: root.text != "" ? 10px : 8px;
-        spacing: root.text != "" && root.icon.width > 0 ? 5px : 0px;
+        padding-left: root.text != "" ? 13px : 9px;
+        padding-right: root.text != "" ? 13px : 9px;
+        spacing: root.text != "" && root.icon.width > 0 ? 7px : 0px;
         alignment: center;
 
         if root.icon.width > 0 : VerticalLayout {
@@ -119,14 +121,15 @@ export component DangerButton inherits Rectangle {
     in property <string> text: "";
     in property <image> icon;
     in property <bool> enabled: true;
+    in property <length> button-height: 36px;
     callback clicked();
 
     accessible-role: button;
     accessible-label: root.text;
 
-    height: 32px;
-    min-width: root.text != "" ? 58px : 32px;
-    border-radius: 6px;
+    height: root.button-height;
+    min-width: root.button-height;
+    border-radius: 7px;
     border-width: 1px;
     background: !root.enabled
         ? Theme.status_danger_surface
@@ -141,9 +144,9 @@ export component DangerButton inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: root.text != "" && root.icon.width > 0 ? 5px : 0px;
+        padding-left: root.text != "" ? 13px : 9px;
+        padding-right: root.text != "" ? 13px : 9px;
+        spacing: root.text != "" && root.icon.width > 0 ? 7px : 0px;
         alignment: center;
 
         if root.icon.width > 0 : VerticalLayout {
@@ -172,8 +175,8 @@ export component FilterPill inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
-    height: 28px;
-    border-radius: 14px;
+    height: 30px;
+    border-radius: 15px;
     border-width: 1px;
     background: root.active
         ? Theme.accent_tint
@@ -182,8 +185,8 @@ export component FilterPill inherits Rectangle {
     animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
         alignment: center;
         Text {
             text: root.label;
@@ -203,20 +206,20 @@ export component FilterPill inherits Rectangle {
 export component SearchInput inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder: "";
-    in property <length> input-width: 240px;
+    in property <length> input-width: 220px;
     callback edited(string);
 
     width: root.input-width;
-    height: 34px;
-    border-radius: 6px;
+    height: 36px;
+    border-radius: 7px;
     border-width: 1px;
     background: Theme.bg_card;
     border-color: ti.has-focus ? Theme.accent_primary : Theme.border_default;
     animate border-color { duration: Theme.anim_normal; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
         spacing: 8px;
 
         VerticalLayout {
@@ -270,15 +273,15 @@ export component CustomTextInput inherits Rectangle {
     height: root.input-height;
     horizontal-stretch: 1;
     min-width: 0px;
-    border-radius: 6px;
+    border-radius: 7px;
     border-width: 1px;
     background: Theme.bg_input;
     border-color: ti.has-focus ? Theme.accent_primary : Theme.border_default;
     animate border-color { duration: Theme.anim_normal; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
 
         Rectangle {
             horizontal-stretch: 1;
@@ -318,8 +321,8 @@ export component SidebarNavItem inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
-    height: 34px;
-    border-radius: 6px;
+    height: 38px;
+    border-radius: 7px;
     border-width: 1px;
     background: root.active
         ? Theme.accent_tint
@@ -328,13 +331,13 @@ export component SidebarNavItem inherits Rectangle {
     animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 8px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
         alignment: space-between;
 
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 10px;
             horizontal-stretch: 1;
 
             if root.icon.width > 0 : VerticalLayout {
@@ -358,21 +361,24 @@ export component SidebarNavItem inherits Rectangle {
             }
         }
 
-        if root.badge >= 0 : Rectangle {
-            min-width: 22px;
-            height: 18px;
-            border-radius: 9px;
-            background: root.active ? Theme.accent_primary : Theme.bg_elevated;
-            HorizontalLayout {
-                padding-left: 6px;
-                padding-right: 6px;
-                alignment: center;
-                Text {
-                    text: root.badge;
-                    color: root.active ? Theme.accent_ink : Theme.text_muted;
-                    font-size: 10px;
-                    font-weight: 600;
-                    vertical-alignment: center;
+        if root.badge >= 0 : VerticalLayout {
+            alignment: center;
+            Rectangle {
+                min-width: 24px;
+                height: 20px;
+                border-radius: 10px;
+                background: root.active ? Theme.accent_primary : Theme.bg_elevated;
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    alignment: center;
+                    Text {
+                        text: root.badge;
+                        color: root.active ? Theme.accent_ink : Theme.text_muted;
+                        font-size: 10px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
@@ -421,7 +427,7 @@ export component TabButton inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
-    height: 34px;
+    height: 36px;
     border-radius: 7px;
     border-width: 1px;
     background: root.active ? Theme.accent_tint : (ta.has-hover ? Theme.bg_hover : transparent);
@@ -429,9 +435,9 @@ export component TabButton inherits Rectangle {
     animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 6px;
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
         alignment: center;
 
         if root.icon.width > 0 : VerticalLayout {

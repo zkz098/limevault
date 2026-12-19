@@ -1,0 +1,51 @@
+import { Theme } from "theme.slint";
+import { CustomTextInput, PrimaryButton } from "controls.slint";
+
+export component RecoveryKeyModal inherits Rectangle {
+    in property <string> recovery-key: "";
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.recovery-key != "" || self.opacity > 0.01;
+    opacity: root.recovery-key != "" ? 1.0 : 0.0;
+    animate opacity { duration: Theme.anim_normal; easing: ease-out; }
+    background: Theme.bg_scrim;
+    backdrop-blur: Theme.blur_scrim;
+
+    TouchArea { enabled: root.recovery-key != ""; }
+
+    Rectangle {
+        width: 560px;
+        height: rec-box.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (root.recovery-key != "" ? 0px : 14px);
+        animate y { duration: Theme.anim_spring; easing: spring; }
+        background: Theme.bg_modal;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.status_amber;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: Theme.shadow_modal;
+
+        rec-box := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            Text { text: @tr("Save Your Recovery Key"); color: Theme.status_amber; font-size: 18px; font-weight: 700; }
+            Text {
+                text: @tr("Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password.");
+                color: Theme.text_secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            CustomTextInput {
+                text: root.recovery-key;
+                read-only: true;
+            }
+            HorizontalLayout {
+                alignment: end;
+                PrimaryButton { text: @tr("I Have Saved It Safely"); clicked => { root.dismiss(); } }
+            }
+        }
+    }
+}

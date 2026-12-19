@@ -4,6 +4,7 @@ mod auth_ui;
 mod cache;
 mod gallery_model;
 mod i18n;
+mod import_ui;
 mod organize_ui;
 mod recent;
 mod settings_ui;
@@ -17,12 +18,11 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use slint::{ComponentHandle, Image, ModelRc};
 use uuid::Uuid;
-use vault_media::import_media_file;
 use vault_store::Vault;
 
 use crate::{
@@ -30,13 +30,14 @@ use crate::{
     cache::RgbaCache,
     gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
     i18n::{Language, apply_translation, tr, tr_fmt},
+    import_ui::{close_and_cancel_import_on_lock, wire_batch_import_callbacks},
     organize_ui::wire_organize_callbacks,
     recent::load_recent_vaults,
     settings_ui::{
         refresh_recent_vaults_ui, refresh_settings_runtime_info, save_current_settings,
         wire_settings_callbacks,
     },
-    state::{AppState, register_app_state, trigger_refresh_on_ui},
+    state::{AppState, register_app_state},
     sync_ui::wire_sync_callbacks,
     video_ui::VideoPlayerController,
 };
@@ -135,64 +136,9 @@ fn wire_gallery_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         });
     }
 
-    wire_import_callback(ui, Arc::clone(&state.vault));
+    let import_cancel = wire_batch_import_callbacks(ui, Arc::clone(&state.vault));
     wire_verify_callback(ui, Arc::clone(&state.vault));
-    wire_lock_callback(ui, state);
-}
-
-fn wire_import_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
-    let ui_weak = ui.as_weak();
-    ui.on_import_files(move || {
-        let Some(ui) = ui_weak.upgrade() else { return };
-        let Some(vault) = vault_slot.lock().ok().and_then(|g| g.clone()) else {
-            return;
-        };
-        let Some(paths) = rfd::FileDialog::new()
-            .set_title(tr("Import Files into Private Vault"))
-            .pick_files()
-        else {
-            return;
-        };
-        if paths.is_empty() {
-            return;
-        }
-
-        let total = paths.len();
-        ui.set_busy(true);
-        ui.set_status_text(tr_fmt("Encrypting & importing {}/{} files...", &[&0, &total]).into());
-        let ui_weak_inner = ui.as_weak();
-
-        rayon::spawn(move || {
-            let mut ok_count = 0usize;
-            let mut err_count = 0usize;
-            for (i, path) in paths.into_iter().enumerate() {
-                match import_media_file(&vault, &path, None) {
-                    Ok(_) => ok_count += 1,
-                    Err(_) => err_count += 1,
-                }
-                let done = i + 1;
-                let ui_prog = ui_weak_inner.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui_prog.upgrade() {
-                        ui.set_status_text(
-                            tr_fmt("Encrypting & importing {}/{} files...", &[&done, &total])
-                                .into(),
-                        );
-                    }
-                });
-            }
-
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui_weak_inner.upgrade() {
-                    ui.set_busy(false);
-                    ui.set_status_text(
-                        tr_fmt("Imported {} files ({} failed)", &[&ok_count, &err_count]).into(),
-                    );
-                    trigger_refresh_on_ui(&ui);
-                }
-            });
-        });
-    });
+    wire_lock_callback(ui, state, import_cancel);
 }
 
 fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
@@ -238,7 +184,7 @@ fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
     });
 }
 
-fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>) {
+fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>, import_cancel: Arc<AtomicBool>) {
     let ui_weak = ui.as_weak();
     ui.on_lock_vault(move || {
         state.video_player.stop();
@@ -258,6 +204,7 @@ fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>) {
         state.gallery_model.set_records(Vec::new());
 
         if let Some(ui) = ui_weak.upgrade() {
+            close_and_cancel_import_on_lock(&ui, &import_cancel);
             ui.set_selected_count(0);
             ui.set_favorites_only(false);
             ui.set_favorites_count(0);

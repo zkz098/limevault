@@ -34,10 +34,10 @@ export component LockScreen inherits Rectangle {
 
     // Top-right Settings entry
     HorizontalLayout {
-        x: parent.width - self.preferred-width - 20px;
-        y: 16px;
+        x: parent.width - self.preferred-width - 24px;
+        y: 20px;
         width: self.preferred-width;
-        height: 32px;
+        height: 36px;
 
         SecondaryButton {
             icon: @image-url("assets/icons/settings.svg");
@@ -61,8 +61,8 @@ export component LockScreen inherits Rectangle {
         clip: true;
 
         auth-card := VerticalLayout {
-            padding: 28px;
-            spacing: 14px;
+            padding: 30px;
+            spacing: 16px;
 
             VerticalLayout {
                 spacing: 6px;
@@ -100,7 +100,7 @@ export component LockScreen inherits Rectangle {
                 spacing: 6px;
                 Text { text: @tr("Vault Directory"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 10px;
                     CustomTextInput {
                         text <=> root.vault-path;
                         placeholder: @tr("Select or enter vault folder path...");

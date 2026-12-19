@@ -23,7 +23,7 @@ export component Sidebar inherits Rectangle {
     callback toggle-tag-filter(string);
     callback clear-tag-filters();
 
-    width: 236px;
+    width: 244px;
     background: Theme.bg_sidebar;
 
     Rectangle {
@@ -39,11 +39,11 @@ export component Sidebar inherits Rectangle {
 
         // Brand Header (limedl style)
         Rectangle {
-            height: 58px;
+            height: 62px;
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 14px;
-                spacing: 10px;
+                padding-left: 18px;
+                padding-right: 16px;
+                spacing: 12px;
                 alignment: start;
 
                 VerticalLayout {
@@ -83,13 +83,20 @@ export component Sidebar inherits Rectangle {
 
             VerticalLayout {
                 width: sv.visible-width;
-                padding: 12px;
-                spacing: 16px;
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 20px;
                 alignment: start;
 
                 VerticalLayout {
-                    spacing: 4px;
-                    Text { text: @tr("LIBRARY"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+                    spacing: 5px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-bottom: 2px;
+                        Text { text: @tr("LIBRARY"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+                    }
                     SidebarNavItem {
                         icon: @image-url("assets/icons/grid.svg");
                         label: @tr("All Files");
@@ -124,13 +131,16 @@ export component Sidebar inherits Rectangle {
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
-                    Text { text: @tr("VIRTUAL ALBUMS"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+                    spacing: 8px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        Text { text: @tr("VIRTUAL ALBUMS"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+                    }
 
                     HorizontalLayout {
-                        spacing: 6px;
+                        spacing: 8px;
                         CustomTextInput {
-                            input-height: 30px;
+                            input-height: 34px;
                             placeholder: @tr("New album...");
                             text <=> root.new-album-name;
                             accepted => {
@@ -141,6 +151,7 @@ export component Sidebar inherits Rectangle {
                             }
                         }
                         PrimaryButton {
+                            button-height: 34px;
                             icon: @image-url("assets/icons/plus.svg");
                             clicked => {
                                 if (root.new-album-name != "") {
@@ -152,7 +163,7 @@ export component Sidebar inherits Rectangle {
                     }
 
                     for alb in root.albums : HorizontalLayout {
-                        spacing: 4px;
+                        spacing: 6px;
                         SidebarNavItem {
                             horizontal-stretch: 1;
                             icon: @image-url("assets/icons/folder.svg");
@@ -161,36 +172,41 @@ export component Sidebar inherits Rectangle {
                             active: alb.active;
                             clicked => { root.select-album(alb.album-id); }
                         }
-                        Rectangle {
-                            width: 26px;
-                            height: 34px;
-                            border-radius: 6px;
-                            background: del-touch.has-hover ? Theme.status_danger_surface : transparent;
-                            animate background { duration: Theme.anim_fast; easing: ease-out; }
-                            Image {
-                                source: @image-url("assets/icons/close.svg");
-                                colorize: del-touch.has-hover ? Theme.status_danger : Theme.text_dim;
-                                width: 12px;
-                                height: 12px;
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                            }
-                            del-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.delete-album(alb.album-id); }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 30px;
+                                height: 30px;
+                                border-radius: 6px;
+                                background: del-touch.has-hover ? Theme.status_danger_surface : transparent;
+                                animate background { duration: Theme.anim_fast; easing: ease-out; }
+                                Image {
+                                    source: @image-url("assets/icons/close.svg");
+                                    colorize: del-touch.has-hover ? Theme.status_danger : Theme.text_dim;
+                                    width: 12px;
+                                    height: 12px;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                                del-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.delete-album(alb.album-id); }
+                                }
                             }
                         }
                     }
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 8px;
                     HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 4px;
                         alignment: space-between;
                         Text { text: @tr("TAGS"); color: Theme.text_dim; font-size: 10px; font-weight: 700; vertical-alignment: center; }
                         if root.tags.length > 0 : Rectangle {
                             width: 48px;
-                            height: 18px;
+                            height: 20px;
                             Text {
                                 text: @tr("Clear");
                                 color: Theme.accent_primary;
@@ -206,16 +222,23 @@ export component Sidebar inherits Rectangle {
                         }
                     }
 
-                    if root.tags.length == 0 : Text {
-                        text: @tr("No tags yet");
-                        color: Theme.text_dim;
-                        font-size: 11px;
+                    if root.tags.length == 0 : HorizontalLayout {
+                        padding-left: 8px;
+                        Text {
+                            text: @tr("No tags yet");
+                            color: Theme.text_dim;
+                            font-size: 11px;
+                        }
                     }
 
-                    for tag in root.tags : FilterPill {
-                        label: "#" + tag.display-name + " (" + tag.count + ")";
-                        active: tag.active;
-                        clicked => { root.toggle-tag-filter(tag.normalized); }
+                    if root.tags.length > 0 : FlexboxLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for tag in root.tags : FilterPill {
+                            label: "#" + tag.display-name + " (" + tag.count + ")";
+                            active: tag.active;
+                            clicked => { root.toggle-tag-filter(tag.normalized); }
+                        }
                     }
                 }
             }

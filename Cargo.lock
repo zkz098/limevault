@@ -6487,6 +6487,7 @@ dependencies = [
 name = "vault-media"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chrono",
  "cpal",
  "fast_image_resize",

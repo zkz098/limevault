@@ -10,20 +10,74 @@ msgstr ""
 msgid "+ tag (Enter)"
 msgstr "+ tag (Enter)"
 
+msgid "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
+msgstr "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
+
+msgid "About"
+msgstr "About"
+
+msgid "Accent Color"
+msgstr "Accent Color"
+
 msgid "Access Key ID"
 msgstr "Access Key ID"
 
-msgid "Added {} file(s) to album"
-msgstr "Added {} file(s) to album"
+msgid "Acrylic"
+msgstr "Acrylic"
+
+msgid "Add Files"
+msgstr "Add Files"
+
+msgid "Add Folders"
+msgstr "Add Folders"
+
+msgid "Add multiple files or whole directories to encrypt and import them in one batch."
+msgstr "Add multiple files or whole directories to encrypt and import them in one batch."
 
 msgid "Added tag '#{}' to {} file(s)"
 msgstr "Added tag '#{}' to {} file(s)"
+
+msgid "Added {} file(s) to album"
+msgstr "Added {} file(s) to album"
 
 msgid "All Files"
 msgstr "All Files"
 
 msgid "Already up to date ({})"
 msgstr "Already up to date ({})"
+
+msgid "Amber"
+msgstr "Amber"
+
+msgid "Appearance"
+msgstr "Appearance"
+
+msgid "Assign to Album"
+msgstr "Assign to Album"
+
+msgid "Audio Accompaniment Engine"
+msgstr "Audio Accompaniment Engine"
+
+msgid "Auto Album by Folder"
+msgstr "Auto Album by Folder"
+
+msgid "Backdrop Blur Preset"
+msgstr "Backdrop Blur Preset"
+
+msgid "Batch Import"
+msgstr "Batch Import"
+
+msgid "Batch Tags (comma-separated)"
+msgstr "Batch Tags (comma-separated)"
+
+msgid "Batch import cancelled: {} imported, {} skipped, {} failed"
+msgstr "Batch import cancelled: {} imported, {} skipped, {} failed"
+
+msgid "Batch import done: {} imported, {} skipped, {} failed"
+msgstr "Batch import done: {} imported, {} skipped, {} failed"
+
+msgid "Batch import done: {} imported, {} skipped, {} failed ({} album(s) created)"
+msgstr "Batch import done: {} imported, {} skipped, {} failed ({} album(s) created)"
 
 msgid "Batch tag..."
 msgstr "Batch tag..."
@@ -37,8 +91,23 @@ msgstr "Bucket name"
 msgid "Cancel"
 msgstr "Cancel"
 
+msgid "Cancel Import"
+msgstr "Cancel Import"
+
+msgid "Change Master Password"
+msgstr "Change Master Password"
+
+msgid "Check content digest before encrypting to avoid duplicate copies."
+msgstr "Check content digest before encrypting to avoid duplicate copies."
+
+msgid "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
+msgstr "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
+
 msgid "Clear"
 msgstr "Clear"
+
+msgid "Clear RAM Cache"
+msgstr "Clear RAM Cache"
 
 msgid "Click Export to decrypt and save a BLAKE3-verified copy."
 msgstr "Click Export to decrypt and save a BLAKE3-verified copy."
@@ -49,8 +118,14 @@ msgstr "Click Import to encrypt photos or videos, or Sync to pull from a remote 
 msgid "Close"
 msgstr "Close"
 
+msgid "Color Mode"
+msgstr "Color Mode"
+
 msgid "Confirm Master Password"
 msgstr "Confirm Master Password"
+
+msgid "Confirm new master password"
+msgstr "Confirm new master password"
 
 msgid "Create Encrypted Vault"
 msgstr "Create Encrypted Vault"
@@ -67,8 +142,20 @@ msgstr "Created virtual album '{}'"
 msgid "Cross-Device Encrypted Sync"
 msgstr "Cross-Device Encrypted Sync"
 
+msgid "Current RAM Cache Usage: {}"
+msgstr "Current RAM Cache Usage: {}"
+
+msgid "Current master password"
+msgstr "Current master password"
+
 msgid "Dark"
 msgstr "Dark"
+
+msgid "Decoded Image RAM Cache"
+msgstr "Decoded Image RAM Cache"
+
+msgid "Decoded RAM cache cleared"
+msgstr "Decoded RAM cache cleared"
 
 msgid "Decrypting"
 msgstr "Decrypting"
@@ -78,6 +165,9 @@ msgstr "Decrypting and exporting {}..."
 
 msgid "Decrypting in RAM..."
 msgstr "Decrypting in RAM..."
+
+msgid "Default"
+msgstr "Default"
 
 msgid "Delete"
 msgstr "Delete"
@@ -97,14 +187,29 @@ msgstr "Deleted {} and freed chunks"
 msgid "Deriving key (Argon2id)..."
 msgstr "Deriving key (Argon2id)..."
 
+msgid "Disable spring transitions and hover animations across all views."
+msgstr "Disable spring transitions and hover animations across all views."
+
+msgid "Done"
+msgstr "Done"
+
 msgid "Encrypted Document / Binary File"
 msgstr "Encrypted Document / Binary File"
 
 msgid "Encrypted Edition"
 msgstr "Encrypted Edition"
 
+msgid "Encrypted Video Streaming"
+msgstr "Encrypted Video Streaming"
+
 msgid "Encrypting & importing {}/{} files..."
 msgstr "Encrypting & importing {}/{} files..."
+
+msgid "Encrypting & indexing in background..."
+msgstr "Encrypting & indexing in background..."
+
+msgid "Encrypting: {}"
+msgstr "Encrypting: {}"
 
 msgid "Endpoint URL (optional for AWS S3)"
 msgstr "Endpoint URL (optional for AWS S3)"
@@ -133,11 +238,20 @@ msgstr "Failed to decode image: {}"
 msgid "Failed to read vault index: {}"
 msgstr "Failed to read vault index: {}"
 
+msgid "Failed: {}"
+msgstr "Failed: {}"
+
+msgid "Fallback ffplay (Loopback Stream)"
+msgstr "Fallback ffplay (Loopback Stream)"
+
 msgid "Favorites"
 msgstr "Favorites"
 
 msgid "File"
 msgstr "File"
+
+msgid "Files & Folders"
+msgstr "Files & Folders"
 
 msgid "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
 msgstr "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
@@ -145,17 +259,35 @@ msgstr "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentia
 msgid "Folder / NAS"
 msgstr "Folder / NAS"
 
+msgid "Folder · {} file(s) · {}"
+msgstr "Folder · {} file(s) · {}"
+
+msgid "Follow System"
+msgstr "Follow System"
+
+msgid "Frosted"
+msgstr "Frosted"
+
 msgid "I Have Saved It Safely"
 msgstr "I Have Saved It Safely"
+
+msgid "Ignore non-media documents, hidden files, and OS temp files."
+msgstr "Ignore non-media documents, hidden files, and OS temp files."
 
 msgid "Import"
 msgstr "Import"
 
-msgid "Import Files into Private Vault"
-msgstr "Import Files into Private Vault"
+msgid "Import Options"
+msgstr "Import Options"
 
-msgid "Imported {} files ({} failed)"
-msgstr "Imported {} files ({} failed)"
+msgid "Imported folders will automatically create or reuse matching virtual albums."
+msgstr "Imported folders will automatically create or reuse matching virtual albums."
+
+msgid "Imported: {}"
+msgstr "Imported: {}"
+
+msgid "Include nested subdirectories when folders are added."
+msgstr "Include nested subdirectories when folders are added."
 
 msgid "Integrity FAILED: {} corrupted file(s) out of {}"
 msgstr "Integrity FAILED: {} corrupted file(s) out of {}"
@@ -172,6 +304,12 @@ msgstr "LIBRARY"
 msgid "Light"
 msgstr "Light"
 
+msgid "Lime"
+msgstr "Lime"
+
+msgid "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
+msgstr "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
+
 msgid "Lock"
 msgstr "Lock"
 
@@ -181,17 +319,50 @@ msgstr "Master Password"
 msgid "Master password should be at least 8 characters."
 msgstr "Master password should be at least 8 characters."
 
+msgid "Master password updated without re-encrypting vault files."
+msgstr "Master password updated without re-encrypting vault files."
+
+msgid "Media & Cache"
+msgstr "Media & Cache"
+
+msgid "Media files only (photos & videos)"
+msgstr "Media files only (photos & videos)"
+
+msgid "Memory Budget (Cleared Immediately on Vault Lock)"
+msgstr "Memory Budget (Cleared Immediately on Vault Lock)"
+
+msgid "Monochrome"
+msgstr "Monochrome"
+
+msgid "Native cpal (Audio Master Clock)"
+msgstr "Native cpal (Audio Master Clock)"
+
 msgid "New album..."
 msgstr "New album..."
 
 msgid "New encrypted vault created"
 msgstr "New encrypted vault created"
 
+msgid "New master password (at least 8 characters)"
+msgstr "New master password (at least 8 characters)"
+
+msgid "No Album"
+msgstr "No Album"
+
 msgid "No encrypted files in this view"
 msgstr "No encrypted files in this view"
 
+msgid "No files or folders queued yet"
+msgstr "No files or folders queued yet"
+
 msgid "No tags yet"
 msgstr "No tags yet"
+
+msgid "Or enter a new album name..."
+msgstr "Or enter a new album name..."
+
+msgid "Organization"
+msgstr "Organization"
 
 msgid "Original"
 msgstr "Original"
@@ -201,6 +372,9 @@ msgstr "Other Files"
 
 msgid "Password"
 msgstr "Password"
+
+msgid "Password update failed: {}"
+msgstr "Password update failed: {}"
 
 msgid "Passwords do not match."
 msgstr "Passwords do not match."
@@ -214,11 +388,17 @@ msgstr "Photos"
 msgid "Play"
 msgstr "Play"
 
+msgid "Playback Decode Max Resolution"
+msgstr "Playback Decode Max Resolution"
+
 msgid "Please enter both vault directory and master password."
 msgstr "Please enter both vault directory and master password."
 
 msgid "Please enter both vault directory and recovery key."
 msgstr "Please enter both vault directory and recovery key."
+
+msgid "Please enter your current master password."
+msgstr "Please enter your current master password."
 
 msgid "Please select a directory for the new vault."
 msgstr "Please select a directory for the new vault."
@@ -232,11 +412,20 @@ msgstr "Private Vault"
 msgid "Private Vault — Encrypted Photo & File Safe"
 msgstr "Private Vault — Encrypted Photo & File Safe"
 
+msgid "Quick Unlock with Windows Hello"
+msgstr "Quick Unlock with Windows Hello"
+
 msgid "Re-enter master password"
 msgstr "Re-enter master password"
 
+msgid "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
+msgstr "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
+
 msgid "Ready"
 msgstr "Ready"
+
+msgid "Recent Vaults"
+msgstr "Recent Vaults"
 
 msgid "Recovery Key"
 msgstr "Recovery Key"
@@ -246,6 +435,9 @@ msgstr "Recovery Key (Base32)"
 
 msgid "Recovery unlock failed: {}"
 msgstr "Recovery unlock failed: {}"
+
+msgid "Reduced Motion"
+msgstr "Reduced Motion"
 
 msgid "Region"
 msgstr "Region"
@@ -265,11 +457,23 @@ msgstr "Save & Sync Now"
 msgid "Save Your Recovery Key"
 msgstr "Save Your Recovery Key"
 
+msgid "Scan subfolders recursively"
+msgstr "Scan subfolders recursively"
+
 msgid "Search files..."
 msgstr "Search files..."
 
 msgid "Secret Access Key"
 msgstr "Secret Access Key"
+
+msgid "Security"
+msgstr "Security"
+
+msgid "Select Files for Batch Import"
+msgstr "Select Files for Batch Import"
+
+msgid "Select Folders for Batch Import"
+msgstr "Select Folders for Batch Import"
 
 msgid "Select Private Vault Directory"
 msgstr "Select Private Vault Directory"
@@ -283,6 +487,21 @@ msgstr "Select a local or mounted NAS folder..."
 msgid "Select or enter vault folder path..."
 msgstr "Select or enter vault folder path..."
 
+msgid "Settings"
+msgstr "Settings"
+
+msgid "Settings Center"
+msgstr "Settings Center"
+
+msgid "Skip duplicate files (BLAKE3)"
+msgstr "Skip duplicate files (BLAKE3)"
+
+msgid "Skipped: {}"
+msgstr "Skipped: {}"
+
+msgid "Sky Blue"
+msgstr "Sky Blue"
+
 msgid "Star"
 msgstr "Star"
 
@@ -291,6 +510,12 @@ msgstr "Starred"
 
 msgid "Starred {} selected file(s)"
 msgstr "Starred {} selected file(s)"
+
+msgid "Start Import"
+msgstr "Start Import"
+
+msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
+msgstr "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
 
 msgid "Streaming encrypted video..."
 msgstr "Streaming encrypted video..."
@@ -313,6 +538,12 @@ msgstr "Syncing..."
 msgid "TAGS"
 msgstr "TAGS"
 
+msgid "Theme & Language"
+msgstr "Theme & Language"
+
+msgid "UI Language"
+msgstr "UI Language"
+
 msgid "Unlock"
 msgstr "Unlock"
 
@@ -325,11 +556,20 @@ msgstr "Unlock failed: {}"
 msgid "Unlock with Recovery Key"
 msgstr "Unlock with Recovery Key"
 
+msgid "Unlock with Windows Hello"
+msgstr "Unlock with Windows Hello"
+
 msgid "Unlocked via recovery key"
 msgstr "Unlocked via recovery key"
 
 msgid "Unsupported sync backend mode."
 msgstr "Unsupported sync backend mode."
+
+msgid "Update Master Password"
+msgstr "Update Master Password"
+
+msgid "Updating password..."
+msgstr "Updating password..."
 
 msgid "Username"
 msgstr "Username"
@@ -337,8 +577,14 @@ msgstr "Username"
 msgid "VIRTUAL ALBUMS"
 msgstr "VIRTUAL ALBUMS"
 
+msgid "Vault Cryptography"
+msgstr "Vault Cryptography"
+
 msgid "Vault Directory"
 msgstr "Vault Directory"
+
+msgid "Vault ID: {}"
+msgstr "Vault ID: {}"
 
 msgid "Vault locked — keys zeroized from memory"
 msgstr "Vault locked — keys zeroized from memory"
@@ -346,11 +592,20 @@ msgstr "Vault locked — keys zeroized from memory"
 msgid "Vault unlocked (zero-knowledge session active)"
 msgstr "Vault unlocked (zero-knowledge session active)"
 
+msgid "Vault unlocked via Windows Hello"
+msgstr "Vault unlocked via Windows Hello"
+
 msgid "Verification error: {}"
 msgstr "Verification error: {}"
 
 msgid "Verify"
 msgstr "Verify"
+
+msgid "Verify your identity to enable Windows Hello for Private Vault"
+msgstr "Verify your identity to enable Windows Hello for Private Vault"
+
+msgid "Verify your identity to unlock Private Vault"
+msgstr "Verify your identity to unlock Private Vault"
 
 msgid "Verifying all encrypted chunks & BLAKE3 digests..."
 msgstr "Verifying all encrypted chunks & BLAKE3 digests..."
@@ -364,197 +619,17 @@ msgstr "Video playback error: {}"
 msgid "Videos"
 msgstr "Videos"
 
+msgid "Violet"
+msgstr "Violet"
+
+msgid "Virtual Album Assignment"
+msgstr "Virtual Album Assignment"
+
 msgid "WebDAV endpoint URL"
 msgstr "WebDAV endpoint URL"
 
 msgid "WebDAV endpoint URL is required."
 msgstr "WebDAV endpoint URL is required."
-
-msgid "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
-msgstr "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
-
-msgid "Zero-Knowledge Encrypted Safe"
-msgstr "Zero-Knowledge Encrypted Safe"
-
-msgid "{} files · {} · {} chunks · RAM {}"
-msgstr "{} files · {} · {} chunks · RAM {}"
-
-msgid "{} selected"
-msgstr "{} selected"
-
-msgid "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
-msgstr "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
-
-msgid "About"
-msgstr "About"
-
-msgid "Accent Color"
-msgstr "Accent Color"
-
-msgid "Acrylic"
-msgstr "Acrylic"
-
-msgid "Amber"
-msgstr "Amber"
-
-msgid "Appearance"
-msgstr "Appearance"
-
-msgid "Audio Accompaniment Engine"
-msgstr "Audio Accompaniment Engine"
-
-msgid "Backdrop Blur Preset"
-msgstr "Backdrop Blur Preset"
-
-msgid "Change Master Password"
-msgstr "Change Master Password"
-
-msgid "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
-msgstr "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
-
-msgid "Clear RAM Cache"
-msgstr "Clear RAM Cache"
-
-msgid "Color Mode"
-msgstr "Color Mode"
-
-msgid "Confirm new master password"
-msgstr "Confirm new master password"
-
-msgid "Current RAM Cache Usage: {}"
-msgstr "Current RAM Cache Usage: {}"
-
-msgid "Current master password"
-msgstr "Current master password"
-
-msgid "Decoded Image RAM Cache"
-msgstr "Decoded Image RAM Cache"
-
-msgid "Decoded RAM cache cleared"
-msgstr "Decoded RAM cache cleared"
-
-msgid "Default"
-msgstr "Default"
-
-msgid "Disable spring transitions and hover animations across all views."
-msgstr "Disable spring transitions and hover animations across all views."
-
-msgid "Done"
-msgstr "Done"
-
-msgid "Encrypted Video Streaming"
-msgstr "Encrypted Video Streaming"
-
-msgid "Fallback ffplay (Loopback Stream)"
-msgstr "Fallback ffplay (Loopback Stream)"
-
-msgid "Follow System"
-msgstr "Follow System"
-
-msgid "Frosted"
-msgstr "Frosted"
-
-msgid "Lime"
-msgstr "Lime"
-
-msgid "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
-msgstr "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
-
-msgid "Master password updated without re-encrypting vault files."
-msgstr "Master password updated without re-encrypting vault files."
-
-msgid "Media & Cache"
-msgstr "Media & Cache"
-
-msgid "Memory Budget (Cleared Immediately on Vault Lock)"
-msgstr "Memory Budget (Cleared Immediately on Vault Lock)"
-
-msgid "Monochrome"
-msgstr "Monochrome"
-
-msgid "Native cpal (Audio Master Clock)"
-msgstr "Native cpal (Audio Master Clock)"
-
-msgid "New master password (at least 8 characters)"
-msgstr "New master password (at least 8 characters)"
-
-msgid "Password update failed: {}"
-msgstr "Password update failed: {}"
-
-msgid "Playback Decode Max Resolution"
-msgstr "Playback Decode Max Resolution"
-
-msgid "Please enter your current master password."
-msgstr "Please enter your current master password."
-
-msgid "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
-msgstr "Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files."
-
-msgid "Reduced Motion"
-msgstr "Reduced Motion"
-
-msgid "Security"
-msgstr "Security"
-
-msgid "Settings"
-msgstr "Settings"
-
-msgid "Settings Center"
-msgstr "Settings Center"
-
-msgid "Sky Blue"
-msgstr "Sky Blue"
-
-msgid "Theme & Language"
-msgstr "Theme & Language"
-
-msgid "UI Language"
-msgstr "UI Language"
-
-msgid "Update Master Password"
-msgstr "Update Master Password"
-
-msgid "Updating password..."
-msgstr "Updating password..."
-
-msgid "Vault Cryptography"
-msgstr "Vault Cryptography"
-
-msgid "Vault ID: {}"
-msgstr "Vault ID: {}"
-
-msgid "Violet"
-msgstr "Violet"
-
-msgid "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
-msgstr "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
-
-msgid "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
-msgstr "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
-
-msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
-msgstr "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
-
-msgid "Quick Unlock with Windows Hello"
-msgstr "Quick Unlock with Windows Hello"
-
-msgid "Recent Vaults"
-msgstr "Recent Vaults"
-
-msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
-msgstr "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
-
-msgid "Unlock with Windows Hello"
-msgstr "Unlock with Windows Hello"
-
-msgid "Vault unlocked via Windows Hello"
-msgstr "Vault unlocked via Windows Hello"
-
-msgid "Verify your identity to enable Windows Hello for Private Vault"
-msgstr "Verify your identity to enable Windows Hello for Private Vault"
-
-msgid "Verify your identity to unlock Private Vault"
-msgstr "Verify your identity to unlock Private Vault"
 
 msgid "Windows Hello (PIN / Fingerprint / Face)"
 msgstr "Windows Hello (PIN / Fingerprint / Face)"
@@ -573,3 +648,36 @@ msgstr "Windows Hello quick unlock enabled."
 
 msgid "Windows Hello verification was canceled."
 msgstr "Windows Hello verification was canceled."
+
+msgid "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
+msgstr "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
+
+msgid "Zero-Knowledge Encrypted Safe"
+msgstr "Zero-Knowledge Encrypted Safe"
+
+msgid "Zero-knowledge local encryption (XChaCha20-Poly1305)"
+msgstr "Zero-knowledge local encryption (XChaCha20-Poly1305)"
+
+msgid "e.g. Travel, Family, 2026"
+msgstr "e.g. Travel, Family, 2026"
+
+msgid "{} file(s) ready · {}"
+msgstr "{} file(s) ready · {}"
+
+msgid "{} files · {} · {} chunks · RAM {}"
+msgstr "{} files · {} · {} chunks · RAM {}"
+
+msgid "{} non-media skipped"
+msgstr "{} non-media skipped"
+
+msgid "{} selected"
+msgstr "{} selected"
+
+msgid "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
+msgstr "• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)"
+
+msgid "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
+msgstr "• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption"
+
+msgid "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"
+msgstr "• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs"

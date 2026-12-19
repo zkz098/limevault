@@ -61,25 +61,28 @@ export component LightboxOverlay inherits Rectangle {
 
         // Header bar
         Rectangle {
-            height: 56px;
+            height: 60px;
             background: Theme.bg_toolbar;
             border-width: 1px;
             border-color: Theme.border_subtle;
 
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 12px;
+                padding-bottom: 12px;
                 alignment: space-between;
-                spacing: 12px;
+                spacing: 14px;
 
                 VerticalLayout {
                     alignment: center;
+                    spacing: 2px;
                     Text { text: root.title-text; color: Theme.text_primary; font-size: 14px; font-weight: 700; overflow: elide; }
                     Text { text: root.meta-text; color: Theme.text_muted; font-size: 11px; overflow: elide; }
                 }
 
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 10px;
                     alignment: end;
 
                     SecondaryButton {
@@ -126,14 +129,16 @@ export component LightboxOverlay inherits Rectangle {
 
         // Tags & Albums Strip
         Rectangle {
-            height: 44px;
+            height: 48px;
             background: Theme.bg_sidebar;
             border-width: 1px;
             border-color: Theme.border_subtle;
 
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 9px;
+                padding-bottom: 9px;
                 spacing: 8px;
                 alignment: start;
 
@@ -148,8 +153,8 @@ export component LightboxOverlay inherits Rectangle {
                 }
                 CustomTextInput {
                     horizontal-stretch: 0;
-                    width: 148px;
-                    input-height: 28px;
+                    width: 154px;
+                    input-height: 30px;
                     placeholder: @tr("+ tag (Enter)");
                     text <=> root.new-tag-input;
                     accepted => {
@@ -160,7 +165,10 @@ export component LightboxOverlay inherits Rectangle {
                     }
                 }
 
-                if root.file-albums.length > 0 : Rectangle { width: 1px; height: 20px; background: Theme.border_default; }
+                if root.file-albums.length > 0 : VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 1px; height: 20px; background: Theme.border_default; }
+                }
                 if root.file-albums.length > 0 : VerticalLayout {
                     alignment: center;
                     Image { source: @image-url("assets/icons/folder.svg"); colorize: Theme.text_dim; width: 13px; height: 13px; }
@@ -293,14 +301,16 @@ export component LightboxOverlay inherits Rectangle {
 
         // Video transport bar
         if root.is-video : Rectangle {
-            height: 56px;
+            height: 60px;
             background: Theme.bg_toolbar;
             border-width: 1px;
             border-color: Theme.border_subtle;
 
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 12px;
+                padding-bottom: 12px;
                 spacing: 10px;
                 alignment: center;
 
@@ -314,7 +324,7 @@ export component LightboxOverlay inherits Rectangle {
 
                 seek-track := Rectangle {
                     horizontal-stretch: 1;
-                    height: 28px;
+                    height: 36px;
                     background: transparent;
 
                     Rectangle {
@@ -355,7 +365,7 @@ export component LightboxOverlay inherits Rectangle {
 
                 vol-track := Rectangle {
                     width: 84px;
-                    height: 28px;
+                    height: 36px;
                     background: transparent;
 
                     Rectangle {

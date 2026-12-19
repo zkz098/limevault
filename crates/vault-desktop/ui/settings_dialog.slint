@@ -68,8 +68,8 @@ export component SettingsDialog inherits Rectangle {
         drop-shadow-color: Theme.shadow_modal;
 
         VerticalLayout {
-            padding: 22px;
-            spacing: 14px;
+            padding: 24px;
+            spacing: 16px;
 
             // Header
             HorizontalLayout {
@@ -93,15 +93,18 @@ export component SettingsDialog inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
-                SecondaryButton {
-                    icon: @image-url("assets/icons/close.svg");
-                    clicked => { root.close(); }
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        icon: @image-url("assets/icons/close.svg");
+                        clicked => { root.close(); }
+                    }
                 }
             }
 
             // Tab Strip (wrapping FlexboxLayout so tabs never clip)
             FlexboxLayout {
-                spacing: 8px;
+                spacing: 10px;
                 alignment: start;
                 TabButton {
                     icon: @image-url("assets/icons/palette.svg");
@@ -385,10 +388,13 @@ export component SettingsDialog inherits Rectangle {
                             spacing: 12px;
                             alignment: space-between;
                             Text { horizontal-stretch: 1; text: @tr("Current RAM Cache Usage: {}", root.cache-usage-text); color: Theme.text_secondary; font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
-                            SecondaryButton {
-                                icon: @image-url("assets/icons/trash.svg");
-                                text: @tr("Clear RAM Cache");
-                                clicked => { root.clear-ram-cache(); }
+                            VerticalLayout {
+                                alignment: center;
+                                SecondaryButton {
+                                    icon: @image-url("assets/icons/trash.svg");
+                                    text: @tr("Clear RAM Cache");
+                                    clicked => { root.clear-ram-cache(); }
+                                }
                             }
                         }
 

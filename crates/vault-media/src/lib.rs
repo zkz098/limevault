@@ -9,6 +9,7 @@ pub mod audio;
 #[cfg(feature = "audio-cpal")]
 pub mod audio_cpal;
 pub mod audio_player;
+pub mod batch;
 pub mod image_pipe;
 pub mod range_server;
 pub mod video;
@@ -24,6 +25,11 @@ pub use audio::{
     PcmAudioFeeder,
 };
 pub use audio_player::AudioPlaybackHandle;
+pub use batch::{
+    BatchAlbumMode, BatchImportOptions, BatchImportSummary, BatchProgress, ScanOptions, ScanResult,
+    ScannedImportItem, compute_file_blake3, is_media_path, parse_tag_list, run_batch_import,
+    scan_import_sources,
+};
 pub use image_pipe::{
     PREVIEW_MAX_EDGE, ProcessedImage, RgbaImageBuf, THUMBNAIL_MAX_EDGE, decode_rgba_for_display,
     decode_thumbhash_rgba, fit_dimensions, is_supported_image_mime, process_image_bytes,

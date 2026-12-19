@@ -8,22 +8,32 @@ import {
     SearchInput,
     SecondaryButton,
 } from "controls.slint";
-import { AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, RecentVaultEntry, TagEntry } from "types.slint";
+import {
+    AlbumEntry,
+    GalleryItem,
+    GalleryRow,
+    ImportSourceEntry,
+    LightboxAlbumEntry,
+    RecentVaultEntry,
+    TagEntry,
+} from "types.slint";
 import { GalleryTile } from "gallery_tile.slint";
+import { ImportModal, ImportState } from "import_modal.slint";
 import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
+import { RecoveryKeyModal } from "recovery_modal.slint";
 import { SettingsDialog } from "settings_dialog.slint";
 import { Sidebar } from "sidebar.slint";
 import { SyncModal } from "sync_modal.slint";
 
 export {
-    Theme, ColorModePref, ThemeAccent, OpacityPreset,
-    AlbumEntry, GalleryItem, GalleryRow, LightboxAlbumEntry, RecentVaultEntry, TagEntry,
+    Theme, ColorModePref, ThemeAccent, OpacityPreset, ImportState,
+    AlbumEntry, GalleryItem, GalleryRow, ImportSourceEntry, LightboxAlbumEntry, RecentVaultEntry, TagEntry,
 }
 
 export component MainWindow inherits Window {
     title: @tr("Private Vault — Encrypted Photo & File Safe");
-    min-width: 1020px;
+    min-width: 1080px;
     min-height: 640px;
     preferred-width: 1360px;
     preferred-height: 840px;
@@ -185,6 +195,10 @@ export component MainWindow inherits Window {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 if (root.settings-open) { root.settings-open = false; return accept; }
+                if (ImportState.open) {
+                    if (!ImportState.running) { ImportState.close-modal(); }
+                    return accept;
+                }
                 if (root.sync-modal-open) { root.sync-modal-open = false; return accept; }
                 if (root.lightbox-open) { root.close-lightbox(); return accept; }
             }
@@ -244,7 +258,7 @@ export component MainWindow inherits Window {
 
                 // Top toolbar (limedl style)
                 Rectangle {
-                    height: 58px;
+                    height: 62px;
                     background: Theme.bg_toolbar;
 
                     Rectangle {
@@ -255,13 +269,15 @@ export component MainWindow inherits Window {
                     }
 
                     HorizontalLayout {
-                        padding-left: 18px;
-                        padding-right: 18px;
-                        spacing: 12px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 13px;
+                        padding-bottom: 13px;
+                        spacing: 16px;
                         alignment: space-between;
 
                         HorizontalLayout {
-                            spacing: 14px;
+                            spacing: 16px;
                             alignment: start;
 
                             Text {
@@ -279,7 +295,7 @@ export component MainWindow inherits Window {
                             }
 
                             SearchInput {
-                                input-width: 240px;
+                                input-width: 220px;
                                 placeholder: @tr("Search files...");
                                 text <=> root.search-query;
                                 edited(txt) => { root.filter-changed(txt, root.media-filter); }
@@ -287,7 +303,7 @@ export component MainWindow inherits Window {
                         }
 
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 10px;
                             alignment: end;
 
                             PrimaryButton {
@@ -324,7 +340,7 @@ export component MainWindow inherits Window {
 
                 // Animated batch multi-select bar
                 Rectangle {
-                    height: root.selected-count > 0 ? 46px : 0px;
+                    height: root.selected-count > 0 ? 52px : 0px;
                     opacity: root.selected-count > 0 ? 1.0 : 0.0;
                     visible: root.selected-count > 0 || self.height > 0.5px;
                     animate height, opacity { duration: Theme.anim_normal; easing: ease-out; }
@@ -334,13 +350,15 @@ export component MainWindow inherits Window {
                     border-color: Theme.accent_primary;
 
                     HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 8px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 10px;
                         alignment: space-between;
 
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 10px;
                             Text {
                                 text: @tr("{} selected", root.selected-count);
                                 color: Theme.accent_primary;
@@ -349,14 +367,15 @@ export component MainWindow inherits Window {
                                 vertical-alignment: center;
                             }
                             SecondaryButton {
+                                button-height: 32px;
                                 icon: @image-url("assets/icons/star.svg");
                                 text: @tr("Star");
                                 clicked => { root.batch-favorite(); }
                             }
                             CustomTextInput {
                                 horizontal-stretch: 0;
-                                width: 150px;
-                                input-height: 30px;
+                                width: 156px;
+                                input-height: 32px;
                                 placeholder: @tr("Batch tag...");
                                 text <=> root.batch-tag-input;
                                 accepted => {
@@ -366,14 +385,21 @@ export component MainWindow inherits Window {
                                     }
                                 }
                             }
-                            for alb in root.sidebar-albums : FilterPill {
-                                label: "+ " + alb.name;
-                                active: false;
-                                clicked => { root.batch-add-to-album(alb.album-id); }
+                            for alb in root.sidebar-albums : VerticalLayout {
+                                alignment: center;
+                                FilterPill {
+                                    label: "+ " + alb.name;
+                                    active: false;
+                                    clicked => { root.batch-add-to-album(alb.album-id); }
+                                }
                             }
                         }
 
-                        SecondaryButton { text: @tr("Clear"); clicked => { root.batch-clear-selection(); } }
+                        SecondaryButton {
+                            button-height: 32px;
+                            text: @tr("Clear");
+                            clicked => { root.batch-clear-selection(); }
+                        }
                     }
                 }
 
@@ -439,14 +465,15 @@ export component MainWindow inherits Window {
 
                 // Bottom status bar
                 Rectangle {
-                    height: 30px;
+                    height: 34px;
                     background: Theme.bg_toolbar;
 
                     Rectangle { width: 100%; height: 1px; background: Theme.border_subtle; }
 
                     HorizontalLayout {
-                        padding-left: 18px;
-                        padding-right: 18px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 12px;
                         alignment: space-between;
 
                         Text { text: root.status-text; color: Theme.text_muted; font-size: 11px; vertical-alignment: center; }
@@ -457,48 +484,13 @@ export component MainWindow inherits Window {
         }
 
         // Animated Recovery key modal
-        Rectangle {
-            width: 100%;
-            height: 100%;
-            visible: root.created-recovery-key != "" || self.opacity > 0.01;
-            opacity: root.created-recovery-key != "" ? 1.0 : 0.0;
-            animate opacity { duration: Theme.anim_normal; easing: ease-out; }
-            background: Theme.bg_scrim;
-            backdrop-blur: Theme.blur_scrim;
-            TouchArea { enabled: root.created-recovery-key != ""; }
-            Rectangle {
-                width: 560px;
-                height: rec-box.preferred-height;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2 + (root.created-recovery-key != "" ? 0px : 14px);
-                animate y { duration: Theme.anim_spring; easing: spring; }
-                background: Theme.bg_modal;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: Theme.status_amber;
-                drop-shadow-blur: 28px;
-                drop-shadow-color: Theme.shadow_modal;
+        RecoveryKeyModal {
+            recovery-key: root.created-recovery-key;
+            dismiss => { root.dismiss-recovery-modal(); }
+        }
 
-                rec-box := VerticalLayout {
-                    padding: 24px;
-                    spacing: 14px;
-                    Text { text: @tr("Save Your Recovery Key"); color: Theme.status_amber; font-size: 18px; font-weight: 700; }
-                    Text {
-                        text: @tr("Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password.");
-                        color: Theme.text_secondary;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                    CustomTextInput {
-                        text: root.created-recovery-key;
-                        read-only: true;
-                    }
-                    HorizontalLayout {
-                        alignment: end;
-                        PrimaryButton { text: @tr("I Have Saved It Safely"); clicked => { root.dismiss-recovery-modal(); } }
-                    }
-                }
-            }
+        ImportModal {
+            albums: root.sidebar-albums;
         }
 
         SyncModal {
