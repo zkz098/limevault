@@ -104,6 +104,7 @@ fn run_batch_import_deduplicates_creates_folder_albums_and_applies_tags() {
         skip_duplicates: true,
         album_mode: BatchAlbumMode::ByFolderName,
         tags: vec!["Summer".into(), "2026".into()],
+        concurrency: Some(4),
     };
     let cancel = AtomicBool::new(false);
     let mut ticks = 0usize;
@@ -135,8 +136,9 @@ fn run_batch_import_honors_cancellation() {
     let dir = tempdir().unwrap();
     let src_dir = dir.path().join("CancelDir");
     fs::create_dir_all(&src_dir).unwrap();
-    fs::write(src_dir.join("1.png"), make_png(1)).unwrap();
-    fs::write(src_dir.join("2.png"), make_png(2)).unwrap();
+    for i in 0u8..12 {
+        fs::write(src_dir.join(format!("{i:02}.png")), make_png(i + 1)).unwrap();
+    }
 
     let (vault, _) = Vault::init(
         dir.path().join("vault"),
@@ -147,17 +149,82 @@ fn run_batch_import_honors_cancellation() {
 
     let scan = scan_import_sources(&[src_dir], ScanOptions::default());
     let cancel = AtomicBool::new(false);
-    let summary = run_batch_import(
-        &vault,
-        &scan.items,
-        &BatchImportOptions::default(),
-        &cancel,
-        |p| {
-            if p.processed >= 1 {
-                cancel.store(true, Ordering::Relaxed);
-            }
-        },
-    );
+    let opts = BatchImportOptions {
+        concurrency: Some(1),
+        ..BatchImportOptions::default()
+    };
+    let summary = run_batch_import(&vault, &scan.items, &opts, &cancel, |p| {
+        if p.processed >= 1 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
     assert!(summary.cancelled);
-    assert_eq!(summary.imported, 1);
+    assert!(summary.imported >= 1);
+    assert!(summary.imported < scan.items.len());
+    assert!(vault.verify_all().unwrap().is_ok());
+
+    // Pre-cancelled run stops immediately without importing any files
+    let pre_cancel = AtomicBool::new(true);
+    let empty_run = run_batch_import(&vault, &scan.items, &opts, &pre_cancel, |_| {});
+    assert!(empty_run.cancelled);
+    assert_eq!(empty_run.imported, 0);
+}
+
+#[test]
+fn run_batch_import_parallel_workers_preserve_integrity_and_dedup() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("ParallelSet");
+    let sub_a = root.join("Alpha");
+    let sub_b = root.join("Beta");
+    fs::create_dir_all(&sub_a).unwrap();
+    fs::create_dir_all(&sub_b).unwrap();
+
+    // 16 unique PNGs + 4 exact duplicates racing across 4 worker threads
+    for i in 0u8..8 {
+        fs::write(sub_a.join(format!("a_{i:02}.png")), make_png(i + 1)).unwrap();
+        fs::write(sub_b.join(format!("b_{i:02}.png")), make_png(i + 100)).unwrap();
+    }
+    for dup in 0u8..4 {
+        fs::write(sub_b.join(format!("dup_{dup:02}.png")), make_png(dup + 1)).unwrap();
+    }
+
+    let (vault, _) = Vault::init(
+        dir.path().join("vault"),
+        b"parallel-pw",
+        Argon2Params::fast_for_tests(),
+    )
+    .unwrap();
+
+    let scan = scan_import_sources(&[root], ScanOptions::default());
+    assert_eq!(scan.items.len(), 20);
+
+    let opts = BatchImportOptions {
+        skip_duplicates: true,
+        album_mode: BatchAlbumMode::ByFolderName,
+        tags: vec!["Parallel".into()],
+        concurrency: Some(4),
+    };
+    let cancel = AtomicBool::new(false);
+    let mut last_processed = 0usize;
+    let summary = run_batch_import(&vault, &scan.items, &opts, &cancel, |p| {
+        assert!(p.processed > last_processed);
+        last_processed = p.processed;
+    });
+
+    assert_eq!(last_processed, 20);
+    assert_eq!(summary.imported, 16);
+    assert_eq!(summary.skipped, 4);
+    assert_eq!(summary.failed, 0);
+    assert_eq!(summary.albums_created, 2);
+    assert!(!summary.cancelled);
+
+    let files = vault.list_files().unwrap();
+    assert_eq!(files.len(), 16);
+    for f in &files {
+        let ann = vault.get_annotation(f.uuid()).unwrap();
+        assert!(ann.tags.contains_key("parallel"));
+    }
+    let report = vault.verify_all().unwrap();
+    assert!(report.is_ok(), "verify_all failed: {:?}", report.failures);
+    assert_eq!(report.files_checked, 16);
 }

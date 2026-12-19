@@ -1,51 +1,30 @@
-//! Batch file & folder import pipeline with media filtering, BLAKE3 deduplication,
-//! virtual album mapping, batch tagging, live progress reporting, and cancellation.
+//! Bounded multi-threaded batch file & folder import pipeline with BLAKE3 deduplication,
+//! virtual album mapping, batch tagging, batched `redb` commits, live progress, and cancellation.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
 
 use uuid::Uuid;
-use vault_store::{Vault, guess_mime};
+use vault_store::{FileRecord, Vault};
 
-use crate::{import_media_file, is_supported_image_mime, is_supported_video_mime};
+pub use crate::batch_scan::{
+    ScanOptions, ScanResult, ScannedImportItem, compute_file_blake3, is_media_path, parse_tag_list,
+    scan_import_sources,
+};
+use crate::prepare_media_file;
 
-/// Options controlling how local files and folders are discovered before import.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScanOptions {
-    /// Recurse into subdirectories when scanning folder sources.
-    pub recursive: bool,
-    /// Only include supported photo and video files.
-    pub media_only: bool,
-}
+/// Maximum records committed per batched `redb` write transaction on the coordinator thread.
+const COMMIT_BATCH_LIMIT: usize = 16;
 
-impl Default for ScanOptions {
-    fn default() -> Self {
-        Self {
-            recursive: true,
-            media_only: false,
-        }
-    }
-}
-
-/// A single local file discovered and queued for batch import.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScannedImportItem {
-    pub path: PathBuf,
-    pub size_bytes: u64,
-    pub virtual_path: String,
-    /// Derived album name when the item originated from a folder source.
-    pub folder_album: Option<String>,
-}
-
-/// Aggregated result of scanning one or more file/folder paths.
-#[derive(Debug, Clone, Default)]
-pub struct ScanResult {
-    pub items: Vec<ScannedImportItem>,
-    pub total_bytes: u64,
-    pub filtered_out: usize,
+/// Default bounded parallelism for batch imports (`min(cpu_cores, 4)` to balance throughput & RAM).
+pub fn default_batch_concurrency() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 4)
 }
 
 /// How imported files should be assigned to virtual albums.
@@ -68,6 +47,8 @@ pub struct BatchImportOptions {
     pub skip_duplicates: bool,
     pub album_mode: BatchAlbumMode,
     pub tags: Vec<String>,
+    /// Optional explicit worker count (`None` uses [`default_batch_concurrency`]).
+    pub concurrency: Option<usize>,
 }
 
 /// Incremental progress snapshot emitted during [`run_batch_import`].
@@ -91,197 +72,6 @@ pub struct BatchImportSummary {
     pub albums_created: usize,
     pub cancelled: bool,
     pub errors: Vec<String>,
-}
-
-/// Check whether `path` has a supported image or video file extension.
-pub fn is_media_path(path: &Path) -> bool {
-    let mime = guess_mime(path);
-    is_supported_image_mime(&mime) || is_supported_video_mime(&mime)
-}
-
-/// Parse a user-entered tag string (comma, semicolon, or newline separated) into
-/// deduplicated, trimmed tag labels.
-pub fn parse_tag_list(raw: &str) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for piece in raw.split([',', '，', ';', '；', '\n', '\r']) {
-        let trimmed = piece.trim().trim_start_matches('#').trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let norm = trimmed.to_lowercase();
-        if seen.insert(norm) {
-            out.push(trimmed.to_string());
-        }
-    }
-    out
-}
-
-/// Stream a local file and compute its BLAKE3 content digest without loading the whole file in RAM.
-pub fn compute_file_blake3(path: &Path) -> io::Result<[u8; 32]> {
-    let mut file = File::open(path)?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(*hasher.finalize().as_bytes())
-}
-
-/// Discover all importable files from a mixed list of file and folder paths.
-pub fn scan_import_sources(sources: &[PathBuf], options: ScanOptions) -> ScanResult {
-    let mut result = ScanResult::default();
-    let mut seen_paths: HashSet<PathBuf> = HashSet::new();
-
-    for src in sources {
-        if src.is_file() {
-            collect_single_file(src, None, None, options, &mut seen_paths, &mut result);
-        } else if src.is_dir() {
-            let root_name = folder_display_name(src);
-            walk_directory(src, src, &root_name, options, &mut seen_paths, &mut result);
-        }
-    }
-
-    result.items.sort_by(|a, b| a.path.cmp(&b.path));
-    result
-}
-
-fn walk_directory(
-    base_dir: &Path,
-    dir: &Path,
-    root_name: &str,
-    options: ScanOptions,
-    seen_paths: &mut HashSet<PathBuf>,
-    result: &mut ScanResult,
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|de| de.path())).collect();
-    paths.sort();
-
-    for path in paths {
-        if is_ignored_dir_entry(&path) {
-            continue;
-        }
-        if path.is_dir() {
-            if options.recursive {
-                walk_directory(base_dir, &path, root_name, options, seen_paths, result);
-            }
-            continue;
-        }
-        if path.is_file() {
-            let rel_vpath = build_folder_virtual_path(base_dir, &path, root_name);
-            let album_name = build_folder_album_name(base_dir, &path, root_name);
-            collect_single_file(
-                &path,
-                Some(rel_vpath),
-                Some(album_name),
-                options,
-                seen_paths,
-                result,
-            );
-        }
-    }
-}
-
-fn collect_single_file(
-    path: &Path,
-    virtual_path: Option<String>,
-    folder_album: Option<String>,
-    options: ScanOptions,
-    seen_paths: &mut HashSet<PathBuf>,
-    result: &mut ScanResult,
-) {
-    let key = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if !seen_paths.insert(key) {
-        return;
-    }
-    if options.media_only && !is_media_path(path) {
-        result.filtered_out += 1;
-        return;
-    }
-    let size_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let vpath = virtual_path.unwrap_or_else(|| {
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("unnamed");
-        format!("/{name}")
-    });
-    result.total_bytes = result.total_bytes.saturating_add(size_bytes);
-    result.items.push(ScannedImportItem {
-        path: path.to_path_buf(),
-        size_bytes,
-        virtual_path: vpath,
-        folder_album,
-    });
-}
-
-fn is_ignored_dir_entry(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return true;
-    };
-    if name.starts_with('.') {
-        return true;
-    }
-    let lower = name.to_ascii_lowercase();
-    matches!(lower.as_str(), "thumbs.db" | "desktop.ini")
-        || lower.ends_with(".tmp")
-        || lower.ends_with(".part")
-        || lower.ends_with(".crdownload")
-}
-
-fn folder_display_name(dir: &Path) -> String {
-    dir.file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Imported Folder")
-        .to_string()
-}
-
-fn build_folder_virtual_path(base_dir: &Path, file_path: &Path, root_name: &str) -> String {
-    let rel = file_path
-        .strip_prefix(base_dir)
-        .ok()
-        .map(|p| {
-            p.components()
-                .filter_map(|c| c.as_os_str().to_str())
-                .collect::<Vec<_>>()
-                .join("/")
-        })
-        .filter(|s| !s.is_empty());
-    match rel {
-        Some(r) => format!("/{root_name}/{r}"),
-        None => format!(
-            "/{root_name}/{}",
-            file_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("unnamed")
-        ),
-    }
-}
-
-fn build_folder_album_name(base_dir: &Path, file_path: &Path, root_name: &str) -> String {
-    let rel_parent = file_path
-        .parent()
-        .and_then(|p| p.strip_prefix(base_dir).ok())
-        .map(|p| {
-            p.components()
-                .filter_map(|c| c.as_os_str().to_str())
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .filter(|s| !s.is_empty());
-    match rel_parent {
-        Some(sub) => format!("{root_name} / {sub}"),
-        None => root_name.to_string(),
-    }
 }
 
 struct AlbumResolver {
@@ -324,8 +114,15 @@ impl AlbumResolver {
     }
 }
 
-/// Execute a batch import sequentially into `vault`, honoring deduplication, album mapping,
-/// batch tags, cancellation, and invoking `on_progress` after each item.
+enum WorkerOutcome {
+    Prepared { idx: usize, record: Box<FileRecord> },
+    Skipped { idx: usize },
+    Failed { idx: usize, error: String },
+}
+
+/// Execute a batch import into `vault` using a bounded parallel worker pool for hashing,
+/// photo/video preprocessing, chunk encryption, and CAS writes, while a single coordinator
+/// batches `redb` index commits, updates albums/tags, and emits ordered progress updates.
 pub fn run_batch_import<F>(
     vault: &Vault,
     items: &[ScannedImportItem],
@@ -341,55 +138,261 @@ where
         total,
         ..BatchImportSummary::default()
     };
+    if total == 0 {
+        return summary;
+    }
 
-    let mut known_hashes: HashSet<[u8; 32]> = if options.skip_duplicates {
-        vault
-            .list_files()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| r.plain_blake3)
-            .collect()
-    } else {
-        HashSet::new()
-    };
-
+    let known_hashes = Mutex::new(load_known_hashes(vault, options.skip_duplicates));
     let mut albums = AlbumResolver::load(vault);
     let fixed_album_id = resolve_fixed_album(vault, &options.album_mode, &mut albums);
 
-    for (idx, item) in items.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            summary.cancelled = true;
-            break;
+    let worker_count = options
+        .concurrency
+        .unwrap_or_else(default_batch_concurrency)
+        .max(1)
+        .min(total);
+    let next_idx = AtomicUsize::new(0);
+    let mut processed = 0usize;
+
+    std::thread::scope(|scope| {
+        let (tx, rx) = mpsc::sync_channel::<WorkerOutcome>(worker_count * 2);
+
+        for _ in 0..worker_count {
+            let tx_worker = tx.clone();
+            let next_ref = &next_idx;
+            let hashes_ref = &known_hashes;
+            scope.spawn(move || {
+                run_worker_loop(
+                    vault, items, options, cancel, next_ref, hashes_ref, tx_worker,
+                );
+            });
         }
-        let current_name = item
-            .path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("unnamed")
-            .to_string();
+        drop(tx);
 
-        process_one_item(
-            vault,
-            item,
-            options,
-            fixed_album_id,
-            &mut known_hashes,
-            &mut albums,
-            &mut summary,
-        );
+        while let Ok(first) = rx.recv() {
+            let batch = drain_ready_outcomes(first, &rx, COMMIT_BATCH_LIMIT);
+            commit_coordinator_batch(
+                vault,
+                items,
+                options,
+                fixed_album_id,
+                &mut albums,
+                &mut summary,
+                batch,
+                &mut processed,
+                &mut on_progress,
+            );
+        }
+    });
 
-        on_progress(BatchProgress {
-            processed: idx + 1,
-            total,
-            imported: summary.imported,
-            skipped: summary.skipped,
-            failed: summary.failed,
-            current_name,
-        });
+    if cancel.load(Ordering::Relaxed) {
+        summary.cancelled = true;
     }
-
     summary.albums_created = albums.created_count;
     summary
+}
+
+fn load_known_hashes(vault: &Vault, skip_duplicates: bool) -> HashSet<[u8; 32]> {
+    if !skip_duplicates {
+        return HashSet::new();
+    }
+    vault
+        .list_files()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.plain_blake3)
+        .collect()
+}
+
+fn run_worker_loop(
+    vault: &Vault,
+    items: &[ScannedImportItem],
+    options: &BatchImportOptions,
+    cancel: &AtomicBool,
+    next_idx: &AtomicUsize,
+    known_hashes: &Mutex<HashSet<[u8; 32]>>,
+    tx: mpsc::SyncSender<WorkerOutcome>,
+) {
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+        if idx >= items.len() {
+            break;
+        }
+        let outcome = execute_worker_item(vault, &items[idx], idx, options, known_hashes);
+        if tx.send(outcome).is_err() {
+            break;
+        }
+    }
+}
+
+fn execute_worker_item(
+    vault: &Vault,
+    item: &ScannedImportItem,
+    idx: usize,
+    options: &BatchImportOptions,
+    known_hashes: &Mutex<HashSet<[u8; 32]>>,
+) -> WorkerOutcome {
+    let claimed_digest = if options.skip_duplicates {
+        match claim_unique_digest(&item.path, known_hashes) {
+            Ok(Some(digest)) => Some(digest),
+            Ok(None) => return WorkerOutcome::Skipped { idx },
+            Err(e) => {
+                return WorkerOutcome::Failed {
+                    idx,
+                    error: format!("{}: {e}", item.path.display()),
+                };
+            }
+        }
+    } else {
+        None
+    };
+
+    match prepare_media_file(vault, &item.path, Some(&item.virtual_path)) {
+        Ok(record) => WorkerOutcome::Prepared {
+            idx,
+            record: Box::new(record),
+        },
+        Err(e) => {
+            if let Some(digest) = claimed_digest
+                && let Ok(mut guard) = known_hashes.lock()
+            {
+                guard.remove(&digest);
+            }
+            WorkerOutcome::Failed {
+                idx,
+                error: format!("{}: {e}", item.path.display()),
+            }
+        }
+    }
+}
+
+fn claim_unique_digest(
+    path: &Path,
+    known_hashes: &Mutex<HashSet<[u8; 32]>>,
+) -> io::Result<Option<[u8; 32]>> {
+    let digest = compute_file_blake3(path)?;
+    let inserted = known_hashes
+        .lock()
+        .map(|mut guard| guard.insert(digest))
+        .unwrap_or(true);
+    if inserted { Ok(Some(digest)) } else { Ok(None) }
+}
+
+fn drain_ready_outcomes(
+    first: WorkerOutcome,
+    rx: &mpsc::Receiver<WorkerOutcome>,
+    limit: usize,
+) -> Vec<WorkerOutcome> {
+    let mut batch = Vec::with_capacity(limit);
+    batch.push(first);
+    while batch.len() < limit {
+        match rx.try_recv() {
+            Ok(next) => batch.push(next),
+            Err(_) => break,
+        }
+    }
+    batch
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_coordinator_batch<F>(
+    vault: &Vault,
+    items: &[ScannedImportItem],
+    options: &BatchImportOptions,
+    fixed_album_id: Option<Uuid>,
+    albums: &mut AlbumResolver,
+    summary: &mut BatchImportSummary,
+    batch: Vec<WorkerOutcome>,
+    processed: &mut usize,
+    on_progress: &mut F,
+) where
+    F: FnMut(BatchProgress),
+{
+    let mut prepared_indices: Vec<usize> = Vec::new();
+    let mut prepared_records: Vec<FileRecord> = Vec::new();
+    let mut non_prepared: Vec<WorkerOutcome> = Vec::new();
+
+    for outcome in batch {
+        match outcome {
+            WorkerOutcome::Prepared { idx, record } => {
+                prepared_indices.push(idx);
+                prepared_records.push(*record);
+            }
+            other => non_prepared.push(other),
+        }
+    }
+
+    if !prepared_records.is_empty() {
+        match vault.commit_file_records(&prepared_records) {
+            Ok(()) => {
+                for (idx, rec) in prepared_indices.into_iter().zip(prepared_records.iter()) {
+                    summary.imported += 1;
+                    apply_post_import_org(
+                        vault,
+                        rec.uuid(),
+                        &items[idx],
+                        options,
+                        fixed_album_id,
+                        albums,
+                    );
+                    emit_progress(items, idx, processed, summary, on_progress);
+                }
+            }
+            Err(e) => {
+                for idx in prepared_indices {
+                    summary.failed += 1;
+                    summary
+                        .errors
+                        .push(format!("{}: {e}", items[idx].path.display()));
+                    emit_progress(items, idx, processed, summary, on_progress);
+                }
+            }
+        }
+    }
+
+    for outcome in non_prepared {
+        match outcome {
+            WorkerOutcome::Skipped { idx } => {
+                summary.skipped += 1;
+                emit_progress(items, idx, processed, summary, on_progress);
+            }
+            WorkerOutcome::Failed { idx, error } => {
+                summary.failed += 1;
+                summary.errors.push(error);
+                emit_progress(items, idx, processed, summary, on_progress);
+            }
+            WorkerOutcome::Prepared { .. } => {}
+        }
+    }
+}
+
+fn emit_progress<F>(
+    items: &[ScannedImportItem],
+    idx: usize,
+    processed: &mut usize,
+    summary: &BatchImportSummary,
+    on_progress: &mut F,
+) where
+    F: FnMut(BatchProgress),
+{
+    *processed += 1;
+    let current_name = items[idx]
+        .path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unnamed")
+        .to_string();
+    on_progress(BatchProgress {
+        processed: *processed,
+        total: summary.total,
+        imported: summary.imported,
+        skipped: summary.skipped,
+        failed: summary.failed,
+        current_name,
+    });
 }
 
 fn resolve_fixed_album(
@@ -401,45 +404,6 @@ fn resolve_fixed_album(
         BatchAlbumMode::Existing(id) => Some(*id),
         BatchAlbumMode::CreateOrFindByName(name) => albums.resolve_or_create(vault, name),
         BatchAlbumMode::None | BatchAlbumMode::ByFolderName => None,
-    }
-}
-
-fn process_one_item(
-    vault: &Vault,
-    item: &ScannedImportItem,
-    options: &BatchImportOptions,
-    fixed_album_id: Option<Uuid>,
-    known_hashes: &mut HashSet<[u8; 32]>,
-    albums: &mut AlbumResolver,
-    summary: &mut BatchImportSummary,
-) {
-    if options.skip_duplicates {
-        match compute_file_blake3(&item.path) {
-            Ok(digest) if known_hashes.contains(&digest) => {
-                summary.skipped += 1;
-                return;
-            }
-            Ok(_) => {}
-            Err(e) => {
-                summary.failed += 1;
-                summary.errors.push(format!("{}: {e}", item.path.display()));
-                return;
-            }
-        }
-    }
-
-    match import_media_file(vault, &item.path, Some(&item.virtual_path)) {
-        Ok(rec) => {
-            summary.imported += 1;
-            if options.skip_duplicates {
-                known_hashes.insert(rec.plain_blake3);
-            }
-            apply_post_import_org(vault, rec.uuid(), item, options, fixed_album_id, albums);
-        }
-        Err(e) => {
-            summary.failed += 1;
-            summary.errors.push(format!("{}: {e}", item.path.display()));
-        }
     }
 }
 

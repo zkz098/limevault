@@ -10,6 +10,7 @@ pub mod audio;
 pub mod audio_cpal;
 pub mod audio_player;
 pub mod batch;
+pub mod batch_scan;
 pub mod image_pipe;
 pub mod range_server;
 pub mod video;
@@ -27,8 +28,8 @@ pub use audio::{
 pub use audio_player::AudioPlaybackHandle;
 pub use batch::{
     BatchAlbumMode, BatchImportOptions, BatchImportSummary, BatchProgress, ScanOptions, ScanResult,
-    ScannedImportItem, compute_file_blake3, is_media_path, parse_tag_list, run_batch_import,
-    scan_import_sources,
+    ScannedImportItem, compute_file_blake3, default_batch_concurrency, is_media_path,
+    parse_tag_list, run_batch_import, scan_import_sources,
 };
 pub use image_pipe::{
     PREVIEW_MAX_EDGE, ProcessedImage, RgbaImageBuf, THUMBNAIL_MAX_EDGE, decode_rgba_for_display,
@@ -80,6 +81,18 @@ pub fn import_media_file(
     source_path: impl AsRef<Path>,
     virtual_path: Option<&str>,
 ) -> Result<FileRecord, MediaError> {
+    let rec = prepare_media_file(vault, source_path, virtual_path)?;
+    vault.commit_file_records(std::slice::from_ref(&rec))?;
+    Ok(rec)
+}
+
+/// Preprocess and encrypt a local file into CAS without committing the `redb` index entry.
+/// Safe to execute in parallel across worker threads; finalize with [`Vault::commit_file_records`].
+pub fn prepare_media_file(
+    vault: &Vault,
+    source_path: impl AsRef<Path>,
+    virtual_path: Option<&str>,
+) -> Result<FileRecord, MediaError> {
     let src = source_path.as_ref();
     let mime = guess_mime(src);
 
@@ -88,7 +101,7 @@ pub fn import_media_file(
         let options = process_image_bytes(&bytes)
             .map(ProcessedImage::into_import_options)
             .unwrap_or_default();
-        return import_with_default_vpath(
+        return prepare_with_default_vpath(
             vault,
             src,
             virtual_path,
@@ -100,15 +113,15 @@ pub fn import_media_file(
 
     if is_supported_video_mime(&mime) {
         let options = build_video_import_options(src);
-        let rec = vault.import_file_with_options(src, virtual_path, options)?;
+        let rec = vault.prepare_file_with_options(src, virtual_path, options)?;
         return Ok(rec);
     }
 
-    let rec = vault.import_file(src, virtual_path)?;
+    let rec = vault.prepare_file_with_options(src, virtual_path, ImportOptions::default())?;
     Ok(rec)
 }
 
-fn import_with_default_vpath(
+fn prepare_with_default_vpath(
     vault: &Vault,
     src: &Path,
     virtual_path: Option<&str>,
@@ -123,7 +136,7 @@ fn import_with_default_vpath(
     let vpath = virtual_path
         .map(str::to_string)
         .unwrap_or_else(|| format!("/{default_name}"));
-    Ok(vault.import_reader_with_options(vpath, mime, bytes, options)?)
+    Ok(vault.prepare_reader_with_options(vpath, mime, bytes, options)?)
 }
 
 fn build_video_import_options(src: &Path) -> ImportOptions {

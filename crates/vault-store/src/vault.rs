@@ -166,6 +166,20 @@ impl Vault {
         reader: R,
         options: ImportOptions,
     ) -> Result<FileRecord, StoreError> {
+        let record = self.prepare_reader_with_options(virtual_path, mime_type, reader, options)?;
+        self.commit_file_records(std::slice::from_ref(&record))?;
+        Ok(record)
+    }
+
+    /// Encrypt plaintext and derivative assets directly to CAS without touching the index DB.
+    /// Safe to invoke concurrently across worker threads; finalize with [`Self::commit_file_records`].
+    pub fn prepare_reader_with_options<R: Read>(
+        &self,
+        virtual_path: impl Into<String>,
+        mime_type: impl Into<String>,
+        reader: R,
+        options: ImportOptions,
+    ) -> Result<FileRecord, StoreError> {
         let virtual_path = normalize_virtual_path(&virtual_path.into());
         let name = virtual_path
             .rsplit('/')
@@ -206,9 +220,7 @@ impl Vault {
             None
         };
 
-        let created_at_unix = unix_now();
-
-        let record = FileRecord {
+        Ok(FileRecord {
             file_id,
             name,
             virtual_path,
@@ -219,33 +231,39 @@ impl Vault {
             dek: *blob.dek.as_bytes(),
             nonce_prefix: blob.nonce_prefix,
             chunks: blob.chunks,
-            created_at_unix,
+            created_at_unix: unix_now(),
             captured_at_unix: options.captured_at_unix,
             media,
-        };
+        })
+    }
 
-        let encoded =
-            postcard::to_allocvec(&record).map_err(|e| StoreError::Serialization(e.to_string()))?;
-
-        let all_chunk_ids = record.all_chunk_ids();
+    /// Commit one or more CAS-prepared [`FileRecord`]s into the encrypted `redb` index
+    /// inside a single atomic write transaction.
+    pub fn commit_file_records(&self, records: &[FileRecord]) -> Result<(), StoreError> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let encoded: Vec<Vec<u8>> = records
+            .iter()
+            .map(|r| postcard::to_allocvec(r).map_err(|e| StoreError::Serialization(e.to_string())))
+            .collect::<Result<_, _>>()?;
 
         let write_txn = self.db.begin_write()?;
         {
             let mut files = write_txn.open_table(FILES_TABLE)?;
-            files.insert(&record.file_id, encoded.as_slice())?;
-
             let mut timeline = write_txn.open_table(TIMELINE_TABLE)?;
-            timeline.insert((-record.sort_timestamp(), &record.file_id), ())?;
-
             let mut refs = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
-            for cid in &all_chunk_ids {
-                let prev = refs.get(cid)?.map(|v| v.value()).unwrap_or(0);
-                refs.insert(cid, prev + 1)?;
+            for (record, bytes) in records.iter().zip(encoded.iter()) {
+                files.insert(&record.file_id, bytes.as_slice())?;
+                timeline.insert((-record.sort_timestamp(), &record.file_id), ())?;
+                for cid in record.all_chunk_ids() {
+                    let prev = refs.get(&cid)?.map(|v| v.value()).unwrap_or(0);
+                    refs.insert(&cid, prev + 1)?;
+                }
             }
         }
         write_txn.commit()?;
-
-        Ok(record)
+        Ok(())
     }
 
     fn encrypt_stream_to_cas<R: Read>(
@@ -336,6 +354,18 @@ impl Vault {
         virtual_path: Option<&str>,
         options: ImportOptions,
     ) -> Result<FileRecord, StoreError> {
+        let record = self.prepare_file_with_options(source_path, virtual_path, options)?;
+        self.commit_file_records(std::slice::from_ref(&record))?;
+        Ok(record)
+    }
+
+    /// Encrypt a file from disk into CAS without touching the index DB (parallel-safe).
+    pub fn prepare_file_with_options(
+        &self,
+        source_path: impl AsRef<Path>,
+        virtual_path: Option<&str>,
+        options: ImportOptions,
+    ) -> Result<FileRecord, StoreError> {
         let src = source_path.as_ref();
         let default_name = src
             .file_name()
@@ -346,7 +376,7 @@ impl Vault {
             .unwrap_or_else(|| format!("/{default_name}"));
         let mime = guess_mime(src);
         let file = File::open(src)?;
-        self.import_reader_with_options(vpath, mime, file, options)
+        self.prepare_reader_with_options(vpath, mime, file, options)
     }
 
     /// Open a memory-only, seekable decrypting stream (`Read + Seek`) for a stored file.

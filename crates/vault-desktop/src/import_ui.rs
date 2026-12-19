@@ -350,6 +350,7 @@ fn build_batch_options(state: &ImportState<'_>) -> BatchImportOptions {
         skip_duplicates: state.get_skip_duplicates(),
         album_mode,
         tags: parse_tag_list(&state.get_tags_input()),
+        concurrency: None,
     }
 }
 

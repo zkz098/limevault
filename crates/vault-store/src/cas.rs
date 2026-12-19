@@ -44,7 +44,13 @@ impl ChunkStore {
             file.write_all(ciphertext)?;
             file.sync_all()?;
         }
-        fs::rename(&tmp_path, &dst)?;
+        if let Err(err) = fs::rename(&tmp_path, &dst) {
+            let _ = fs::remove_file(&tmp_path);
+            if dst.exists() {
+                return Ok(false);
+            }
+            return Err(err.into());
+        }
         Ok(true)
     }
 
