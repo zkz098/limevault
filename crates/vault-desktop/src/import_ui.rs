@@ -169,18 +169,47 @@ fn reset_progress_ui(state: &ImportState<'_>) {
     state.set_summary_has_error(false);
 }
 
+/// Handle shared with desktop workflow integrations (drag-and-drop, lock cancellation).
+#[derive(Clone)]
+pub struct ImportQueueHandle {
+    queue: Rc<ImportQueueState>,
+    pub cancel_flag: Arc<AtomicBool>,
+}
+
+impl ImportQueueHandle {
+    /// Queue dropped file/folder paths into the Batch Import modal and open it.
+    pub fn enqueue_dropped_paths(&self, ui: &MainWindow, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let state = ui.global::<ImportState>();
+        if state.get_running() {
+            return;
+        }
+        if state.get_finished() {
+            self.queue.clear_all(ui);
+        }
+        self.queue.append_sources(paths);
+        state.set_open(true);
+        self.queue.refresh_scan(ui);
+    }
+}
+
 pub fn wire_batch_import_callbacks(
     ui: &MainWindow,
     vault_slot: Arc<Mutex<Option<Arc<Vault>>>>,
-) -> Arc<AtomicBool> {
+) -> ImportQueueHandle {
     let queue = Rc::new(ImportQueueState::new());
     let cancel_handle = Arc::clone(&queue.cancel_flag);
 
     wire_open_callback(ui, Rc::clone(&queue));
     wire_source_callbacks(ui, Rc::clone(&queue));
-    wire_execution_callbacks(ui, vault_slot, queue);
+    wire_execution_callbacks(ui, vault_slot, Rc::clone(&queue));
 
-    cancel_handle
+    ImportQueueHandle {
+        queue,
+        cancel_flag: cancel_handle,
+    }
 }
 
 pub fn close_and_cancel_import_on_lock(ui: &MainWindow, cancel_flag: &AtomicBool) {

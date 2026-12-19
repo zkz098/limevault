@@ -69,7 +69,7 @@ impl Vault {
         })
     }
 
-    fn verify_single_record(
+    pub(crate) fn verify_single_record(
         &self,
         record: &FileRecord,
         chunks_checked: &mut u64,

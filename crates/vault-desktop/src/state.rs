@@ -367,11 +367,11 @@ impl AppState {
                 .and_then(|m| m.thumbnail.as_ref())
                 .is_some();
             mv.set_audio_has_cover(has_cover);
-            ui.set_lightbox_image(
-                has_cover
-                    .then(|| self.immediate_placeholder(rec))
-                    .unwrap_or_default(),
-            );
+            ui.set_lightbox_image(if has_cover {
+                self.immediate_placeholder(rec)
+            } else {
+                Default::default()
+            });
             if let Some(v) = vault {
                 self.audio_player.open_audio(
                     ui,

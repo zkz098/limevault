@@ -10,11 +10,16 @@ default = []
 audio-cpal = ["vault-media/audio-cpal"]
 
 [dependencies]
+arboard.workspace = true
+chacha20poly1305.workspace = true
 chrono.workspace = true
 foldhash.workspace = true
 lru.workspace = true
 mimalloc.workspace = true
+muda.workspace = true
 postcard.workspace = true
+qrcode.workspace = true
+rand_core.workspace = true
 rayon.workspace = true
 rfd.workspace = true
 serde.workspace = true
@@ -22,6 +27,7 @@ serde_json.workspace = true
 slint.workspace = true
 sys-locale.workspace = true
 tokio.workspace = true
+tray-icon.workspace = true
 uuid.workspace = true
 vault-crypto = { path = "../vault-crypto" }
 vault-media = { path = "../vault-media" }

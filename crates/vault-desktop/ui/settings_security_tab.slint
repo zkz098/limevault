@@ -131,6 +131,24 @@ export component SettingsSecurityTab inherits VerticalLayout {
         }
     }
 
+    if SecurityState.tray-available : HorizontalLayout {
+        spacing: 14px;
+        alignment: space-between;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Text { text: @tr("Minimize to System Tray on Close"); color: Theme.text_primary; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+            Text { text: @tr("Hides the window to the system tray when closed, with one-click restore and quick lock from the tray menu."); color: Theme.text_muted; font-size: 11px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            ToggleSwitch {
+                checked: SecurityState.minimize-to-tray;
+                toggled => { SecurityState.toggle-minimize-to-tray(); }
+            }
+        }
+    }
+
     Rectangle { height: 1px; background: Theme.border_subtle; }
 
     // v2 Multi-Slot Keyfiles & Recovery Key Rotation

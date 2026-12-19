@@ -1450,3 +1450,180 @@ msgstr "清理远端孤儿块"
 
 msgid "Stop Transfer"
 msgstr "停止传输"
+
+msgid "Background scrubbing is disabled in decoy sessions."
+msgstr "诱饵空间会话中已禁用后台巡检。"
+
+msgid "Integrity scrub alert: {} corrupted file(s) detected!"
+msgstr "完整性巡检告警：发现 {} 个损坏文件！"
+
+msgid "Scrubbed {} file(s) ({} chunks) — OK"
+msgstr "已巡检 {} 个文件（{} 个加密块）— 完好"
+
+msgid "Scrub error: {}"
+msgstr "巡检出错：{}"
+
+msgid "ALERT: {} corrupted file(s) detected in current cycle!"
+msgstr "告警：当前巡检周期发现 {} 个损坏文件！"
+
+msgid "Cycle in progress: {}/{} files ({} chunks verified)"
+msgstr "周期巡检中：{}/{} 个文件（已校验 {} 个加密块）"
+
+msgid "Last full scrub ({}): {} failure(s) in {} files"
+msgstr "上次完整巡检（{}）：{} 个文件中有 {} 个损坏"
+
+msgid "Last full scrub ({}): {} files OK ({} cycles)"
+msgstr "上次完整巡检（{}）：{} 个文件完好（累计 {} 轮）"
+
+msgid "Not yet scrubbed. Will verify quietly in background."
+msgstr "尚未巡检，将在后台静默分批校验。"
+
+msgid "Show Private Vault"
+msgstr "显示 Private Vault"
+
+msgid "Quick Lock Vault"
+msgstr "立即锁定保管库"
+
+msgid "Quit"
+msgstr "退出"
+
+msgid "Checking clipboard for image..."
+msgstr "正在检查剪贴板图片..."
+
+msgid "Imported clipboard image {} (zero-disk)"
+msgstr "已零落盘加密导入剪贴板图片 {}"
+
+msgid "No image found in clipboard"
+msgstr "剪贴板中未找到图片"
+
+msgid "Clipboard import failed: {}"
+msgstr "剪贴板导入失败：{}"
+
+msgid "Minimize to System Tray on Close"
+msgstr "关闭窗口时最小化到系统托盘"
+
+msgid "Hides the window to the system tray when closed, with one-click restore and quick lock from the tray menu."
+msgstr "关闭主窗口时隐藏至系统托盘，支持从托盘菜单一键恢复窗口或快速锁屏。"
+
+msgid "Background Integrity Scrubbing (Bit-rot Protection)"
+msgstr "后台静默完整性巡检（防静默损坏）"
+
+msgid "Silently verifies hydrated encrypted chunks in small background batches to catch disk bit-rot early."
+msgstr "在后台低优先级分批校验本地已缓存的加密块，及早发现硬盘静默数据损坏。"
+
+msgid "2 hr"
+msgstr "2 小时"
+
+msgid "Scrubbing..."
+msgstr "巡检中..."
+
+msgid "Scrub Batch"
+msgstr "立即巡检一批"
+
+msgid "Reset Cycle"
+msgstr "重置巡检周期"
+
+msgid "Drop files or folders to encrypt & import"
+msgstr "松开鼠标以加密并导入文件或文件夹"
+
+msgid "Files will be queued in Batch Import (Ctrl+V also imports clipboard images)."
+msgstr "拖入的项目将自动加入批量导入队列（也可按 Ctrl+V 直接导入剪贴板图片）。"
+
+msgid "Scanned {} photos ({} newly indexed) — {} similar group(s) found"
+msgstr "已扫描 {} 张照片（新索引 {} 张）— 发现 {} 组相似照片"
+
+msgid "Similar photo scan failed: {}"
+msgstr "相似照片扫描失败：{}"
+
+msgid "Moved {} duplicate photo(s) to Trash."
+msgstr "已将 {} 张重复照片移至回收站。"
+
+msgid "LAN Drop URL copied to clipboard."
+msgstr "局域网快传链接已复制到剪贴板。"
+
+msgid "Copy failed: {}"
+msgstr "复制失败：{}"
+
+msgid "LAN Drop automatically stopped after 10 minutes of inactivity."
+msgstr "局域网快传在 10 分钟无活动后已自动停止。"
+
+msgid "Last: {}"
+msgstr "最近接收：{}"
+
+msgid "LAN Drop received and encrypted {}"
+msgstr "局域网快传已接收并加密 {}"
+
+msgid "Failed to start LAN Drop: {}"
+msgstr "启动局域网快传失败：{}"
+
+msgid "Similar Photo Deduplication"
+msgstr "相似照片去重"
+
+msgid "Scanning perceptual hashes (dHash + pHash)..."
+msgstr "正在扫描感知哈希（dHash + pHash）..."
+
+msgid "Reclaimable: {}"
+msgstr "可释放空间：{}"
+
+msgid "No visually similar photos found"
+msgstr "未发现视觉相似的照片"
+
+msgid "Your library has no near-duplicate photos within the perceptual similarity threshold."
+msgstr "您的保险库中没有超出感知相似度阈值的重复或近似照片。"
+
+msgid "Keep Best"
+msgstr "保留最佳"
+
+msgid "{} duplicate(s) · {} — {}"
+msgstr "{} 张重复 · {} — {}"
+
+msgid "Trash Duplicates"
+msgstr "移至回收站"
+
+msgid "Rescan"
+msgstr "重新扫描"
+
+msgid "Trash All Duplicates"
+msgstr "全部重复移至回收站"
+
+msgid "LAN Encrypted Drop"
+msgstr "局域网加密快传"
+
+msgid "Scan with your phone on the same Wi-Fi to upload photos or files directly into this vault."
+msgstr "使用同一 Wi-Fi 下的手机扫码，将照片或文件直接加密上传至本保险库。"
+
+msgid "End-to-end XChaCha20-Poly1305 encrypted in-browser. The 256-bit key stays in the URL #fragment and never hits the network. Auto-stops after 10 min idle or on lock."
+msgstr "浏览器端 XChaCha20-Poly1305 端到端加密，256 位密钥仅留在 URL #fragment 中永不经网络传输。空闲 10 分钟或锁库时自动停止。"
+
+msgid "Copy URL"
+msgstr "复制链接"
+
+msgid "Received: {} file(s)"
+msgstr "已接收：{} 个文件"
+
+msgid "LAN Drop server is stopped."
+msgstr "局域网快传服务已停止。"
+
+msgid "Start LAN Drop"
+msgstr "启动局域网快传"
+
+msgid "Stop Server"
+msgstr "停止服务"
+
+msgid "Similar Photo Deduplication (pHash / dHash)"
+msgstr "相似照片去重（pHash / dHash）"
+
+msgid "Cluster visually similar or re-compressed photos using perceptual hashes and move lower-quality copies to Trash."
+msgstr "基于感知哈希聚类视觉相似或重新压缩的照片，一键将低画质副本移至回收站。"
+
+msgid "Find Similar Photos"
+msgstr "查找相似照片"
+
+msgid "TOOLS"
+msgstr "工具"
+
+msgid "LAN Drop"
+msgstr "局域网快传"
+
+msgid "Similar Photos"
+msgstr "相似照片"

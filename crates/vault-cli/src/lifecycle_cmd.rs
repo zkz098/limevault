@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::AtomicBool};
 
 use clap::Subcommand;
 use uuid::Uuid;
@@ -36,6 +36,39 @@ pub enum StorageAction {
         /// Immediately purge expired items using the active retention window
         #[arg(long, default_value_t = false)]
         purge: bool,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Run incremental bit-rot integrity scrubbing or configure background scrub interval
+    Scrub {
+        vault_dir: PathBuf,
+        /// Number of hydrated files to verify in this batch
+        #[arg(long, default_value_t = 16)]
+        batch: usize,
+        /// Continue running batches until the current full scrub cycle finishes
+        #[arg(long, default_value_t = false)]
+        full: bool,
+        /// Update persisted background scrub interval in seconds (0 = disabled)
+        #[arg(long)]
+        interval_secs: Option<u32>,
+        /// Reset the scrub cursor to start a fresh cycle
+        #[arg(long, default_value_t = false)]
+        reset: bool,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Scan visually similar photos using perceptual hashes (dHash + pHash)
+    Dedupe {
+        vault_dir: PathBuf,
+        /// Maximum 64-bit dHash Hamming distance (default: 6)
+        #[arg(long, default_value_t = vault_store::DEFAULT_MAX_DHASH_DISTANCE)]
+        max_dhash: u32,
+        /// Maximum 64-bit pHash Hamming distance (default: 8)
+        #[arg(long, default_value_t = vault_store::DEFAULT_MAX_PHASH_DISTANCE)]
+        max_phash: u32,
+        /// Move non-best duplicate photos in each group to Trash (soft-delete)
+        #[arg(long, default_value_t = false)]
+        trash_duplicates: bool,
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
     },
@@ -152,6 +185,127 @@ pub fn run_storage(action: StorageAction) -> Result<(), Box<dyn std::error::Erro
                 println!("Purged {removed} expired file(s) from Trash");
             }
         }
+        StorageAction::Scrub {
+            vault_dir,
+            batch,
+            full,
+            interval_secs,
+            reset,
+            password,
+        } => {
+            run_storage_scrub(&vault_dir, batch, full, interval_secs, reset, &password)?;
+        }
+        StorageAction::Dedupe {
+            vault_dir,
+            max_dhash,
+            max_phash,
+            trash_duplicates,
+            password,
+        } => {
+            run_storage_dedupe(
+                &vault_dir,
+                max_dhash,
+                max_phash,
+                trash_duplicates,
+                &password,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn run_storage_dedupe(
+    vault_dir: &PathBuf,
+    max_dhash: u32,
+    max_phash: u32,
+    trash_duplicates: bool,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    let report = vault_media::scan_similar_photos(&vault, max_dhash, max_phash)?;
+    println!(
+        "Scanned {} photo(s) ({} newly hashed): {} similar group(s), {} duplicate(s), {} B reclaimable",
+        report.scanned_images,
+        report.newly_hashed,
+        report.groups.len(),
+        report.duplicate_file_count(),
+        report.reclaimable_bytes
+    );
+    let mut trashed = 0usize;
+    for (idx, g) in report.groups.iter().enumerate() {
+        println!(
+            "  Group #{}: keep {} | {} duplicate(s) (max dHash={}, pHash={})",
+            idx + 1,
+            g.best_file_id,
+            g.duplicate_ids().len(),
+            g.max_dhash_distance,
+            g.max_phash_distance
+        );
+        if trash_duplicates {
+            for &dup_id in g.duplicate_ids() {
+                if vault.trash_file(dup_id)? {
+                    trashed += 1;
+                }
+            }
+        }
+    }
+    if trash_duplicates {
+        println!("Moved {trashed} duplicate photo(s) to Trash.");
+    }
+    Ok(())
+}
+
+fn run_storage_scrub(
+    vault_dir: &PathBuf,
+    batch: usize,
+    full: bool,
+    interval_secs: Option<u32>,
+    reset: bool,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    if let Some(secs) = interval_secs {
+        let mut prefs = vault.load_scrub_preferences()?;
+        prefs.interval_secs = secs;
+        vault.save_scrub_preferences(&prefs)?;
+        println!("Set background scrub interval to {secs}s (0 = disabled)");
+    }
+    if reset {
+        vault.reset_scrub_state()?;
+        println!("Reset integrity scrub cursor to beginning of cycle");
+    }
+
+    let cancel = AtomicBool::new(false);
+    let mut total_files = 0u64;
+    let mut total_chunks = 0u64;
+    let mut total_skipped = 0u64;
+    let mut total_failures = 0usize;
+
+    loop {
+        let rep = vault.scrub_batch(batch.max(1), &cancel)?;
+        total_files += rep.files_checked;
+        total_chunks += rep.chunks_checked;
+        total_skipped += rep.skipped_cloud_only;
+        for f in &rep.failures {
+            total_failures += 1;
+            eprintln!("  CORRUPT {} ({}): {}", f.uuid(), f.virtual_path, f.reason);
+        }
+        if !full || rep.cycle_completed || rep.total_files_in_vault == 0 {
+            println!(
+                "Scrub step done: checked={} files ({} chunks), skipped_cloud={}, failures={}, cycle_completed={}, total_cycles={}",
+                total_files,
+                total_chunks,
+                total_skipped,
+                total_failures,
+                rep.cycle_completed,
+                rep.state.total_cycles_completed
+            );
+            break;
+        }
+    }
+
+    if total_failures > 0 {
+        return Err(format!("integrity scrub detected {total_failures} corrupted file(s)").into());
     }
     Ok(())
 }

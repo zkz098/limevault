@@ -1,0 +1,286 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { DangerButton, PrimaryButton, SecondaryButton } from "controls.slint";
+
+export struct DedupeGroupEntry {
+    group-index: int,
+    best-name: string,
+    best-detail: string,
+    duplicate-count: int,
+    duplicate-names: string,
+    reclaimable-text: string,
+    thumbnail: image,
+    has-thumbnail: bool,
+}
+
+export global DedupeState {
+    in-out property <bool> open: false;
+    in-out property <bool> scanning: false;
+    in-out property <string> summary-text: "";
+    in-out property <string> reclaimable-text: "";
+    in-out property <string> feedback-text: "";
+    in-out property <bool> feedback-error: false;
+    in-out property <[DedupeGroupEntry]> groups: [];
+
+    callback open-and-scan();
+    callback rescan();
+    callback trash-group-duplicates(int);
+    callback trash-all-duplicates();
+    callback close();
+}
+
+export component DedupeModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    visible: DedupeState.open || self.opacity > 0.01;
+    opacity: DedupeState.open ? 1.0 : 0.0;
+    animate opacity { duration: Theme.anim_normal; easing: ease-out; }
+    background: Theme.bg_scrim;
+    backdrop-blur: Theme.blur_scrim;
+
+    TouchArea { enabled: DedupeState.open; }
+
+    Rectangle {
+        width: Math.min(parent.width - 48px, 720px);
+        height: Math.min(parent.height - 48px, 640px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (DedupeState.open ? 0px : 16px);
+        animate y { duration: Theme.anim_spring; easing: spring; }
+        background: Theme.bg_modal;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.border_modal;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: Theme.shadow_modal;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            // Header
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("assets/icons/image.svg");
+                            colorize: Theme.accent_primary;
+                            width: 18px;
+                            height: 18px;
+                        }
+                    }
+                    Text {
+                        text: @tr("Similar Photo Deduplication");
+                        color: Theme.text_primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                SecondaryButton {
+                    icon: @image-url("assets/icons/close.svg");
+                    enabled: !DedupeState.scanning;
+                    clicked => { DedupeState.close(); }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            // Summary bar
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 12px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: DedupeState.scanning
+                        ? @tr("Scanning perceptual hashes (dHash + pHash)...")
+                        : DedupeState.summary-text;
+                    color: Theme.text_secondary;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                if !DedupeState.scanning && DedupeState.reclaimable-text != "" : Text {
+                    text: @tr("Reclaimable: {}", DedupeState.reclaimable-text);
+                    color: Theme.accent_primary;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Body
+            sv := ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+
+                VerticalLayout {
+                    width: sv.visible-width;
+                    padding-left: 2px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    if !DedupeState.scanning && DedupeState.groups.length == 0 : Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border_card;
+                        VerticalLayout {
+                            padding: 28px;
+                            spacing: 6px;
+                            alignment: center;
+                            Text {
+                                text: @tr("No visually similar photos found");
+                                color: Theme.text_primary;
+                                font-size: 14px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: @tr("Your library has no near-duplicate photos within the perceptual similarity threshold.");
+                                color: Theme.text_muted;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    for grp in DedupeState.groups : Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border_card;
+
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 14px;
+                            alignment: space-between;
+
+                            // Thumbnail preview
+                            Rectangle {
+                                width: 64px;
+                                height: 64px;
+                                border-radius: 8px;
+                                background: Theme.bg_elevated;
+                                clip: true;
+
+                                if grp.has-thumbnail : Image {
+                                    source: grp.thumbnail;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: cover;
+                                }
+                                if !grp.has-thumbnail : Image {
+                                    source: @image-url("assets/icons/image.svg");
+                                    colorize: Theme.text_dim;
+                                    width: 24px;
+                                    height: 24px;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                            }
+
+                            // Details
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                alignment: center;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text {
+                                        text: @tr("Keep Best");
+                                        color: Theme.status_success;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: grp.best-name;
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                Text {
+                                    text: grp.best-detail;
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: @tr("{} duplicate(s) · {} — {}", grp.duplicate-count, grp.reclaimable-text, grp.duplicate-names);
+                                    color: Theme.text_secondary;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+
+                            // Per-group action
+                            VerticalLayout {
+                                alignment: center;
+                                SecondaryButton {
+                                    icon: @image-url("assets/icons/trash.svg");
+                                    text: @tr("Trash Duplicates");
+                                    enabled: !DedupeState.scanning;
+                                    clicked => { DedupeState.trash-group-duplicates(grp.group-index); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if DedupeState.feedback-text != "" : Text {
+                text: DedupeState.feedback-text;
+                color: DedupeState.feedback-error ? Theme.status_danger_text : Theme.accent_primary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            // Footer
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 10px;
+
+                SecondaryButton {
+                    text: @tr("Rescan");
+                    enabled: !DedupeState.scanning;
+                    clicked => { DedupeState.rescan(); }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    if DedupeState.groups.length > 0 : DangerButton {
+                        icon: @image-url("assets/icons/trash.svg");
+                        text: @tr("Trash All Duplicates");
+                        enabled: !DedupeState.scanning;
+                        clicked => { DedupeState.trash-all-duplicates(); }
+                    }
+
+                    PrimaryButton {
+                        text: @tr("Close");
+                        enabled: !DedupeState.scanning;
+                        clicked => { DedupeState.close(); }
+                    }
+                }
+            }
+        }
+    }
+}

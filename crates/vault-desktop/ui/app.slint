@@ -1,26 +1,12 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, ColorModePref, ThemeAccent, OpacityPreset } from "theme.slint";
-import {
-    CustomTextInput,
-    DangerButton,
-    FilterPill,
-    PrimaryButton,
-    SearchInput,
-    SecondaryButton,
-} from "controls.slint";
-import {
-    AlbumEntry,
-    GalleryItem,
-    GalleryRow,
-    ImportSourceEntry,
-    KeySlotEntry,
-    LightboxAlbumEntry,
-    RecentVaultEntry,
-    TagEntry,
-} from "types.slint";
+import { CustomTextInput, DangerButton, FilterPill, PrimaryButton, SearchInput, SecondaryButton } from "controls.slint";
+import { AlbumEntry, GalleryItem, GalleryRow, ImportSourceEntry, KeySlotEntry, LightboxAlbumEntry, RecentVaultEntry, TagEntry } from "types.slint";
 import { CloneRemoteModal } from "clone_remote_modal.slint";
+import { DedupeGroupEntry, DedupeModal, DedupeState } from "dedupe_modal.slint";
 import { GalleryTile } from "gallery_tile.slint";
 import { ImportModal, ImportState } from "import_modal.slint";
+import { LanDropModal, LanDropState } from "lan_drop_modal.slint";
 import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
 import { MediaViewerState } from "media_viewer_state.slint";
@@ -30,14 +16,14 @@ import { SettingsDialog } from "settings_dialog.slint";
 import { Sidebar } from "sidebar.slint";
 import { SyncModal } from "sync_modal.slint";
 import { StorageState, SyncState } from "sync_state.slint";
-import { AlbumHeaderBar, BatchActionBar, TrashBannerBar, VaultExtras } from "vault_extras.slint";
+import { AlbumHeaderBar, BatchActionBar, DragDropOverlay, TrashBannerBar, VaultExtras } from "vault_extras.slint";
 import { NewNoteModal } from "viewer_stages.slint";
 
 export {
-    Theme, ColorModePref, ThemeAccent, OpacityPreset, ImportState, MediaViewerState, SecurityState,
-    StorageState, SyncState, VaultExtras,
-    AlbumEntry, GalleryItem, GalleryRow, ImportSourceEntry, KeySlotEntry, LightboxAlbumEntry,
-    RecentVaultEntry, TagEntry,
+    Theme, ColorModePref, ThemeAccent, OpacityPreset, DedupeState, ImportState, LanDropState,
+    MediaViewerState, SecurityState, StorageState, SyncState, VaultExtras,
+    AlbumEntry, DedupeGroupEntry, GalleryItem, GalleryRow, ImportSourceEntry, KeySlotEntry,
+    LightboxAlbumEntry, RecentVaultEntry, TagEntry,
 }
 
 export component MainWindow inherits Window {
@@ -209,6 +195,12 @@ export component MainWindow inherits Window {
             }
             if (root.is-unlocked && event.modifiers.control && event.modifiers.shift && (event.text == "h" || event.text == "H")) {
                 SecurityState.activate-privacy-shield();
+                return accept;
+            }
+            if (root.is-unlocked && event.modifiers.control && !event.modifiers.shift && (event.text == "v" || event.text == "V")
+                && !root.settings-open && !ImportState.open && !root.sync-modal-open && !VaultExtras.lightbox-renaming
+                && !MediaViewerState.text-editing && !MediaViewerState.new-note-modal-open && !VaultExtras.clone-modal-open) {
+                VaultExtras.paste-clipboard-image();
                 return accept;
             }
             if (event.text == Key.Escape) {
@@ -579,7 +571,10 @@ export component MainWindow inherits Window {
         }
 
         CloneRemoteModal {}
+        DedupeModal {}
+        LanDropModal {}
         NewNoteModal {}
+        DragDropOverlay { active: root.is-unlocked && VaultExtras.drag-hovering; }
 
         PrivacyShieldOverlay {
             unlock-screen => { SecurityState.dismiss-privacy-shield(); }

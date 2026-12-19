@@ -50,14 +50,18 @@ opendal = { version = "0.52", default-features = false, features = ["services-fs
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
 
 # Desktop UI & Concurrency
+arboard = "3.7"
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
 lru = "0.13"
 mimalloc = { version = "0.1", default-features = false }
+muda = { version = "0.22", default-features = false, features = ["snapshot"] }
+qrcode = { version = "0.14", default-features = false }
 rayon = "1.10"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030", "renderer-femtovg", "renderer-software"] }
 slint-build = "1.19"
 sys-locale = "0.3"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI"] }
 
 # CLI & Testing

@@ -16,6 +16,7 @@ pub mod batch_scan;
 pub mod exif_meta;
 pub mod image_pipe;
 pub mod pdf_pipe;
+pub mod perceptual;
 pub mod range_server;
 pub mod subtitles;
 pub mod video;
@@ -53,6 +54,10 @@ pub use image_pipe::{
 };
 pub use pdf_pipe::{
     PdfInfo, extract_pdf_preview_text, has_pdftoppm, inspect_pdf_bytes, render_pdf_page_rgba,
+};
+pub use perceptual::{
+    SimilarScanReport, compute_perceptual_hash_bytes, compute_perceptual_hash_rgba,
+    scan_similar_photos,
 };
 pub use range_server::EncryptedRangeServer;
 pub use subtitles::{
@@ -155,6 +160,31 @@ pub fn import_rgba_frame_to_vault(
         virtual_path.to_string(),
         "image/png".to_string(),
         png.as_slice(),
+        options,
+    )?;
+    vault.commit_file_records(std::slice::from_ref(&rec))?;
+    Ok(rec)
+}
+
+/// Encrypt and commit arbitrary in-memory file bytes directly into `vault` with zero plaintext
+/// written to disk. Automatically generates EXIF/ThumbHash/thumbnails when `mime_type` is an image.
+pub fn import_bytes_to_vault(
+    vault: &Vault,
+    virtual_path: &str,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<FileRecord, MediaError> {
+    let options = if is_supported_image_mime(mime_type) {
+        process_image_bytes(bytes)
+            .map(ProcessedImage::into_import_options)
+            .unwrap_or_default()
+    } else {
+        ImportOptions::default()
+    };
+    let rec = vault.prepare_reader_with_options(
+        virtual_path.to_string(),
+        mime_type.to_string(),
+        bytes,
         options,
     )?;
     vault.commit_file_records(std::slice::from_ref(&rec))?;

@@ -7,6 +7,8 @@ import {
     SidebarNavItem,
 } from "controls.slint";
 import { AlbumEntry, TagEntry } from "types.slint";
+import { DedupeState } from "dedupe_modal.slint";
+import { LanDropState } from "lan_drop_modal.slint";
 import { VaultExtras } from "vault_extras.slint";
 
 export component Sidebar inherits Rectangle {
@@ -141,6 +143,27 @@ export component Sidebar inherits Rectangle {
                         badge: VaultExtras.trash-count;
                         active: VaultExtras.trash-view;
                         clicked => { VaultExtras.select-trash-view(); }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-bottom: 2px;
+                        Text { text: @tr("TOOLS"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/globe.svg");
+                        label: @tr("LAN Drop");
+                        active: LanDropState.open || LanDropState.running;
+                        clicked => { LanDropState.open-modal(); }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/image.svg");
+                        label: @tr("Similar Photos");
+                        active: DedupeState.open;
+                        clicked => { DedupeState.open-and-scan(); }
                     }
                 }
 

@@ -201,5 +201,5 @@ async fn sync_progress_and_cooperative_cancellation() {
     assert!(seen.contains(&SyncPhase::Preparing));
     assert!(seen.contains(&SyncPhase::Uploading));
     assert!(seen.contains(&SyncPhase::Done));
-    assert_eq!(AtomicBool::new(false).load(Ordering::Relaxed), false);
+    assert!(!AtomicBool::new(false).load(Ordering::Relaxed));
 }

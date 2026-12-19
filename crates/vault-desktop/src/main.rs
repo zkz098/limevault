@@ -9,12 +9,16 @@ mod auth_ui;
 mod cache;
 mod clipboard;
 mod clone_ui;
+mod dedupe_ui;
 mod extras_ui;
 mod gallery_model;
 mod i18n;
 mod import_ui;
+mod lan_drop_server;
+mod lan_drop_ui;
 mod organize_ui;
 mod recent;
+mod scrub_ui;
 mod security_advanced_ui;
 mod security_ui;
 mod settings_ui;
@@ -22,6 +26,7 @@ mod state;
 mod storage_ui;
 mod sync_hydrate;
 mod sync_ui;
+mod tray_ui;
 mod video_subs;
 mod video_ui;
 mod viewer_callbacks;
@@ -29,6 +34,7 @@ mod viewer_ui;
 mod win_hello;
 mod window_protect;
 mod workers;
+mod workflow_ui;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -47,12 +53,15 @@ use crate::{
     auth_ui::wire_auth_callbacks,
     cache::RgbaCache,
     clone_ui::wire_clone_remote_callbacks,
+    dedupe_ui::{close_dedupe_on_lock, wire_dedupe_callbacks},
     extras_ui::wire_extras_callbacks,
     gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
     i18n::{Language, apply_translation, tr, tr_fmt},
     import_ui::{close_and_cancel_import_on_lock, wire_batch_import_callbacks},
+    lan_drop_ui::{LanDropRuntime, stop_lan_drop_on_lock, wire_lan_drop_callbacks},
     organize_ui::wire_organize_callbacks,
     recent::load_recent_vaults,
+    scrub_ui::{ScrubRuntime, cancel_scrub_on_lock, wire_scrub_callbacks},
     security_ui::{SecurityRuntime, clear_clipboard_on_lock, wire_security_callbacks},
     settings_ui::{
         refresh_recent_vaults_ui, refresh_settings_runtime_info, save_current_settings,
@@ -62,9 +71,11 @@ use crate::{
     storage_ui::wire_storage_callbacks,
     sync_hydrate::hydrate_file_async,
     sync_ui::{SyncRuntime, cancel_sync_on_lock, wire_sync_callbacks},
+    tray_ui::{init_tray_and_close_handler, refresh_tray_language},
     video_ui::VideoPlayerController,
     viewer_callbacks::wire_media_viewer_callbacks,
     viewer_ui::{MediaViewerController, register_active_viewer},
+    workflow_ui::wire_workflow_callbacks,
 };
 
 slint::include_modules!();
@@ -123,10 +134,14 @@ fn main() -> Result<(), slint::PlatformError> {
     register_app_state(&state);
 
     let security_runtime = Rc::new(wire_security_callbacks(&ui, Rc::clone(&state)));
+    let _tray_runtime = init_tray_and_close_handler(&ui, Arc::clone(&vault_slot));
     wire_language_callback(&ui, Rc::clone(&state));
     wire_auth_callbacks(&ui, Arc::clone(&vault_slot));
     wire_clone_remote_callbacks(&ui, Arc::clone(&vault_slot));
     let sync_runtime = Rc::new(wire_sync_callbacks(&ui, Arc::clone(&vault_slot)));
+    let scrub_runtime = Rc::new(wire_scrub_callbacks(&ui, Arc::clone(&vault_slot)));
+    let lan_drop_runtime = Rc::new(wire_lan_drop_callbacks(&ui, Arc::clone(&vault_slot)));
+    wire_dedupe_callbacks(&ui, Arc::clone(&vault_slot));
     wire_storage_callbacks(&ui, vault_slot);
     wire_settings_callbacks(&ui, Rc::clone(&state));
     wire_organize_callbacks(&ui, Rc::clone(&state));
@@ -137,6 +152,8 @@ fn main() -> Result<(), slint::PlatformError> {
         Rc::clone(&state),
         Rc::clone(&security_runtime),
         Rc::clone(&sync_runtime),
+        Rc::clone(&scrub_runtime),
+        Rc::clone(&lan_drop_runtime),
     );
     wire_lightbox_callbacks(&ui, state);
 
@@ -148,6 +165,7 @@ fn wire_language_callback(ui: &MainWindow, state: Rc<AppState>) {
     ui.on_select_language(move |idx| {
         let lang = Language::from_index(idx);
         apply_translation(lang);
+        refresh_tray_language();
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_language_index(lang.to_index());
             ui.set_status_text(tr("Ready").into());
@@ -165,6 +183,8 @@ fn wire_gallery_callbacks(
     state: Rc<AppState>,
     security_runtime: Rc<SecurityRuntime>,
     sync_runtime: Rc<SyncRuntime>,
+    scrub_runtime: Rc<ScrubRuntime>,
+    lan_drop_runtime: Rc<LanDropRuntime>,
 ) {
     {
         let ui_weak = ui.as_weak();
@@ -190,9 +210,18 @@ fn wire_gallery_callbacks(
         });
     }
 
-    let import_cancel = wire_batch_import_callbacks(ui, Arc::clone(&state.vault));
+    let import_handle = wire_batch_import_callbacks(ui, Arc::clone(&state.vault));
+    wire_workflow_callbacks(ui, Arc::clone(&state.vault), import_handle.clone());
     wire_verify_callback(ui, Arc::clone(&state.vault));
-    wire_lock_callback(ui, state, import_cancel, security_runtime, sync_runtime);
+    wire_lock_callback(
+        ui,
+        state,
+        import_handle.cancel_flag,
+        security_runtime,
+        sync_runtime,
+        scrub_runtime,
+        lan_drop_runtime,
+    );
 }
 
 fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
@@ -244,6 +273,8 @@ fn wire_lock_callback(
     import_cancel: Arc<AtomicBool>,
     security_runtime: Rc<SecurityRuntime>,
     sync_runtime: Rc<SyncRuntime>,
+    scrub_runtime: Rc<ScrubRuntime>,
+    lan_drop_runtime: Rc<LanDropRuntime>,
 ) {
     let ui_weak = ui.as_weak();
     ui.on_lock_vault(move || {
@@ -271,8 +302,12 @@ fn wire_lock_callback(
             state.media_viewer.reset_on_close_or_lock(&ui);
             clear_clipboard_on_lock(&security_runtime, &ui);
             cancel_sync_on_lock(&sync_runtime, &ui);
+            cancel_scrub_on_lock(&scrub_runtime, &ui);
+            stop_lan_drop_on_lock(&lan_drop_runtime, &ui);
+            close_dedupe_on_lock(&ui);
             close_and_cancel_import_on_lock(&ui, &import_cancel);
             let ex = ui.global::<VaultExtras>();
+            ex.set_drag_hovering(false);
             ex.set_trash_view(false);
             ex.set_trash_count(0);
             ex.set_has_active_album(false);

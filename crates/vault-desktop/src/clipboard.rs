@@ -3,6 +3,8 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+use vault_media::RgbaImageBuf;
+
 fn no_window(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
@@ -86,5 +88,27 @@ pub fn clear_clipboard() -> Result<(), String> {
         pipe_to_cmd("wl-copy", &["--clear"], b"")
             .or_else(|_| pipe_to_cmd("xclip", &["-selection", "clipboard"], b""))
             .or_else(|_| pipe_to_cmd("xsel", &["--clipboard", "--clear"], b""))
+    }
+}
+
+/// Read an RGBA8 image from the OS clipboard in memory (zero plaintext written to disk).
+/// Returns `Ok(None)` when the clipboard currently holds no image data.
+pub fn read_clipboard_rgba_image() -> Result<Option<RgbaImageBuf>, String> {
+    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    match cb.get_image() {
+        Ok(img) => {
+            let width = u32::try_from(img.width).map_err(|_| "clipboard image too wide")?;
+            let height = u32::try_from(img.height).map_err(|_| "clipboard image too tall")?;
+            if width == 0 || height == 0 {
+                return Ok(None);
+            }
+            Ok(Some(RgbaImageBuf {
+                width,
+                height,
+                pixels: img.bytes.into_owned(),
+            }))
+        }
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(e) => Err(e.to_string()),
     }
 }

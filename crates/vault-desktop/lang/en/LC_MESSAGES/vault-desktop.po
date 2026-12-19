@@ -1450,3 +1450,180 @@ msgstr "Clean Orphan Chunks"
 
 msgid "Stop Transfer"
 msgstr "Stop Transfer"
+
+msgid "Background scrubbing is disabled in decoy sessions."
+msgstr "Background scrubbing is disabled in decoy sessions."
+
+msgid "Integrity scrub alert: {} corrupted file(s) detected!"
+msgstr "Integrity scrub alert: {} corrupted file(s) detected!"
+
+msgid "Scrubbed {} file(s) ({} chunks) — OK"
+msgstr "Scrubbed {} file(s) ({} chunks) — OK"
+
+msgid "Scrub error: {}"
+msgstr "Scrub error: {}"
+
+msgid "ALERT: {} corrupted file(s) detected in current cycle!"
+msgstr "ALERT: {} corrupted file(s) detected in current cycle!"
+
+msgid "Cycle in progress: {}/{} files ({} chunks verified)"
+msgstr "Cycle in progress: {}/{} files ({} chunks verified)"
+
+msgid "Last full scrub ({}): {} failure(s) in {} files"
+msgstr "Last full scrub ({}): {} failure(s) in {} files"
+
+msgid "Last full scrub ({}): {} files OK ({} cycles)"
+msgstr "Last full scrub ({}): {} files OK ({} cycles)"
+
+msgid "Not yet scrubbed. Will verify quietly in background."
+msgstr "Not yet scrubbed. Will verify quietly in background."
+
+msgid "Show Private Vault"
+msgstr "Show Private Vault"
+
+msgid "Quick Lock Vault"
+msgstr "Quick Lock Vault"
+
+msgid "Quit"
+msgstr "Quit"
+
+msgid "Checking clipboard for image..."
+msgstr "Checking clipboard for image..."
+
+msgid "Imported clipboard image {} (zero-disk)"
+msgstr "Imported clipboard image {} (zero-disk)"
+
+msgid "No image found in clipboard"
+msgstr "No image found in clipboard"
+
+msgid "Clipboard import failed: {}"
+msgstr "Clipboard import failed: {}"
+
+msgid "Minimize to System Tray on Close"
+msgstr "Minimize to System Tray on Close"
+
+msgid "Hides the window to the system tray when closed, with one-click restore and quick lock from the tray menu."
+msgstr "Hides the window to the system tray when closed, with one-click restore and quick lock from the tray menu."
+
+msgid "Background Integrity Scrubbing (Bit-rot Protection)"
+msgstr "Background Integrity Scrubbing (Bit-rot Protection)"
+
+msgid "Silently verifies hydrated encrypted chunks in small background batches to catch disk bit-rot early."
+msgstr "Silently verifies hydrated encrypted chunks in small background batches to catch disk bit-rot early."
+
+msgid "2 hr"
+msgstr "2 hr"
+
+msgid "Scrubbing..."
+msgstr "Scrubbing..."
+
+msgid "Scrub Batch"
+msgstr "Scrub Batch"
+
+msgid "Reset Cycle"
+msgstr "Reset Cycle"
+
+msgid "Drop files or folders to encrypt & import"
+msgstr "Drop files or folders to encrypt & import"
+
+msgid "Files will be queued in Batch Import (Ctrl+V also imports clipboard images)."
+msgstr "Files will be queued in Batch Import (Ctrl+V also imports clipboard images)."
+
+msgid "Scanned {} photos ({} newly indexed) — {} similar group(s) found"
+msgstr "Scanned {} photos ({} newly indexed) — {} similar group(s) found"
+
+msgid "Similar photo scan failed: {}"
+msgstr "Similar photo scan failed: {}"
+
+msgid "Moved {} duplicate photo(s) to Trash."
+msgstr "Moved {} duplicate photo(s) to Trash."
+
+msgid "LAN Drop URL copied to clipboard."
+msgstr "LAN Drop URL copied to clipboard."
+
+msgid "Copy failed: {}"
+msgstr "Copy failed: {}"
+
+msgid "LAN Drop automatically stopped after 10 minutes of inactivity."
+msgstr "LAN Drop automatically stopped after 10 minutes of inactivity."
+
+msgid "Last: {}"
+msgstr "Last: {}"
+
+msgid "LAN Drop received and encrypted {}"
+msgstr "LAN Drop received and encrypted {}"
+
+msgid "Failed to start LAN Drop: {}"
+msgstr "Failed to start LAN Drop: {}"
+
+msgid "Similar Photo Deduplication"
+msgstr "Similar Photo Deduplication"
+
+msgid "Scanning perceptual hashes (dHash + pHash)..."
+msgstr "Scanning perceptual hashes (dHash + pHash)..."
+
+msgid "Reclaimable: {}"
+msgstr "Reclaimable: {}"
+
+msgid "No visually similar photos found"
+msgstr "No visually similar photos found"
+
+msgid "Your library has no near-duplicate photos within the perceptual similarity threshold."
+msgstr "Your library has no near-duplicate photos within the perceptual similarity threshold."
+
+msgid "Keep Best"
+msgstr "Keep Best"
+
+msgid "{} duplicate(s) · {} — {}"
+msgstr "{} duplicate(s) · {} — {}"
+
+msgid "Trash Duplicates"
+msgstr "Trash Duplicates"
+
+msgid "Rescan"
+msgstr "Rescan"
+
+msgid "Trash All Duplicates"
+msgstr "Trash All Duplicates"
+
+msgid "LAN Encrypted Drop"
+msgstr "LAN Encrypted Drop"
+
+msgid "Scan with your phone on the same Wi-Fi to upload photos or files directly into this vault."
+msgstr "Scan with your phone on the same Wi-Fi to upload photos or files directly into this vault."
+
+msgid "End-to-end XChaCha20-Poly1305 encrypted in-browser. The 256-bit key stays in the URL #fragment and never hits the network. Auto-stops after 10 min idle or on lock."
+msgstr "End-to-end XChaCha20-Poly1305 encrypted in-browser. The 256-bit key stays in the URL #fragment and never hits the network. Auto-stops after 10 min idle or on lock."
+
+msgid "Copy URL"
+msgstr "Copy URL"
+
+msgid "Received: {} file(s)"
+msgstr "Received: {} file(s)"
+
+msgid "LAN Drop server is stopped."
+msgstr "LAN Drop server is stopped."
+
+msgid "Start LAN Drop"
+msgstr "Start LAN Drop"
+
+msgid "Stop Server"
+msgstr "Stop Server"
+
+msgid "Similar Photo Deduplication (pHash / dHash)"
+msgstr "Similar Photo Deduplication (pHash / dHash)"
+
+msgid "Cluster visually similar or re-compressed photos using perceptual hashes and move lower-quality copies to Trash."
+msgstr "Cluster visually similar or re-compressed photos using perceptual hashes and move lower-quality copies to Trash."
+
+msgid "Find Similar Photos"
+msgstr "Find Similar Photos"
+
+msgid "TOOLS"
+msgstr "TOOLS"
+
+msgid "LAN Drop"
+msgstr "LAN Drop"
+
+msgid "Similar Photos"
+msgstr "Similar Photos"

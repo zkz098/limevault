@@ -36,6 +36,9 @@ pub(crate) const FAVORITES_TABLE: TableDefinition<(i64, &[u8; 16]), ()> =
     TableDefinition::new("favorites_idx");
 /// `file_id (16B) -> trashed_at_unix (i64)` for soft-deleted files in Trash
 pub(crate) const TRASH_TABLE: TableDefinition<&[u8; 16], i64> = TableDefinition::new("trash");
+/// `file_id (16B) -> dhash_be(8B) || phash_be(8B)` for local perceptual-hash deduplication
+pub(crate) const PERCEPTUAL_HASH_TABLE: TableDefinition<&[u8; 16], &[u8; 16]> =
+    TableDefinition::new("perceptual_hash");
 
 pub(crate) fn init_all_tables(db: &Database) -> Result<(), StoreError> {
     let write_txn = db.begin_write()?;
@@ -52,6 +55,7 @@ pub(crate) fn init_all_tables(db: &Database) -> Result<(), StoreError> {
         let _ = write_txn.open_table(TAG_FILES_TABLE)?;
         let _ = write_txn.open_table(FAVORITES_TABLE)?;
         let _ = write_txn.open_table(TRASH_TABLE)?;
+        let _ = write_txn.open_table(PERCEPTUAL_HASH_TABLE)?;
     }
     write_txn.commit()?;
     Ok(())
@@ -96,5 +100,7 @@ pub(crate) fn cleanup_file_org_in_txn(
     }
     let mut trash = write_txn.open_table(TRASH_TABLE)?;
     trash.remove(fid)?;
+    let mut phash = write_txn.open_table(PERCEPTUAL_HASH_TABLE)?;
+    phash.remove(fid)?;
     Ok(())
 }

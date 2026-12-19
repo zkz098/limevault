@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { FilterPill, SecondaryButton } from "controls.slint";
+import { DedupeState } from "dedupe_modal.slint";
 import { StorageState } from "sync_state.slint";
 
 component StorageRow inherits HorizontalLayout {
@@ -111,6 +112,80 @@ export component SettingsStorageCard inherits VerticalLayout {
             text: @tr("Purge Expired Now");
             enabled: StorageState.trash-retention-days > 0;
             clicked => { StorageState.purge-expired-trash(); }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+    Text { text: @tr("Background Integrity Scrubbing (Bit-rot Protection)"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: @tr("Silently verifies hydrated encrypted chunks in small background batches to catch disk bit-rot early.");
+            color: Theme.text_muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        FlexboxLayout {
+            spacing: 8px;
+            alignment: start;
+            FilterPill { label: @tr("Off"); active: StorageState.scrub-interval-secs == 0; clicked => { StorageState.set-scrub-interval(0); } }
+            FilterPill { label: @tr("5 min"); active: StorageState.scrub-interval-secs == 300; clicked => { StorageState.set-scrub-interval(300); } }
+            FilterPill { label: @tr("30 min"); active: StorageState.scrub-interval-secs == 1800; clicked => { StorageState.set-scrub-interval(1800); } }
+            FilterPill { label: @tr("2 hr"); active: StorageState.scrub-interval-secs == 7200; clicked => { StorageState.set-scrub-interval(7200); } }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: space-between;
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: StorageState.scrub-status-text;
+            color: StorageState.scrub-has-failures ? Theme.status_danger_text : Theme.text_secondary;
+            font-size: 11px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            SecondaryButton {
+                icon: @image-url("assets/icons/shield.svg");
+                text: StorageState.scrub-running ? @tr("Scrubbing...") : @tr("Scrub Batch");
+                enabled: !StorageState.scrub-running;
+                clicked => { StorageState.run-scrub-now(); }
+            }
+            SecondaryButton {
+                text: @tr("Reset Cycle");
+                enabled: !StorageState.scrub-running;
+                clicked => { StorageState.reset-scrub-cycle(); }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+    Text { text: @tr("Similar Photo Deduplication (pHash / dHash)"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: space-between;
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("Cluster visually similar or re-compressed photos using perceptual hashes and move lower-quality copies to Trash.");
+            color: Theme.text_muted;
+            font-size: 11px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            SecondaryButton {
+                icon: @image-url("assets/icons/image.svg");
+                text: @tr("Find Similar Photos");
+                clicked => { DedupeState.open-and-scan(); }
+            }
         }
     }
 }

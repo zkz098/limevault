@@ -80,7 +80,9 @@ pub fn load_and_apply_vault_settings(ui: &MainWindow, state: &AppState, vault: &
 
     apply_settings_to_ui(ui, state, &settings);
     crate::security_ui::load_security_settings(ui, vault);
+    crate::tray_ui::load_workflow_prefs_into_ui(ui, vault);
     crate::sync_ui::load_sync_preferences_into_ui(ui, vault);
+    crate::scrub_ui::load_scrub_into_ui(ui, vault);
     crate::storage_ui::run_startup_storage_and_trash_check(ui, vault);
     ui.set_settings_vault_id(encode_hex(&vault.vault_id()).into());
     refresh_settings_runtime_info(ui, state);

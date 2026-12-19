@@ -1,0 +1,223 @@
+import { Theme } from "theme.slint";
+import { DangerButton, PrimaryButton, SecondaryButton } from "controls.slint";
+
+export global LanDropState {
+    in-out property <bool> open: false;
+    in-out property <bool> running: false;
+    in-out property <string> url: "";
+    in-out property <image> qr-image;
+    in-out property <bool> has-qr: false;
+    in-out property <int> received-count: 0;
+    in-out property <string> last-file-text: "";
+    in-out property <string> feedback-text: "";
+    in-out property <bool> feedback-error: false;
+
+    callback open-modal();
+    callback start-server();
+    callback stop-server();
+    callback copy-url();
+    callback close();
+}
+
+export component LanDropModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    visible: LanDropState.open || self.opacity > 0.01;
+    opacity: LanDropState.open ? 1.0 : 0.0;
+    animate opacity { duration: Theme.anim_normal; easing: ease-out; }
+    background: Theme.bg_scrim;
+    backdrop-blur: Theme.blur_scrim;
+
+    TouchArea { enabled: LanDropState.open; }
+
+    Rectangle {
+        width: Math.min(parent.width - 48px, 520px);
+        height: Math.min(parent.height - 48px, 590px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (LanDropState.open ? 0px : 16px);
+        animate y { duration: Theme.anim_spring; easing: spring; }
+        background: Theme.bg_modal;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.border_modal;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: Theme.shadow_modal;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            // Header
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("assets/icons/globe.svg");
+                            colorize: Theme.accent_primary;
+                            width: 18px;
+                            height: 18px;
+                        }
+                    }
+                    Text {
+                        text: @tr("LAN Encrypted Drop");
+                        color: Theme.text_primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                SecondaryButton {
+                    icon: @image-url("assets/icons/close.svg");
+                    clicked => { LanDropState.close(); }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            // Security description
+            Rectangle {
+                background: Theme.bg_card;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border_card;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 4px;
+                    Text {
+                        text: @tr("Scan with your phone on the same Wi-Fi to upload photos or files directly into this vault.");
+                        color: Theme.text_primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: @tr("End-to-end XChaCha20-Poly1305 encrypted in-browser. The 256-bit key stays in the URL #fragment and never hits the network. Auto-stops after 10 min idle or on lock.");
+                        color: Theme.text_muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // QR / Idle body
+            VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 14px;
+
+                if LanDropState.running && LanDropState.has-qr : HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 216px;
+                        height: 216px;
+                        border-radius: 12px;
+                        background: #ffffff;
+                        Image {
+                            source: LanDropState.qr-image;
+                            width: 200px;
+                            height: 200px;
+                            x: 8px;
+                            y: 8px;
+                            image-fit: contain;
+                            image-rendering: pixelated;
+                        }
+                    }
+                }
+
+                if LanDropState.running : Rectangle {
+                    background: Theme.bg_card;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border_card;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 10px;
+                        alignment: space-between;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: LanDropState.url;
+                            color: Theme.text_secondary;
+                            font-size: 11px;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        SecondaryButton {
+                            text: @tr("Copy URL");
+                            clicked => { LanDropState.copy-url(); }
+                        }
+                    }
+                }
+
+                if LanDropState.running : HorizontalLayout {
+                    alignment: space-between;
+                    spacing: 10px;
+                    Text {
+                        text: @tr("Received: {} file(s)", LanDropState.received-count);
+                        color: Theme.status_success;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: LanDropState.last-file-text;
+                        color: Theme.text_muted;
+                        font-size: 11px;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+
+                if !LanDropState.running : VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Text {
+                        text: @tr("LAN Drop server is stopped.");
+                        color: Theme.text_muted;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        PrimaryButton {
+                            icon: @image-url("assets/icons/globe.svg");
+                            text: @tr("Start LAN Drop");
+                            clicked => { LanDropState.start-server(); }
+                        }
+                    }
+                }
+            }
+
+            if LanDropState.feedback-text != "" : Text {
+                text: LanDropState.feedback-text;
+                color: LanDropState.feedback-error ? Theme.status_danger_text : Theme.accent_primary;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            // Footer
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 10px;
+
+                if LanDropState.running : DangerButton {
+                    text: @tr("Stop Server");
+                    clicked => { LanDropState.stop-server(); }
+                }
+                if !LanDropState.running : Rectangle { width: 1px; }
+
+                SecondaryButton {
+                    text: @tr("Close");
+                    clicked => { LanDropState.close(); }
+                }
+            }
+        }
+    }
+}

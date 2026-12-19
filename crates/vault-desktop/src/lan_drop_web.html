@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Private Vault — Encrypted LAN Drop</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { background: #101316; color: #e8edf2; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .card { width: 100%; max-width: 440px; background: #181d22; border: 1px solid #283038; border-radius: 16px; padding: 24px; box-shadow: 0 18px 48px rgba(0,0,0,.45); }
+  h1 { font-size: 18px; margin-bottom: 6px; color: #a3e635; }
+  .sub { font-size: 12px; color: #8c9aa6; margin-bottom: 18px; line-height: 1.5; }
+  .badge { display: inline-block; font-size: 11px; padding: 4px 10px; border-radius: 999px; background: rgba(132,204,22,.14); color: #a3e635; border: 1px solid rgba(132,204,22,.35); margin-bottom: 16px; }
+  .drop { display: block; border: 2px dashed #32404d; border-radius: 12px; padding: 28px 16px; text-align: center; cursor: pointer; background: #13171b; transition: border-color .15s; }
+  .drop:hover, .drop.over { border-color: #84cc16; }
+  .drop input { display: none; }
+  .btn { width: 100%; margin-top: 14px; padding: 12px; border: 0; border-radius: 10px; background: #84cc16; color: #101316; font-weight: 700; font-size: 14px; cursor: pointer; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .log { margin-top: 16px; font-size: 12px; color: #b7c4cf; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .item { padding: 8px 10px; border-radius: 8px; background: #13171b; border: 1px solid #252d35; display: flex; justify-content: space-between; gap: 8px; }
+  .ok { color: #a3e635; }
+  .err { color: #f87171; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Private Vault · LAN Drop</h1>
+  <p class="sub">Files are encrypted in your browser with XChaCha20-Poly1305 before leaving this device. The session key stays inside the URL fragment (#) and never travels over the network.</p>
+  <div class="badge" id="keyBadge">Checking session key...</div>
+  <label class="drop" id="dropZone">
+    <input type="file" id="fileInput" multiple>
+    <div style="font-size:14px;font-weight:600;margin-bottom:4px;">Tap to select photos, videos, or files</div>
+    <div style="font-size:12px;color:#8c9aa6;">Up to 128 MiB per file · Zero-disk vault import</div>
+  </label>
+  <button class="btn" id="sendBtn" disabled>Encrypt &amp; Upload</button>
+  <div class="log" id="log"></div>
+</div>
+<script>
+"use strict";
+const SIGMA = new Uint32Array([0x61707865, 0x3320646e, 0x79622d32, 0x6b206574]);
+function rotl(v, n) { return ((v << n) | (v >>> (32 - n))) >>> 0; }
+function qr(s, a, b, c, d) {
+  s[a] = (s[a] + s[b]) >>> 0; s[d] = rotl(s[d] ^ s[a], 16);
+  s[c] = (s[c] + s[d]) >>> 0; s[b] = rotl(s[b] ^ s[c], 12);
+  s[a] = (s[a] + s[b]) >>> 0; s[d] = rotl(s[d] ^ s[a], 8);
+  s[c] = (s[c] + s[d]) >>> 0; s[b] = rotl(s[b] ^ s[c], 7);
+}
+function readU32LE(b, o) { return (b[o] | (b[o+1] << 8) | (b[o+2] << 16) | (b[o+3] << 24)) >>> 0; }
+function writeU32LE(b, o, v) { b[o] = v & 255; b[o+1] = (v >>> 8) & 255; b[o+2] = (v >>> 16) & 255; b[o+3] = (v >>> 24) & 255; }
+function hchacha20(key, nonce16) {
+  const s = new Uint32Array(16);
+  s.set(SIGMA, 0);
+  for (let i = 0; i < 8; i++) s[4 + i] = readU32LE(key, i * 4);
+  for (let i = 0; i < 4; i++) s[12 + i] = readU32LE(nonce16, i * 4);
+  for (let i = 0; i < 10; i++) {
+    qr(s,0,4,8,12); qr(s,1,5,9,13); qr(s,2,6,10,14); qr(s,3,7,11,15);
+    qr(s,0,5,10,15); qr(s,1,6,11,12); qr(s,2,7,8,13); qr(s,3,4,9,14);
+  }
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 4; i++) writeU32LE(out, i * 4, s[i]);
+  for (let i = 0; i < 4; i++) writeU32LE(out, 16 + i * 4, s[12 + i]);
+  return out;
+}
+function chacha20Block(key, counter, nonce12) {
+  const init = new Uint32Array(16);
+  init.set(SIGMA, 0);
+  for (let i = 0; i < 8; i++) init[4 + i] = readU32LE(key, i * 4);
+  init[12] = counter >>> 0;
+  for (let i = 0; i < 3; i++) init[13 + i] = readU32LE(nonce12, i * 4);
+  const s = new Uint32Array(init);
+  for (let i = 0; i < 10; i++) {
+    qr(s,0,4,8,12); qr(s,1,5,9,13); qr(s,2,6,10,14); qr(s,3,7,11,15);
+    qr(s,0,5,10,15); qr(s,1,6,11,12); qr(s,2,7,8,13); qr(s,3,4,9,14);
+  }
+  const out = new Uint8Array(64);
+  for (let i = 0; i < 16; i++) writeU32LE(out, i * 4, (s[i] + init[i]) >>> 0);
+  return out;
+}
+function leBigInt(bytes, off, len) {
+  let v = 0n;
+  for (let i = len - 1; i >= 0; i--) v = (v << 8n) | BigInt(bytes[off + i]);
+  return v;
+}
+function poly1305(otk, chunks) {
+  const r = leBigInt(otk, 0, 16) & 0x0ffffffc0ffffffc0ffffffc0fffffffn;
+  const s = leBigInt(otk, 16, 16);
+  const p = (1n << 130n) - 5n;
+  let acc = 0n;
+  for (const buf of chunks) {
+    for (let off = 0; off < buf.length; off += 16) {
+      const len = Math.min(16, buf.length - off);
+      const n = leBigInt(buf, off, len) | (1n << BigInt(len * 8));
+      acc = ((acc + n) * r) % p;
+    }
+  }
+  let tag = (acc + s) & ((1n << 128n) - 1n);
+  const out = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) { out[i] = Number(tag & 255n); tag >>= 8n; }
+  return out;
+}
+function pad16(len) { const rem = len % 16; return rem === 0 ? new Uint8Array(0) : new Uint8Array(16 - rem); }
+function u64LE(n) {
+  const b = new Uint8Array(8);
+  let v = BigInt(n);
+  for (let i = 0; i < 8; i++) { b[i] = Number(v & 255n); v >>= 8n; }
+  return b;
+}
+function xchacha20Poly1305Encrypt(key, nonce24, aad, plaintext) {
+  const subkey = hchacha20(key, nonce24.subarray(0, 16));
+  const nonce12 = new Uint8Array(12);
+  nonce12.set(nonce24.subarray(16, 24), 4);
+  const otk = chacha20Block(subkey, 0, nonce12).subarray(0, 32);
+  const ct = new Uint8Array(plaintext.length);
+  let counter = 1;
+  for (let off = 0; off < plaintext.length; off += 64) {
+    const ks = chacha20Block(subkey, counter++, nonce12);
+    const len = Math.min(64, plaintext.length - off);
+    for (let i = 0; i < len; i++) ct[off + i] = plaintext[off + i] ^ ks[i];
+  }
+  const tag = poly1305(otk, [aad, pad16(aad.length), ct, pad16(ct.length), u64LE(aad.length), u64LE(ct.length)]);
+  const out = new Uint8Array(24 + ct.length + 16);
+  out.set(nonce24, 0); out.set(ct, 24); out.set(tag, 24 + ct.length);
+  return out;
+}
+function b64urlDecode(str) {
+  const s = str.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
+  const bin = atob(s + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return out;
+}
+
+const params = new URLSearchParams(location.search);
+const sidHex = params.get("s") || "";
+const keyFrag = location.hash.replace(/^#/, "");
+const badge = document.getElementById("keyBadge");
+const fileInput = document.getElementById("fileInput");
+const sendBtn = document.getElementById("sendBtn");
+const logEl = document.getElementById("log");
+
+let sessionKey = null, sessionIdBytes = null;
+try {
+  sessionKey = b64urlDecode(keyFrag);
+  sessionIdBytes = hexToBytes(sidHex);
+  if (sessionKey.length !== 32 || sessionIdBytes.length !== 16) throw new Error("invalid key");
+  badge.textContent = "E2E Encrypted · XChaCha20-Poly1305 Active";
+} catch (_) {
+  badge.textContent = "Missing or invalid session key in URL #fragment";
+  badge.style.color = "#f87171";
+}
+
+fileInput.addEventListener("change", () => {
+  const n = fileInput.files.length;
+  sendBtn.disabled = !sessionKey || n === 0;
+  sendBtn.textContent = n > 0 ? `Encrypt & Upload ${n} file(s)` : "Encrypt & Upload";
+});
+
+sendBtn.addEventListener("click", async () => {
+  if (!sessionKey || !fileInput.files.length) return;
+  sendBtn.disabled = true;
+  const enc = new TextEncoder();
+  const aadPrefix = enc.encode("PVLT-LANDROP-V1");
+  const aad = new Uint8Array(aadPrefix.length + 16);
+  aad.set(aadPrefix, 0); aad.set(sessionIdBytes, aadPrefix.length);
+
+  for (const file of fileInput.files) {
+    const row = document.createElement("div");
+    row.className = "item";
+    row.innerHTML = `<span>${file.name.replace(/[<>&]/g, "_")}</span><span>Encrypting...</span>`;
+    logEl.prepend(row);
+    try {
+      const raw = new Uint8Array(await file.arrayBuffer());
+      const nameB = enc.encode(file.name);
+      const mimeB = enc.encode(file.type || "application/octet-stream");
+      const plain = new Uint8Array(2 + nameB.length + 2 + mimeB.length + raw.length);
+      const dv = new DataView(plain.buffer);
+      dv.setUint16(0, nameB.length, false);
+      plain.set(nameB, 2);
+      dv.setUint16(2 + nameB.length, mimeB.length, false);
+      plain.set(mimeB, 4 + nameB.length);
+      plain.set(raw, 4 + nameB.length + mimeB.length);
+
+      const nonce = new Uint8Array(24);
+      crypto.getRandomValues(nonce);
+      const envelope = xchacha20Poly1305Encrypt(sessionKey, nonce, aad, plain);
+      row.lastChild.textContent = "Uploading...";
+      const res = await fetch(`/api/upload?s=${encodeURIComponent(sidHex)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: envelope
+      });
+      if (!res.ok) throw new Error(await res.text());
+      row.lastChild.className = "ok";
+      row.lastChild.textContent = "Encrypted & Saved";
+    } catch (e) {
+      row.lastChild.className = "err";
+      row.lastChild.textContent = "Failed: " + e.message;
+    }
+  }
+  fileInput.value = "";
+  sendBtn.textContent = "Encrypt & Upload";
+});
+</script>
+</body>
+</html>

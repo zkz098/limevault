@@ -9,6 +9,8 @@ export global SecurityState {
     in-out property <int> clipboard-clear-seconds: 30; // 0 = Off, 15, 30, 60
     in-out property <bool> screen-capture-protection: true;
     in-out property <bool> lock-on-os-lock: true;
+    in-out property <bool> minimize-to-tray: true;
+    in-out property <bool> tray-available: false;
 
     // Runtime security state
     in-out property <bool> privacy-shield-active: false;
@@ -49,6 +51,7 @@ export global SecurityState {
     callback toggle-privacy-shield-pref();
     callback toggle-screen-capture-protection();
     callback toggle-lock-on-os-lock();
+    callback toggle-minimize-to-tray();
     callback activate-privacy-shield();
     callback dismiss-privacy-shield();
     callback set-clipboard-clear-seconds(int);

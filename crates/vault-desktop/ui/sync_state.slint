@@ -28,9 +28,16 @@ export global StorageState {
     in-out property <string> hydration-summary: "";
     in-out property <int> trash-retention-days: 0; // 0 = Off, 7, 30, 90
     in-out property <string> storage-feedback: "";
+    in-out property <int> scrub-interval-secs: 1800; // 0 = Off, 300, 1800, 7200
+    in-out property <bool> scrub-running: false;
+    in-out property <string> scrub-status-text: "";
+    in-out property <bool> scrub-has-failures: false;
 
     callback refresh-storage();
     callback set-trash-retention-days(int);
     callback purge-expired-trash();
     callback evict-local-cache();
+    callback set-scrub-interval(int);
+    callback run-scrub-now();
+    callback reset-scrub-cycle();
 }
