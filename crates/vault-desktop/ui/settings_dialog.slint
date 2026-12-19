@@ -11,6 +11,7 @@ import {
 
 export component SettingsDialog inherits Rectangle {
     in property <bool> open: false;
+    in property <bool> is-unlocked: false;
     in-out property <int> active-tab: 0; // 0 = Appearance, 1 = Security, 2 = Media, 3 = About
     in property <int> language-index: 0;
 
@@ -48,8 +49,8 @@ export component SettingsDialog inherits Rectangle {
     TouchArea { enabled: root.open; }
 
     Rectangle {
-        width: Math.min(parent.width - 64px, 760px);
-        height: Math.min(parent.height - 64px, 600px);
+        width: Math.min(parent.width - 48px, 780px);
+        height: Math.min(parent.height - 48px, 640px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2 + (root.open ? 0px : 16px);
         animate y { duration: Theme.anim_spring; easing: spring; }
@@ -92,8 +93,8 @@ export component SettingsDialog inherits Rectangle {
                 }
             }
 
-            // Tab Strip (limedl style)
-            HorizontalLayout {
+            // Tab Strip (wrapping FlexboxLayout so tabs never clip)
+            FlexboxLayout {
                 spacing: 8px;
                 alignment: start;
                 TabButton {
@@ -102,13 +103,13 @@ export component SettingsDialog inherits Rectangle {
                     active: root.active-tab == 0;
                     clicked => { root.active-tab = 0; }
                 }
-                TabButton {
+                if root.is-unlocked : TabButton {
                     icon: @image-url("assets/icons/shield.svg");
                     text: @tr("Security");
                     active: root.active-tab == 1;
                     clicked => { root.active-tab = 1; }
                 }
-                TabButton {
+                if root.is-unlocked : TabButton {
                     icon: @image-url("assets/icons/video.svg");
                     text: @tr("Media & Cache");
                     active: root.active-tab == 2;
@@ -124,267 +125,283 @@ export component SettingsDialog inherits Rectangle {
 
             Rectangle { height: 1px; background: Theme.border_subtle; }
 
-            // Tab Content Body
-            ScrollView {
+            // Single ScrollView container pinned to `sv.visible-width` so content wraps cleanly and scrolls with zero clipping
+            sv := ScrollView {
                 vertical-stretch: 1;
                 width: 100%;
 
-                // ==================== TAB 0: APPEARANCE ====================
-                if root.active-tab == 0 : VerticalLayout {
+                VerticalLayout {
+                    width: sv.visible-width;
+                    padding-left: 4px;
+                    padding-right: 16px;
+                    padding-top: 6px;
+                    padding-bottom: 16px;
                     alignment: start;
-                    padding: 6px;
-                    spacing: 18px;
 
-                    Text { text: @tr("Theme & Language"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+                    // ==================== TAB 0: APPEARANCE ====================
+                    if root.active-tab == 0 : VerticalLayout {
+                        alignment: start;
+                        spacing: 18px;
 
-                    VerticalLayout {
-                        spacing: 8px;
-                        Text { text: @tr("Color Mode"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            FilterPill { label: @tr("Follow System"); active: Theme.mode == ColorModePref.System; clicked => { Theme.mode = ColorModePref.System; root.settings-changed(); } }
-                            FilterPill { label: @tr("Dark"); active: Theme.mode == ColorModePref.Dark; clicked => { Theme.mode = ColorModePref.Dark; root.settings-changed(); } }
-                            FilterPill { label: @tr("Light"); active: Theme.mode == ColorModePref.Light; clicked => { Theme.mode = ColorModePref.Light; root.settings-changed(); } }
-                        }
-                    }
+                        Text { text: @tr("Theme & Language"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
 
-                    VerticalLayout {
-                        spacing: 8px;
-                        Text { text: @tr("Accent Color"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            FilterPill { label: @tr("Lime"); active: Theme.accent == ThemeAccent.Lime; clicked => { Theme.accent = ThemeAccent.Lime; root.settings-changed(); } }
-                            FilterPill { label: @tr("Sky Blue"); active: Theme.accent == ThemeAccent.Sky; clicked => { Theme.accent = ThemeAccent.Sky; root.settings-changed(); } }
-                            FilterPill { label: @tr("Amber"); active: Theme.accent == ThemeAccent.Amber; clicked => { Theme.accent = ThemeAccent.Amber; root.settings-changed(); } }
-                            FilterPill { label: @tr("Violet"); active: Theme.accent == ThemeAccent.Violet; clicked => { Theme.accent = ThemeAccent.Violet; root.settings-changed(); } }
-                            FilterPill { label: @tr("Monochrome"); active: Theme.accent == ThemeAccent.Monochrome; clicked => { Theme.accent = ThemeAccent.Monochrome; root.settings-changed(); } }
-                        }
-                    }
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        Text { text: @tr("Backdrop Blur Preset"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            FilterPill { label: @tr("Default"); active: Theme.opacity_preset == OpacityPreset.Default; clicked => { Theme.opacity_preset = OpacityPreset.Default; root.settings-changed(); } }
-                            FilterPill { label: @tr("Acrylic"); active: Theme.opacity_preset == OpacityPreset.Acrylic; clicked => { Theme.opacity_preset = OpacityPreset.Acrylic; root.settings-changed(); } }
-                            FilterPill { label: @tr("Frosted"); active: Theme.opacity_preset == OpacityPreset.Frosted; clicked => { Theme.opacity_preset = OpacityPreset.Frosted; root.settings-changed(); } }
-                        }
-                    }
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        Text { text: @tr("UI Language"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            FilterPill { label: "简体中文"; active: root.language-index == 0; clicked => { root.select-language(0); } }
-                            FilterPill { label: "繁體中文"; active: root.language-index == 1; clicked => { root.select-language(1); } }
-                            FilterPill { label: "English"; active: root.language-index == 2; clicked => { root.select-language(2); } }
-                        }
-                    }
-
-                    Rectangle { height: 1px; background: Theme.border_subtle; }
-
-                    HorizontalLayout {
-                        alignment: space-between;
                         VerticalLayout {
-                            spacing: 2px;
-                            Text { text: @tr("Reduced Motion"); color: Theme.text_primary; font-size: 13px; font-weight: 600; }
-                            Text { text: @tr("Disable spring transitions and hover animations across all views."); color: Theme.text_muted; font-size: 11px; }
-                        }
-                        ToggleSwitch {
-                            checked: Theme.reduced_motion;
-                            toggled => { Theme.reduced_motion = !Theme.reduced_motion; root.settings-changed(); }
-                        }
-                    }
-                }
-
-                // ==================== TAB 1: SECURITY ====================
-                if root.active-tab == 1 : VerticalLayout {
-                    alignment: start;
-                    padding: 6px;
-                    spacing: 16px;
-
-                    Text { text: @tr("Vault Cryptography"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
-
-                    Rectangle {
-                        background: Theme.bg_card;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Theme.border_card;
-                        VerticalLayout {
-                            padding: 14px;
-                            spacing: 6px;
-                            Text { text: @tr("Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"); color: Theme.text_primary; font-size: 12px; font-weight: 600; }
-                            Text { text: @tr("Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"); color: Theme.text_secondary; font-size: 11px; }
-                            Text { text: @tr("Vault ID: {}", root.vault-id-hex); color: Theme.text_dim; font-size: 11px; }
-                        }
-                    }
-
-                    Rectangle { height: 1px; background: Theme.border_subtle; }
-
-                    Text { text: @tr("Change Master Password"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
-                    Text {
-                        text: @tr("Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files.");
-                        color: Theme.text_muted;
-                        font-size: 11px;
-                        wrap: word-wrap;
-                    }
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        CustomTextInput { password: true; text <=> root.current-pw-input; placeholder: @tr("Current master password"); enabled: !root.pw-busy; }
-                        CustomTextInput { password: true; text <=> root.new-pw-input; placeholder: @tr("New master password (at least 8 characters)"); enabled: !root.pw-busy; }
-                        CustomTextInput { password: true; text <=> root.confirm-pw-input; placeholder: @tr("Confirm new master password"); enabled: !root.pw-busy; accepted => { root.submit-change-password(); } }
-                    }
-
-                    if root.pw-feedback != "" : Rectangle {
-                        background: root.pw-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
-                        border-radius: 6px;
-                        border-width: 1px;
-                        border-color: root.pw-feedback-error ? Theme.status_danger : Theme.accent_primary;
-                        HorizontalLayout {
-                            padding: 10px;
-                            Text {
-                                text: root.pw-feedback;
-                                color: root.pw-feedback-error ? Theme.status_danger_text : Theme.accent_primary;
-                                font-size: 12px;
-                                wrap: word-wrap;
+                            spacing: 8px;
+                            Text { text: @tr("Color Mode"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
+                            FlexboxLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                FilterPill { label: @tr("Follow System"); active: Theme.mode == ColorModePref.System; clicked => { Theme.mode = ColorModePref.System; root.settings-changed(); } }
+                                FilterPill { label: @tr("Dark"); active: Theme.mode == ColorModePref.Dark; clicked => { Theme.mode = ColorModePref.Dark; root.settings-changed(); } }
+                                FilterPill { label: @tr("Light"); active: Theme.mode == ColorModePref.Light; clicked => { Theme.mode = ColorModePref.Light; root.settings-changed(); } }
                             }
                         }
-                    }
 
-                    HorizontalLayout {
-                        alignment: start;
-                        PrimaryButton {
-                            icon: @image-url("assets/icons/lock.svg");
-                            text: root.pw-busy ? @tr("Updating password...") : @tr("Update Master Password");
-                            enabled: !root.pw-busy;
-                            clicked => { root.submit-change-password(); }
-                        }
-                    }
-                }
-
-                // ==================== TAB 2: MEDIA & CACHE ====================
-                if root.active-tab == 2 : VerticalLayout {
-                    alignment: start;
-                    padding: 6px;
-                    spacing: 18px;
-
-                    Text { text: @tr("Decoded Image RAM Cache"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        Text { text: @tr("Memory Budget (Cleared Immediately on Vault Lock)"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
-                        HorizontalLayout {
+                        VerticalLayout {
                             spacing: 8px;
-                            alignment: start;
-                            FilterPill { label: "128 MB"; active: root.cache-budget-mb == 128; clicked => { root.set-cache-budget-mb(128); } }
-                            FilterPill { label: "256 MB"; active: root.cache-budget-mb == 256; clicked => { root.set-cache-budget-mb(256); } }
-                            FilterPill { label: "512 MB"; active: root.cache-budget-mb == 512; clicked => { root.set-cache-budget-mb(512); } }
-                            FilterPill { label: "1024 MB"; active: root.cache-budget-mb == 1024; clicked => { root.set-cache-budget-mb(1024); } }
+                            Text { text: @tr("Accent Color"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
+                            FlexboxLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                FilterPill { label: @tr("Lime"); active: Theme.accent == ThemeAccent.Lime; clicked => { Theme.accent = ThemeAccent.Lime; root.settings-changed(); } }
+                                FilterPill { label: @tr("Sky Blue"); active: Theme.accent == ThemeAccent.Sky; clicked => { Theme.accent = ThemeAccent.Sky; root.settings-changed(); } }
+                                FilterPill { label: @tr("Amber"); active: Theme.accent == ThemeAccent.Amber; clicked => { Theme.accent = ThemeAccent.Amber; root.settings-changed(); } }
+                                FilterPill { label: @tr("Violet"); active: Theme.accent == ThemeAccent.Violet; clicked => { Theme.accent = ThemeAccent.Violet; root.settings-changed(); } }
+                                FilterPill { label: @tr("Monochrome"); active: Theme.accent == ThemeAccent.Monochrome; clicked => { Theme.accent = ThemeAccent.Monochrome; root.settings-changed(); } }
+                            }
                         }
-                    }
 
-                    HorizontalLayout {
-                        alignment: space-between;
-                        Text { text: @tr("Current RAM Cache Usage: {}", root.cache-usage-text); color: Theme.text_secondary; font-size: 12px; vertical-alignment: center; }
-                        SecondaryButton {
-                            icon: @image-url("assets/icons/trash.svg");
-                            text: @tr("Clear RAM Cache");
-                            clicked => { root.clear-ram-cache(); }
-                        }
-                    }
-
-                    Rectangle { height: 1px; background: Theme.border_subtle; }
-
-                    Text { text: @tr("Encrypted Video Streaming"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        Text { text: @tr("Playback Decode Max Resolution"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
-                        HorizontalLayout {
+                        VerticalLayout {
                             spacing: 8px;
-                            alignment: start;
-                            FilterPill { label: "720p (1280px)"; active: root.video-max-edge == 1280; clicked => { root.set-video-max-edge(1280); } }
-                            FilterPill { label: "1080p (1920px)"; active: root.video-max-edge == 1920; clicked => { root.set-video-max-edge(1920); } }
+                            Text { text: @tr("Backdrop Blur Preset"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
+                            FlexboxLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                FilterPill { label: @tr("Default"); active: Theme.opacity_preset == OpacityPreset.Default; clicked => { Theme.opacity_preset = OpacityPreset.Default; root.settings-changed(); } }
+                                FilterPill { label: @tr("Acrylic"); active: Theme.opacity_preset == OpacityPreset.Acrylic; clicked => { Theme.opacity_preset = OpacityPreset.Acrylic; root.settings-changed(); } }
+                                FilterPill { label: @tr("Frosted"); active: Theme.opacity_preset == OpacityPreset.Frosted; clicked => { Theme.opacity_preset = OpacityPreset.Frosted; root.settings-changed(); } }
+                            }
                         }
-                    }
 
-                    Rectangle {
-                        background: Theme.bg_card;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Theme.border_card;
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text { text: @tr("UI Language"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
+                            FlexboxLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                FilterPill { label: "简体中文"; active: root.language-index == 0; clicked => { root.select-language(0); } }
+                                FilterPill { label: "繁體中文"; active: root.language-index == 1; clicked => { root.select-language(1); } }
+                                FilterPill { label: "English"; active: root.language-index == 2; clicked => { root.select-language(2); } }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border_subtle; }
+
                         HorizontalLayout {
-                            padding: 12px;
+                            spacing: 16px;
                             alignment: space-between;
-                            Text { text: @tr("Audio Accompaniment Engine"); color: Theme.text_muted; font-size: 12px; }
-                            Text { text: root.audio-backend-label; color: Theme.accent_primary; font-size: 12px; font-weight: 600; }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: @tr("Reduced Motion"); color: Theme.text_primary; font-size: 13px; font-weight: 600; }
+                                Text {
+                                    text: @tr("Disable spring transitions and hover animations across all views.");
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleSwitch {
+                                    checked: Theme.reduced_motion;
+                                    toggled => { Theme.reduced_motion = !Theme.reduced_motion; root.settings-changed(); }
+                                }
+                            }
                         }
                     }
-                }
 
-                // ==================== TAB 3: ABOUT ====================
-                if root.active-tab == 3 : VerticalLayout {
-                    alignment: start;
-                    padding: 6px;
-                    spacing: 16px;
-
-                    HorizontalLayout {
-                        spacing: 14px;
+                    // ==================== TAB 1: SECURITY ====================
+                    if root.active-tab == 1 : VerticalLayout {
                         alignment: start;
-                        Image { source: @image-url("assets/logo.svg"); width: 48px; height: 48px; }
+                        spacing: 16px;
+
+                        Text { text: @tr("Vault Cryptography"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+
+                        Rectangle {
+                            background: Theme.bg_card;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border_card;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 6px;
+                                Text { text: @tr("Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"); color: Theme.text_primary; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+                                Text { text: @tr("Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"); color: Theme.text_secondary; font-size: 11px; wrap: word-wrap; }
+                                Text { text: @tr("Vault ID: {}", root.vault-id-hex); color: Theme.text_dim; font-size: 11px; wrap: word-wrap; }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border_subtle; }
+
+                        Text { text: @tr("Change Master Password"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+                        Text {
+                            text: @tr("Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files.");
+                            color: Theme.text_muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+
                         VerticalLayout {
-                            alignment: center;
-                            spacing: 2px;
-                            Text { text: @tr("Private Vault"); color: Theme.text_primary; font-size: 20px; font-weight: 700; }
-                            Text { text: "v0.1.0 · GPL-3.0-or-later"; color: Theme.accent_primary; font-size: 12px; font-weight: 600; }
+                            spacing: 8px;
+                            CustomTextInput { password: true; text <=> root.current-pw-input; placeholder: @tr("Current master password"); enabled: !root.pw-busy; }
+                            CustomTextInput { password: true; text <=> root.new-pw-input; placeholder: @tr("New master password (at least 8 characters)"); enabled: !root.pw-busy; }
+                            CustomTextInput { password: true; text <=> root.confirm-pw-input; placeholder: @tr("Confirm new master password"); enabled: !root.pw-busy; accepted => { root.submit-change-password(); } }
+                        }
+
+                        if root.pw-feedback != "" : Rectangle {
+                            background: root.pw-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: root.pw-feedback-error ? Theme.status_danger : Theme.accent_primary;
+                            HorizontalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: root.pw-feedback;
+                                    color: root.pw-feedback-error ? Theme.status_danger_text : Theme.accent_primary;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: start;
+                            PrimaryButton {
+                                icon: @image-url("assets/icons/lock.svg");
+                                text: root.pw-busy ? @tr("Updating password...") : @tr("Update Master Password");
+                                enabled: !root.pw-busy;
+                                clicked => { root.submit-change-password(); }
+                            }
                         }
                     }
 
-                    Rectangle {
-                        background: Theme.bg_card;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Theme.border_card;
+                    // ==================== TAB 2: MEDIA & CACHE ====================
+                    if root.active-tab == 2 : VerticalLayout {
+                        alignment: start;
+                        spacing: 18px;
+
+                        Text { text: @tr("Decoded Image RAM Cache"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+
                         VerticalLayout {
-                            padding: 14px;
                             spacing: 8px;
-                            Text {
-                                text: @tr("A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint.");
-                                color: Theme.text_primary;
-                                font-size: 12px;
-                                wrap: word-wrap;
+                            Text { text: @tr("Memory Budget (Cleared Immediately on Vault Lock)"); color: Theme.text_label; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+                            FlexboxLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                FilterPill { label: "128 MB"; active: root.cache-budget-mb == 128; clicked => { root.set-cache-budget-mb(128); } }
+                                FilterPill { label: "256 MB"; active: root.cache-budget-mb == 256; clicked => { root.set-cache-budget-mb(256); } }
+                                FilterPill { label: "512 MB"; active: root.cache-budget-mb == 512; clicked => { root.set-cache-budget-mb(512); } }
+                                FilterPill { label: "1024 MB"; active: root.cache-budget-mb == 1024; clicked => { root.set-cache-budget-mb(1024); } }
                             }
-                            Text {
-                                text: @tr("• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)");
-                                color: Theme.text_secondary;
-                                font-size: 11px;
-                                wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: space-between;
+                            Text { horizontal-stretch: 1; text: @tr("Current RAM Cache Usage: {}", root.cache-usage-text); color: Theme.text_secondary; font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
+                            SecondaryButton {
+                                icon: @image-url("assets/icons/trash.svg");
+                                text: @tr("Clear RAM Cache");
+                                clicked => { root.clear-ram-cache(); }
                             }
-                            Text {
-                                text: @tr("• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption");
-                                color: Theme.text_secondary;
-                                font-size: 11px;
-                                wrap: word-wrap;
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border_subtle; }
+
+                        Text { text: @tr("Encrypted Video Streaming"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text { text: @tr("Playback Decode Max Resolution"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
+                            FlexboxLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                FilterPill { label: "720p (1280px)"; active: root.video-max-edge == 1280; clicked => { root.set-video-max-edge(1280); } }
+                                FilterPill { label: "1080p (1920px)"; active: root.video-max-edge == 1920; clicked => { root.set-video-max-edge(1920); } }
                             }
-                            Text {
-                                text: @tr("• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs");
-                                color: Theme.text_secondary;
-                                font-size: 11px;
-                                wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            background: Theme.bg_card;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border_card;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 12px;
+                                alignment: space-between;
+                                Text { text: @tr("Audio Accompaniment Engine"); color: Theme.text_muted; font-size: 12px; }
+                                Text { text: root.audio-backend-label; color: Theme.accent_primary; font-size: 12px; font-weight: 600; }
+                            }
+                        }
+                    }
+
+                    // ==================== TAB 3: ABOUT ====================
+                    if root.active-tab == 3 : VerticalLayout {
+                        alignment: start;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            Image { source: @image-url("assets/logo.svg"); width: 48px; height: 48px; }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: @tr("Private Vault"); color: Theme.text_primary; font-size: 20px; font-weight: 700; }
+                                Text { text: "v0.1.0 · GPL-3.0-or-later"; color: Theme.accent_primary; font-size: 12px; font-weight: 600; }
+                            }
+                        }
+
+                        Rectangle {
+                            background: Theme.bg_card;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border_card;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text {
+                                    text: @tr("A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint.");
+                                    color: Theme.text_primary;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: @tr("• Crypto: Argon2id + BLAKE3 + XChaCha20-Poly1305 Chunked AEAD (O(1) Seek)");
+                                    color: Theme.text_secondary;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: @tr("• Storage: Pure-Rust redb with 4 KiB Page-Level Authenticated Encryption");
+                                    color: Theme.text_secondary;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: @tr("• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs");
+                                    color: Theme.text_secondary;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Footer
             Rectangle { height: 1px; background: Theme.border_subtle; }
             HorizontalLayout {
                 alignment: end;

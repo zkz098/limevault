@@ -1,7 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import {
-    AppearanceControls,
     CustomTextInput,
     FilterPill,
     PrimaryButton,
@@ -15,7 +14,6 @@ export component Sidebar inherits Rectangle {
     in property <int> favorites-count: 0;
     in property <[AlbumEntry]> albums: [];
     in property <[TagEntry]> tags: [];
-    in property <int> language-index: 0;
     in-out property <string> new-album-name: "";
 
     callback select-library-filter(int, bool);
@@ -24,12 +22,10 @@ export component Sidebar inherits Rectangle {
     callback delete-album(string);
     callback toggle-tag-filter(string);
     callback clear-tag-filters();
-    callback select-language(int);
 
     width: 236px;
     background: Theme.bg_sidebar;
 
-    // Right hairline divider
     Rectangle {
         x: parent.width - 1px;
         width: 1px;
@@ -80,17 +76,17 @@ export component Sidebar inherits Rectangle {
 
         Rectangle { height: 1px; background: Theme.border_subtle; }
 
-        // Scrollable Library / Albums / Tags
-        ScrollView {
+        // Scrollable Library / Virtual Albums / Tags
+        sv := ScrollView {
             vertical-stretch: 1;
             width: 100%;
 
             VerticalLayout {
+                width: sv.visible-width;
                 padding: 12px;
                 spacing: 16px;
                 alignment: start;
 
-                // Library Section
                 VerticalLayout {
                     spacing: 4px;
                     Text { text: @tr("LIBRARY"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
@@ -127,7 +123,6 @@ export component Sidebar inherits Rectangle {
                     }
                 }
 
-                // Virtual Albums Section
                 VerticalLayout {
                     spacing: 6px;
                     Text { text: @tr("VIRTUAL ALBUMS"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
@@ -171,6 +166,7 @@ export component Sidebar inherits Rectangle {
                             height: 34px;
                             border-radius: 6px;
                             background: del-touch.has-hover ? Theme.status_danger_surface : transparent;
+                            animate background { duration: Theme.anim_fast; easing: ease-out; }
                             Image {
                                 source: @image-url("assets/icons/close.svg");
                                 colorize: del-touch.has-hover ? Theme.status_danger : Theme.text_dim;
@@ -187,7 +183,6 @@ export component Sidebar inherits Rectangle {
                     }
                 }
 
-                // Tags Section
                 VerticalLayout {
                     spacing: 6px;
                     HorizontalLayout {
@@ -222,20 +217,6 @@ export component Sidebar inherits Rectangle {
                         active: tag.active;
                         clicked => { root.toggle-tag-filter(tag.normalized); }
                     }
-                }
-            }
-        }
-
-        // Bottom Appearance & Language Dock (limedl style)
-        Rectangle { height: 1px; background: Theme.border_subtle; }
-        Rectangle {
-            background: Theme.bg_toolbar;
-            height: dock.preferred-height;
-            dock := VerticalLayout {
-                padding: 12px;
-                AppearanceControls {
-                    language-index: root.language-index;
-                    select-language(i) => { root.select-language(i); }
                 }
             }
         }

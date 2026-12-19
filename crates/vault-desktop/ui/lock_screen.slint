@@ -1,6 +1,5 @@
 import { Theme } from "theme.slint";
 import {
-    AppearanceControls,
     CustomTextInput,
     FilterPill,
     PrimaryButton,
@@ -15,35 +14,28 @@ export component LockScreen inherits Rectangle {
     in-out property <string> recovery-key-input: "";
     in-out property <string> auth-error: "";
     in property <bool> auth-busy: false;
-    in property <int> language-index: 0;
 
     callback browse-vault-dir();
     callback submit-unlock();
     callback submit-create();
     callback submit-recover();
-    callback select-language(int);
+    callback open-settings();
 
     width: 100%;
     height: 100%;
     background: Theme.bg_canvas;
 
-    // Top-right appearance & language bar
-    Rectangle {
-        x: parent.width - self.width - 20px;
+    // Top-right Settings entry (color theme & language live inside Settings Center)
+    HorizontalLayout {
+        x: parent.width - self.preferred-width - 20px;
         y: 16px;
-        width: 220px;
-        height: top-ctrl.preferred-height;
-        border-radius: 10px;
-        background: Theme.bg_card;
-        border-width: 1px;
-        border-color: Theme.border_card;
+        width: self.preferred-width;
+        height: 32px;
 
-        top-ctrl := VerticalLayout {
-            padding: 10px;
-            AppearanceControls {
-                language-index: root.language-index;
-                select-language(i) => { root.select-language(i); }
-            }
+        SecondaryButton {
+            icon: @image-url("assets/icons/settings.svg");
+            text: @tr("Settings");
+            clicked => { root.open-settings(); }
         }
     }
 
@@ -64,7 +56,6 @@ export component LockScreen inherits Rectangle {
             padding: 30px;
             spacing: 16px;
 
-            // Brand header
             VerticalLayout {
                 spacing: 8px;
                 alignment: center;
@@ -99,7 +90,6 @@ export component LockScreen inherits Rectangle {
 
             Rectangle { height: 1px; background: Theme.border_subtle; }
 
-            // Mode selector pills
             HorizontalLayout {
                 spacing: 8px;
                 alignment: center;
@@ -120,7 +110,6 @@ export component LockScreen inherits Rectangle {
                 }
             }
 
-            // Vault directory input
             VerticalLayout {
                 spacing: 6px;
                 Text { text: @tr("Vault Directory"); color: Theme.text_label; font-size: 11px; font-weight: 600; }

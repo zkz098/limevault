@@ -111,6 +111,9 @@ pub fn wire_settings_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             ui.set_settings_current_pw("".into());
             ui.set_settings_new_pw("".into());
             ui.set_settings_confirm_pw("".into());
+            if !ui.get_is_unlocked() && (ui.get_settings_tab() == 1 || ui.get_settings_tab() == 2) {
+                ui.set_settings_tab(0);
+            }
             refresh_settings_runtime_info(&ui, &st);
             ui.set_settings_open(true);
         });

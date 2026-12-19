@@ -25,9 +25,6 @@ msgstr "All Files"
 msgid "Already up to date ({})"
 msgstr "Already up to date ({})"
 
-msgid "Auto"
-msgstr "Auto"
-
 msgid "Batch tag..."
 msgstr "Batch tag..."
 

@@ -237,8 +237,58 @@ export component LightboxOverlay inherits Rectangle {
                 }
             }
 
-            SecondaryButton { x: 16px; y: (parent.height - self.height) / 2; text: "<"; clicked => { root.prev(); } }
-            SecondaryButton { x: parent.width - self.width - 16px; y: (parent.height - self.height) / 2; text: ">"; clicked => { root.next(); } }
+            // Compact floating Prev / Next buttons (explicit 40x40 size so they never stretch across the image)
+            Rectangle {
+                x: 16px;
+                y: (parent.height - self.height) / 2;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: prev-ta.has-hover ? Theme.accent_primary : Theme.bg_pill_dark;
+                border-width: 1px;
+                border-color: prev-ta.has-hover ? Theme.accent_hover : Theme.border_strong;
+                animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
+
+                Text {
+                    text: "‹";
+                    color: prev-ta.has-hover ? Theme.accent_ink : Theme.fg_on_dark;
+                    font-size: 22px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                prev-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.prev(); }
+                }
+            }
+
+            Rectangle {
+                x: parent.width - self.width - 16px;
+                y: (parent.height - self.height) / 2;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: next-ta.has-hover ? Theme.accent_primary : Theme.bg_pill_dark;
+                border-width: 1px;
+                border-color: next-ta.has-hover ? Theme.accent_hover : Theme.border_strong;
+                animate background, border-color { duration: Theme.anim_fast; easing: ease-out; }
+
+                Text {
+                    text: "›";
+                    color: next-ta.has-hover ? Theme.accent_ink : Theme.fg_on_dark;
+                    font-size: 22px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                next-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.next(); }
+                }
+            }
         }
 
         // Video transport bar

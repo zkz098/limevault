@@ -25,9 +25,6 @@ msgstr "全部文件"
 msgid "Already up to date ({})"
 msgstr "已是最新 ({})"
 
-msgid "Auto"
-msgstr "跟随"
-
 msgid "Batch tag..."
 msgstr "批量打标签..."
 

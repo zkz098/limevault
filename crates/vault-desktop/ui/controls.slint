@@ -1,6 +1,6 @@
 //! Reusable limedl-inspired controls with smooth hover/focus transitions and Theme tokens.
 
-import { Theme, ColorModePref, ThemeAccent } from "theme.slint";
+import { Theme } from "theme.slint";
 
 export component PrimaryButton inherits Rectangle {
     in property <string> text: "";
@@ -455,82 +455,5 @@ export component TabButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
-    }
-}
-
-export component AccentDot inherits Rectangle {
-    in property <color> swatch;
-    in property <bool> active: false;
-    callback clicked();
-
-    width: root.active ? 18px : 15px;
-    height: root.active ? 18px : 15px;
-    border-radius: self.width / 2;
-    background: root.swatch;
-    border-width: root.active ? 2px : 1px;
-    border-color: root.active ? Theme.text_bright : Theme.border_strong;
-    animate width, height, border-width { duration: Theme.anim_fast; easing: ease-out; }
-
-    TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-/// Compact language + color-mode + 5-accent appearance bar (shared by LockScreen & Sidebar).
-export component AppearanceControls inherits VerticalLayout {
-    in property <int> language-index: 0; // 0 = zh_CN, 1 = zh_TW, 2 = en
-    callback select-language(int);
-
-    spacing: 8px;
-
-    HorizontalLayout {
-        spacing: 4px;
-        alignment: space-between;
-
-        HorizontalLayout {
-            spacing: 4px;
-            FilterPill {
-                label: "简";
-                active: root.language-index == 0;
-                clicked => { root.select-language(0); }
-            }
-            FilterPill {
-                label: "繁";
-                active: root.language-index == 1;
-                clicked => { root.select-language(1); }
-            }
-            FilterPill {
-                label: "EN";
-                active: root.language-index == 2;
-                clicked => { root.select-language(2); }
-            }
-        }
-
-        SecondaryButton {
-            icon: @image-url("assets/icons/sun-moon.svg");
-            text: Theme.mode == ColorModePref.Dark
-                ? @tr("Dark")
-                : (Theme.mode == ColorModePref.Light ? @tr("Light") : @tr("Auto"));
-            clicked => {
-                if (Theme.mode == ColorModePref.Dark) {
-                    Theme.mode = ColorModePref.Light;
-                } else if (Theme.mode == ColorModePref.Light) {
-                    Theme.mode = ColorModePref.System;
-                } else {
-                    Theme.mode = ColorModePref.Dark;
-                }
-            }
-        }
-    }
-
-    HorizontalLayout {
-        spacing: 8px;
-        alignment: center;
-        AccentDot { swatch: Theme.swatch_lime; active: Theme.accent == ThemeAccent.Lime; clicked => { Theme.accent = ThemeAccent.Lime; } }
-        AccentDot { swatch: Theme.swatch_sky; active: Theme.accent == ThemeAccent.Sky; clicked => { Theme.accent = ThemeAccent.Sky; } }
-        AccentDot { swatch: Theme.swatch_amber; active: Theme.accent == ThemeAccent.Amber; clicked => { Theme.accent = ThemeAccent.Amber; } }
-        AccentDot { swatch: Theme.swatch_violet; active: Theme.accent == ThemeAccent.Violet; clicked => { Theme.accent = ThemeAccent.Violet; } }
-        AccentDot { swatch: Theme.swatch_mono; active: Theme.accent == ThemeAccent.Monochrome; clicked => { Theme.accent = ThemeAccent.Monochrome; } }
     }
 }

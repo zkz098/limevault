@@ -22,7 +22,6 @@ pub(crate) static CATALOG: &[Entry] = &[
     Entry { msgid: "Amber", translations: ["琥珀橙", "琥珀橘", "Amber"] },
     Entry { msgid: "Appearance", translations: ["外观", "外觀", "Appearance"] },
     Entry { msgid: "Audio Accompaniment Engine", translations: ["音频伴音引擎", "音訊伴音引擎", "Audio Accompaniment Engine"] },
-    Entry { msgid: "Auto", translations: ["跟随", "跟隨", "Auto"] },
     Entry { msgid: "Backdrop Blur Preset", translations: ["背景毛玻璃预设", "背景毛玻璃預設", "Backdrop Blur Preset"] },
     Entry { msgid: "Batch tag...", translations: ["批量打标签...", "批次標記...", "Batch tag..."] },
     Entry { msgid: "Browse", translations: ["浏览", "瀏覽", "Browse"] },

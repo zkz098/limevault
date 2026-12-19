@@ -196,12 +196,11 @@ export component MainWindow inherits Window {
             recovery-key-input <=> root.recovery-key-input;
             auth-error <=> root.auth-error;
             auth-busy: root.auth-busy;
-            language-index: root.language-index;
             browse-vault-dir => { root.browse-vault-dir(); }
             submit-unlock => { root.submit-unlock(); }
             submit-create => { root.submit-create(); }
             submit-recover => { root.submit-recover(); }
-            select-language(i) => { root.select-language(i); }
+            open-settings => { root.open-settings(); }
         }
 
         if root.is-unlocked : HorizontalLayout {
@@ -214,14 +213,12 @@ export component MainWindow inherits Window {
                 favorites-count: root.favorites-count;
                 albums: root.sidebar-albums;
                 tags: root.sidebar-tags;
-                language-index: root.language-index;
                 select-library-filter(f, fav) => { root.select-library-filter(f, fav); }
                 select-album(id) => { root.select-album(id); }
                 create-album(name) => { root.create-album(name); }
                 delete-album(id) => { root.delete-album(id); }
                 toggle-tag-filter(t) => { root.toggle-tag-filter(t); }
                 clear-tag-filters => { root.clear-tag-filters(); }
-                select-language(i) => { root.select-language(i); }
             }
 
             VerticalLayout {
@@ -508,6 +505,7 @@ export component MainWindow inherits Window {
 
         SettingsDialog {
             open: root.settings-open;
+            is-unlocked: root.is-unlocked;
             active-tab <=> root.settings-tab;
             language-index: root.language-index;
             current-pw-input <=> root.settings-current-pw;
