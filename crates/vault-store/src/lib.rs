@@ -3,17 +3,22 @@
 //! Combines a page-level AEAD-encrypted `redb` database (`EncryptedPageBackend`)
 //! with an immutable content-addressed encrypted chunk store (`ChunkStore`).
 
+pub mod batch_ops;
 pub mod cas;
 pub mod encrypted_backend;
 pub mod error;
+pub mod header_ops;
 pub mod model;
 pub mod organize;
+pub mod stream_io;
 pub mod sync_support;
 pub mod tables;
+pub mod trash;
 pub mod util;
 pub mod vault;
 pub mod verify;
 
+pub use batch_ops::{SyncProjectionCounts, SyncedProjection};
 pub use cas::{CasFileChunkSource, ChunkStore, encode_hex};
 pub use encrypted_backend::EncryptedPageBackend;
 pub use error::StoreError;
@@ -342,5 +347,167 @@ mod tests {
                 .unwrap(),
             vec![p2.uuid()]
         );
+    }
+
+    #[test]
+    fn batch_organization_mutations_commit_atomically() {
+        let dir = tempdir().unwrap();
+        let (vault, _) =
+            Vault::init(dir.path(), b"batch-org", Argon2Params::fast_for_tests()).unwrap();
+
+        let f1 = vault
+            .import_reader("/a.jpg", "image/jpeg", &b"aaa"[..])
+            .unwrap();
+        let f2 = vault
+            .import_reader("/b.jpg", "image/jpeg", &b"bbb"[..])
+            .unwrap();
+        let alb = vault.create_album("Batch", "").unwrap();
+        let ids = [f1.uuid(), f2.uuid()];
+
+        assert_eq!(vault.batch_set_favorite(&ids, true).unwrap(), 2);
+        assert_eq!(vault.batch_set_favorite(&ids, true).unwrap(), 0);
+        assert_eq!(vault.list_favorite_ids().unwrap().len(), 2);
+
+        assert_eq!(vault.batch_add_tag(&ids, "Summer").unwrap(), 2);
+        assert_eq!(vault.batch_add_tag(&ids, "Summer").unwrap(), 0);
+        assert_eq!(
+            vault
+                .list_file_ids_with_all_tags(&["summer".into()])
+                .unwrap()
+                .len(),
+            2
+        );
+
+        assert_eq!(vault.batch_add_files_to_album(alb.uuid(), &ids).unwrap(), 2);
+        assert_eq!(vault.list_album_file_ids(alb.uuid()).unwrap().len(), 2);
+        assert!(vault.remove_file_from_album(alb.uuid(), f1.uuid()).unwrap());
+        assert_eq!(
+            vault.list_album_file_ids(alb.uuid()).unwrap(),
+            vec![f2.uuid()]
+        );
+        assert_eq!(vault.unique_chunk_count().unwrap(), 2);
+    }
+
+    #[test]
+    fn trash_restore_purge_rename_album_cover_and_keyfile_work_end_to_end() {
+        let dir = tempdir().unwrap();
+        let (vault, old_rec) =
+            Vault::init(dir.path(), b"sec-pass", Argon2Params::fast_for_tests()).unwrap();
+
+        let f1 = vault
+            .import_reader("/photos/pic1.jpg", "image/jpeg", &b"img1"[..])
+            .unwrap();
+        let f2 = vault
+            .import_reader("/photos/pic2.jpg", "image/jpeg", &b"img2"[..])
+            .unwrap();
+        let alb = vault.create_album("Trips", "Initial").unwrap();
+        vault.add_file_to_album(alb.uuid(), f1.uuid()).unwrap();
+        vault.add_tag(f1.uuid(), "Japan").unwrap();
+        vault.set_favorite(f1.uuid(), true).unwrap();
+        vault.set_note(f1.uuid(), "Kyoto sunset").unwrap();
+
+        // Update album details & cover
+        let updated_alb = vault
+            .update_album(alb.uuid(), "Japan 2026", "Spring trip")
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated_alb.name, "Japan 2026");
+        assert_eq!(updated_alb.description, "Spring trip");
+        let covered_alb = vault
+            .set_album_cover(alb.uuid(), Some(f1.uuid()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(covered_alb.cover_file_id, Some(f1.file_id));
+
+        // Rename file
+        let renamed = vault
+            .rename_file(f1.uuid(), "kyoto_sunset.jpg")
+            .unwrap()
+            .unwrap();
+        assert_eq!(renamed.name, "kyoto_sunset.jpg");
+        assert_eq!(renamed.virtual_path, "/photos/kyoto_sunset.jpg");
+
+        // Trash hides f1 from active library, favorites, tags, and album counts while preserving chunks
+        assert!(vault.trash_file(f1.uuid()).unwrap());
+        assert_eq!(vault.list_files().unwrap().len(), 1);
+        assert_eq!(vault.list_all_files_including_trashed().unwrap().len(), 2);
+        assert_eq!(vault.trashed_count().unwrap(), 1);
+        assert!(vault.list_favorite_ids().unwrap().is_empty());
+        assert!(vault.list_tags().unwrap().is_empty());
+        assert_eq!(vault.list_albums().unwrap()[0].1, 0);
+        assert!(vault.verify_all().unwrap().is_ok());
+
+        // Restore brings everything back intact
+        assert!(vault.restore_file(f1.uuid()).unwrap());
+        assert_eq!(vault.list_files().unwrap().len(), 2);
+        assert_eq!(vault.trashed_count().unwrap(), 0);
+        assert_eq!(vault.list_favorite_ids().unwrap(), vec![f1.uuid()]);
+        assert_eq!(vault.list_tags().unwrap().len(), 1);
+        assert_eq!(vault.list_albums().unwrap()[0].1, 1);
+        assert_eq!(
+            vault.get_annotation(f1.uuid()).unwrap().note,
+            "Kyoto sunset"
+        );
+
+        // Trash f2 and empty trash -> permanently removes f2 and GCs its chunks
+        assert!(vault.trash_file(f2.uuid()).unwrap());
+        assert_eq!(vault.empty_trash().unwrap(), 1);
+        assert_eq!(vault.list_all_files_including_trashed().unwrap().len(), 1);
+        assert_eq!(vault.unique_chunk_count().unwrap(), 1);
+
+        // Rotate recovery key & enroll keyfile slot
+        let new_rec = vault.rotate_recovery_key_verified(b"sec-pass").unwrap();
+        let kf = vault_crypto::generate_keyfile_bytes();
+        let slot_id = vault.add_keyfile_slot("Desktop USB", &kf).unwrap();
+        assert_eq!(vault.header_version(), vault_crypto::HEADER_VERSION_V2);
+        assert!(Vault::peek_has_keyfile_slots(dir.path()).unwrap());
+        drop(vault);
+
+        // Old recovery key fails, new recovery key & keyfile both succeed
+        assert!(Vault::open_with_recovery_key(dir.path(), &old_rec).is_err());
+        let v_rec = Vault::open_with_recovery_key(dir.path(), &new_rec).unwrap();
+        drop(v_rec);
+
+        let v_kf = Vault::open_with_keyfile_bytes(dir.path(), &kf).unwrap();
+        assert!(v_kf.remove_extra_slot(&slot_id).unwrap());
+        drop(v_kf);
+        assert!(Vault::open_with_keyfile_bytes(dir.path(), &kf).is_err());
+    }
+
+    #[test]
+    fn update_file_content_reencrypts_and_gcs_old_chunks() {
+        let dir = tempdir().unwrap();
+        let (vault, _) =
+            Vault::init(dir.path(), b"edit-pass", Argon2Params::fast_for_tests()).unwrap();
+
+        let rec = vault
+            .import_reader("/notes/diary.md", "text/markdown", &b"initial draft"[..])
+            .unwrap();
+        assert!(rec.is_text());
+        assert!(!rec.is_audio() && !rec.is_pdf());
+        let old_chunk = rec.chunks[0];
+
+        let updated = vault
+            .update_file_content(rec.uuid(), b"# Updated encrypted note\nSecret body")
+            .unwrap()
+            .unwrap();
+        assert_ne!(updated.dek, rec.dek);
+        assert_ne!(updated.chunks, rec.chunks);
+        assert_eq!(
+            &*vault.read_file_bytes(rec.uuid()).unwrap(),
+            b"# Updated encrypted note\nSecret body"
+        );
+        assert!(!vault.chunk_store().has_chunk(&old_chunk));
+        assert!(vault.verify_all().unwrap().is_ok());
+
+        assert_eq!(guess_mime(std::path::Path::new("a.heic")), "image/heic");
+        assert_eq!(guess_mime(std::path::Path::new("a.avif")), "image/avif");
+        assert_eq!(
+            guess_mime(std::path::Path::new("a.dng")),
+            "image/x-adobe-dng"
+        );
+        assert_eq!(guess_mime(std::path::Path::new("a.cr3")), "image/x-raw");
+        assert_eq!(guess_mime(std::path::Path::new("a.flac")), "audio/flac");
+        assert_eq!(guess_mime(std::path::Path::new("a.md")), "text/markdown");
     }
 }

@@ -5,61 +5,104 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use foldhash::HashSet;
+use foldhash::{HashMap, HashMapExt, HashSet};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
-use vault_media::{RgbaImageBuf, decode_rgba_for_display, decode_thumbhash_rgba};
-use vault_store::{FileRecord, Vault};
+use vault_media::decode_thumbhash_rgba;
+use vault_store::{FileAnnotation, FileRecord, Vault};
 
 use crate::{
-    AlbumEntry, LightboxAlbumEntry, MainWindow, TagEntry,
-    cache::{CacheKey, ImageTier, RgbaCache},
-    gallery_model::{GalleryRowModel, format_bytes, format_timestamp, rgba_to_slint_image},
+    AlbumEntry, LightboxAlbumEntry, MainWindow, MediaViewerState, TagEntry, VaultExtras,
+    album_banner::{
+        configure_lightbox_header, load_image_tier, matches_filter, refresh_active_album_banner,
+    },
+    audio_ui::AudioPlayerController,
+    cache::{CacheKey, ImageTier, RgbaCache, rgba_buf_to_pixel_buffer},
+    gallery_model::{GalleryRowModel, format_bytes, pixel_buf_to_slint_image, rgba_to_slint_image},
     i18n::tr_fmt,
     video_ui::VideoPlayerController,
+    viewer_ui::MediaViewerController,
+    workers,
 };
 
 pub struct AppState {
     pub vault: Arc<Mutex<Option<Arc<Vault>>>>,
-    pub all_records: RefCell<Vec<FileRecord>>,
+    pub all_records: RefCell<Vec<Arc<FileRecord>>>,
+    pub cached_favorites: RefCell<HashSet<Uuid>>,
+    pub cached_annotations: RefCell<HashMap<Uuid, FileAnnotation>>,
     pub selected_album: RefCell<Option<Uuid>>,
     pub selected_tags: RefCell<HashSet<String>>,
     pub favorites_only: RefCell<bool>,
+    pub trash_view: RefCell<bool>,
     pub selected_files: RefCell<HashSet<Uuid>>,
+    pub playback_speed_idx: RefCell<usize>,
     pub cache: Arc<RgbaCache>,
     pub gallery_model: Rc<GalleryRowModel>,
     pub generation: Arc<AtomicU64>,
     pub lightbox_request_id: Arc<AtomicU64>,
     pub video_player: VideoPlayerController,
+    pub audio_player: AudioPlayerController,
+    pub media_viewer: MediaViewerController,
 }
 
 impl AppState {
+    /// Full index reload after vault unlock, import, sync, delete, or metadata mutation.
     pub fn refresh_from_vault(&self, ui: &MainWindow) {
         let Some(vault) = self.vault.lock().ok().and_then(|g| g.clone()) else {
             return;
         };
 
-        match (vault.list_files(), vault.stats()) {
-            (Ok(records), Ok(stats)) => {
+        let in_trash = *self.trash_view.borrow();
+        let trash_count = vault.trashed_count().unwrap_or(0);
+        ui.global::<VaultExtras>()
+            .set_trash_count(trash_count as i32);
+
+        let list_result = if in_trash {
+            vault
+                .list_trashed_files()
+                .map(|pairs| pairs.into_iter().map(|(r, _)| r).collect())
+        } else {
+            vault.list_files()
+        };
+
+        match (list_result, vault.unique_chunk_count()) {
+            (Ok(raw_records), Ok(unique_chunk_count)) => {
+                let file_count = raw_records.len() as u64;
+                let total_plain_bytes: u64 = raw_records.iter().map(|r| r.plain_size).sum();
+                let records: Vec<Arc<FileRecord>> = raw_records.into_iter().map(Arc::new).collect();
                 *self.all_records.borrow_mut() = records;
-                let plain_str = format_bytes(stats.total_plain_bytes);
+
+                let mut ann_map = HashMap::new();
+                if let Ok(anns) = vault.all_annotations() {
+                    for (fid, ann) in anns {
+                        ann_map.insert(fid, ann);
+                    }
+                }
+                *self.cached_annotations.borrow_mut() = ann_map;
+
+                let plain_str = format_bytes(total_plain_bytes);
                 let cache_str = format_bytes(self.cache.current_bytes() as u64);
                 ui.set_stats_summary(
                     tr_fmt(
                         "{} files · {} · {} chunks · RAM {}",
-                        &[
-                            &stats.file_count,
-                            &plain_str,
-                            &stats.unique_chunk_count,
-                            &cache_str,
-                        ],
+                        &[&file_count, &plain_str, &unique_chunk_count, &cache_str],
                     )
                     .into(),
                 );
-                self.refresh_sidebar(ui, &vault);
+
+                let fav_ids = self.refresh_sidebar(ui, &vault);
+                *self.cached_favorites.borrow_mut() = fav_ids.clone();
+                refresh_active_album_banner(
+                    ui,
+                    &self.cache,
+                    &vault,
+                    *self.selected_album.borrow(),
+                    in_trash,
+                );
+
                 let query = ui.get_search_query().to_string();
-                let filter = ui.get_media_filter();
-                self.apply_filter(ui, &query, filter);
+                let filter = if in_trash { 0 } else { ui.get_media_filter() };
+                self.apply_filter_inner(ui, &query, filter, Some(fav_ids));
                 if ui.get_lightbox_open() {
                     self.refresh_lightbox_org(ui);
                 }
@@ -70,15 +113,37 @@ impl AppState {
         }
     }
 
-    pub fn refresh_sidebar(&self, ui: &MainWindow, vault: &Vault) {
+    /// Lightweight view-only refresh when switching library, favorites, album, or tag filters.
+    /// Avoids re-reading `FILES_TABLE` or recomputing vault stats from `redb`.
+    pub fn refresh_filter_view(&self, ui: &MainWindow) {
+        let in_trash = *self.trash_view.borrow();
+        if let Some(vault) = self.vault.lock().ok().and_then(|g| g.clone()) {
+            self.refresh_sidebar_active_states(ui, &vault);
+            refresh_active_album_banner(
+                ui,
+                &self.cache,
+                &vault,
+                *self.selected_album.borrow(),
+                in_trash,
+            );
+        }
+        let query = ui.get_search_query().to_string();
+        let filter = if in_trash { 0 } else { ui.get_media_filter() };
+        self.apply_filter(ui, &query, filter);
+    }
+
+    fn refresh_sidebar(&self, ui: &MainWindow, vault: &Vault) -> HashSet<Uuid> {
         let fav_ids: HashSet<Uuid> = vault
             .list_favorite_ids()
             .unwrap_or_default()
             .into_iter()
             .collect();
         ui.set_favorites_count(fav_ids.len() as i32);
-        self.gallery_model.set_favorites(fav_ids);
+        self.refresh_sidebar_active_states(ui, vault);
+        fav_ids
+    }
 
+    fn refresh_sidebar_active_states(&self, ui: &MainWindow, vault: &Vault) {
         let active_album = *self.selected_album.borrow();
         let album_rows: Vec<AlbumEntry> = vault
             .list_albums()
@@ -112,10 +177,27 @@ impl AppState {
     }
 
     pub fn apply_filter(&self, ui: &MainWindow, query: &str, media_filter: i32) {
-        let q = query.trim().to_ascii_lowercase();
-        let allowed_ids = self.compute_allowed_id_set();
+        ui.global::<crate::SecurityState>().invoke_touch_activity();
+        self.apply_filter_inner(ui, query, media_filter, None);
+    }
 
-        let filtered: Vec<FileRecord> = self
+    fn apply_filter_inner(
+        &self,
+        ui: &MainWindow,
+        query: &str,
+        media_filter: i32,
+        updated_favorites: Option<HashSet<Uuid>>,
+    ) {
+        let q = query.trim().to_lowercase();
+        let in_trash = *self.trash_view.borrow();
+        let allowed_ids = if in_trash {
+            None
+        } else {
+            self.compute_allowed_id_set()
+        };
+        let anns = self.cached_annotations.borrow();
+
+        let filtered: Vec<Arc<FileRecord>> = self
             .all_records
             .borrow()
             .iter()
@@ -125,29 +207,34 @@ impl AppState {
                 {
                     return false;
                 }
-                matches_filter(rec, &q, media_filter)
+                matches_filter(rec, anns.get(&rec.uuid()), &q, media_filter)
             })
             .cloned()
             .collect();
 
         ui.set_total_filtered_items(filtered.len() as i32);
-        self.gallery_model.set_records(filtered);
+        match updated_favorites {
+            Some(favs) => self.gallery_model.set_records_and_favorites(filtered, favs),
+            None => self.gallery_model.set_records(filtered),
+        }
     }
 
     fn compute_allowed_id_set(&self) -> Option<HashSet<Uuid>> {
-        let vault = self.vault.lock().ok().and_then(|g| g.clone())?;
         let mut allowed: Option<HashSet<Uuid>> = None;
 
         if *self.favorites_only.borrow() {
-            let favs: HashSet<Uuid> = vault
-                .list_favorite_ids()
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
+            let favs = self.cached_favorites.borrow().clone();
             allowed = Some(intersect_opt(allowed, favs));
         }
 
-        if let Some(album_id) = *self.selected_album.borrow() {
+        let selected_album = *self.selected_album.borrow();
+        let tags: Vec<String> = self.selected_tags.borrow().iter().cloned().collect();
+        if selected_album.is_none() && tags.is_empty() {
+            return allowed;
+        }
+
+        let vault = self.vault.lock().ok().and_then(|g| g.clone())?;
+        if let Some(album_id) = selected_album {
             let members: HashSet<Uuid> = vault
                 .list_album_file_ids(album_id)
                 .unwrap_or_default()
@@ -156,7 +243,6 @@ impl AppState {
             allowed = Some(intersect_opt(allowed, members));
         }
 
-        let tags: Vec<String> = self.selected_tags.borrow().iter().cloned().collect();
         if !tags.is_empty() {
             let tagged: HashSet<Uuid> = vault
                 .list_file_ids_with_all_tags(&tags)
@@ -183,6 +269,10 @@ impl AppState {
 
         let ann = vault.get_annotation(rec.uuid()).unwrap_or_default();
         ui.set_lightbox_is_favorite(ann.favorite);
+        let ex = ui.global::<VaultExtras>();
+        ex.set_lightbox_note_input(ann.note.into());
+        ex.set_lightbox_renaming(false);
+        ex.set_lightbox_in_trash(*self.trash_view.borrow());
         let tags: Vec<SharedString> = ann.tags.values().cloned().map(SharedString::from).collect();
         ui.set_lightbox_tags(ModelRc::new(VecModel::from(tags)));
 
@@ -208,6 +298,7 @@ impl AppState {
     }
 
     pub fn open_lightbox(&self, ui: &MainWindow, index: i32, load_original: bool) {
+        ui.global::<crate::SecurityState>().invoke_touch_activity();
         if index < 0 {
             return;
         }
@@ -215,24 +306,79 @@ impl AppState {
             return;
         };
         self.video_player.stop();
+        self.audio_player.stop();
+        self.media_viewer.prepare_for_item(ui, &rec);
         configure_lightbox_header(ui, &rec, index);
         self.refresh_lightbox_org(ui);
 
+        let vault = self.vault.lock().ok().and_then(|g| g.clone());
+        let mv = ui.global::<MediaViewerState>();
+
         if rec.is_video() {
+            mv.set_viewer_kind(1);
             ui.set_lightbox_image(self.immediate_placeholder(&rec));
             ui.set_lightbox_is_original(true);
-            if let Some(vault) = self.vault.lock().ok().and_then(|g| g.clone()) {
+            if let Some(vault) = vault {
                 let dur_ms = rec.media.as_ref().and_then(|m| m.duration_ms).unwrap_or(0);
                 self.video_player.open_video(ui, vault, rec.uuid(), dur_ms);
             }
             return;
         }
 
+        if rec.is_audio() {
+            mv.set_viewer_kind(2);
+            let has_cover = rec
+                .media
+                .as_ref()
+                .and_then(|m| m.thumbnail.as_ref())
+                .is_some();
+            mv.set_audio_has_cover(has_cover);
+            ui.set_lightbox_image(if has_cover {
+                self.immediate_placeholder(&rec)
+            } else {
+                Image::default()
+            });
+            ui.set_lightbox_is_original(true);
+            if let Some(vault) = vault {
+                let dur_ms = rec.media.as_ref().and_then(|m| m.duration_ms).unwrap_or(0);
+                self.audio_player
+                    .open_audio(ui, vault, rec.uuid(), rec.name.clone(), dur_ms);
+            }
+            return;
+        }
+
+        if rec.is_text() {
+            mv.set_viewer_kind(3);
+            ui.set_lightbox_image(Image::default());
+            ui.set_lightbox_is_original(true);
+            if let Some(vault) = vault {
+                self.media_viewer.open_text_file(ui, vault, rec, index);
+            }
+            return;
+        }
+
+        if rec.is_pdf() {
+            mv.set_viewer_kind(4);
+            ui.set_lightbox_image(Image::default());
+            ui.set_lightbox_is_original(true);
+            if let Some(vault) = vault {
+                self.media_viewer.open_pdf_file(ui, vault, rec, index);
+            }
+            return;
+        }
+
         if !rec.is_image() {
+            mv.set_viewer_kind(5);
             ui.set_lightbox_image(Image::default());
             ui.set_lightbox_loading(false);
             ui.set_lightbox_is_original(true);
             return;
+        }
+
+        mv.set_viewer_kind(0);
+        if let Some(v) = vault {
+            self.media_viewer
+                .load_exif_and_animation(ui, v, Arc::clone(&rec), index);
         }
 
         let target_tier = pick_target_tier(&rec, load_original);
@@ -240,7 +386,12 @@ impl AppState {
             file_id: rec.uuid(),
             tier: target_tier,
         }) {
-            ui.set_lightbox_image(rgba_to_slint_image(&cached));
+            let rgba_copy = vault_media::RgbaImageBuf {
+                width: cached.width(),
+                height: cached.height(),
+                pixels: cached.as_bytes().to_vec(),
+            };
+            self.media_viewer.set_base_rgba(ui, rgba_copy);
             ui.set_lightbox_loading(false);
             ui.set_lightbox_is_original(target_tier == ImageTier::Original);
             self.preload_neighbors(index as usize);
@@ -256,12 +407,19 @@ impl AppState {
     }
 
     fn immediate_placeholder(&self, rec: &FileRecord) -> Image {
+        let fid = rec.uuid();
         self.cache
             .get(CacheKey {
-                file_id: rec.uuid(),
+                file_id: fid,
                 tier: ImageTier::Thumbnail,
             })
-            .map(|b| rgba_to_slint_image(&b))
+            .or_else(|| {
+                self.cache.get(CacheKey {
+                    file_id: fid,
+                    tier: ImageTier::ThumbHash,
+                })
+            })
+            .map(pixel_buf_to_slint_image)
             .or_else(|| {
                 rec.media
                     .as_ref()
@@ -275,7 +433,7 @@ impl AppState {
     fn spawn_lightbox_decode(
         &self,
         ui: &MainWindow,
-        rec: FileRecord,
+        rec: Arc<FileRecord>,
         index: i32,
         target_tier: ImageTier,
     ) {
@@ -288,27 +446,26 @@ impl AppState {
         let ui_weak = ui.as_weak();
         let file_id = rec.uuid();
 
-        rayon::spawn(move || {
+        workers::spawn_decode(move || {
             let decoded = load_image_tier(&vault, &rec, target_tier);
             if req_counter.load(Ordering::SeqCst) != req_id {
                 return;
             }
             match decoded {
                 Ok(rgba) => {
-                    let arc_rgba = Arc::new(rgba);
-                    cache.insert(
+                    let _ = cache.insert_rgba_buf(
                         CacheKey {
                             file_id,
                             tier: target_tier,
                         },
-                        Arc::clone(&arc_rgba),
+                        &rgba,
                     );
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = ui_weak.upgrade()
                             && ui.get_lightbox_open()
                             && ui.get_lightbox_index() == index
                         {
-                            ui.set_lightbox_image(rgba_to_slint_image(&arc_rgba));
+                            with_app_state(|st| st.media_viewer.set_base_rgba(&ui, rgba));
                             ui.set_lightbox_loading(false);
                             ui.set_lightbox_is_original(target_tier == ImageTier::Original);
                         }
@@ -332,11 +489,11 @@ impl AppState {
         let Some(vault) = self.vault.lock().ok().and_then(|g| g.clone()) else {
             return;
         };
-        let neighbors: Vec<FileRecord> = [center.checked_sub(1), Some(center + 1)]
+        let neighbors: Vec<Arc<FileRecord>> = [center.checked_sub(1), Some(center + 1)]
             .into_iter()
             .flatten()
             .filter_map(|idx| self.gallery_model.record_at(idx))
-            .filter(FileRecord::is_image)
+            .filter(|r| r.is_image())
             .collect();
 
         for rec in neighbors {
@@ -350,9 +507,9 @@ impl AppState {
             }
             let vault_clone = Arc::clone(&vault);
             let cache_clone = Arc::clone(&self.cache);
-            rayon::spawn(move || {
+            workers::spawn_decode(move || {
                 if let Ok(rgba) = load_image_tier(&vault_clone, &rec, tier) {
-                    cache_clone.insert(key, Arc::new(rgba));
+                    cache_clone.insert(key, rgba_buf_to_pixel_buffer(&rgba));
                 }
             });
         }
@@ -366,53 +523,6 @@ fn intersect_opt(prev: Option<HashSet<Uuid>>, next: HashSet<Uuid>) -> HashSet<Uu
     }
 }
 
-fn matches_filter(rec: &FileRecord, query_lower: &str, media_filter: i32) -> bool {
-    let matches_kind = match media_filter {
-        1 => rec.is_image(),
-        2 => rec.is_video(),
-        3 => !rec.is_image() && !rec.is_video(),
-        _ => true,
-    };
-    if !matches_kind {
-        return false;
-    }
-    if query_lower.is_empty() {
-        return true;
-    }
-    rec.name.to_ascii_lowercase().contains(query_lower)
-        || rec.virtual_path.to_ascii_lowercase().contains(query_lower)
-}
-
-fn configure_lightbox_header(ui: &MainWindow, rec: &FileRecord, index: i32) {
-    ui.set_lightbox_open(true);
-    ui.set_lightbox_index(index);
-    ui.set_lightbox_title(rec.name.clone().into());
-    ui.set_lightbox_is_image(rec.is_image());
-    ui.set_lightbox_is_video(rec.is_video());
-    ui.set_video_playing(false);
-    ui.set_video_position_ms(0);
-    ui.set_video_duration_ms(0);
-    ui.set_lightbox_zoom(1.0);
-
-    let dims = rec
-        .media
-        .as_ref()
-        .filter(|m| m.width > 0 && m.height > 0)
-        .map(|m| format!("{}x{} · ", m.width, m.height))
-        .unwrap_or_default();
-    ui.set_lightbox_meta(
-        format!(
-            "{}{} · {} · {} chunks · {}",
-            dims,
-            format_bytes(rec.plain_size),
-            format_timestamp(rec.sort_timestamp()),
-            rec.chunks.len(),
-            rec.virtual_path
-        )
-        .into(),
-    );
-}
-
 fn pick_target_tier(rec: &FileRecord, load_original: bool) -> ImageTier {
     let has_preview = rec
         .media
@@ -423,45 +533,6 @@ fn pick_target_tier(rec: &FileRecord, load_original: bool) -> ImageTier {
         ImageTier::Original
     } else {
         ImageTier::Preview
-    }
-}
-
-pub fn load_image_tier(
-    vault: &Vault,
-    rec: &FileRecord,
-    tier: ImageTier,
-) -> Result<RgbaImageBuf, String> {
-    match tier {
-        ImageTier::Thumbnail => {
-            if let Some(asset) = rec.media.as_ref().and_then(|m| m.thumbnail.as_ref()) {
-                let bytes = vault.read_asset_bytes(asset).map_err(|e| e.to_string())?;
-                decode_rgba_for_display(&bytes, None).map_err(|e| e.to_string())
-            } else {
-                let bytes = vault
-                    .read_file_bytes(rec.uuid())
-                    .map_err(|e| e.to_string())?;
-                decode_rgba_for_display(&bytes, Some(vault_media::THUMBNAIL_MAX_EDGE))
-                    .map_err(|e| e.to_string())
-            }
-        }
-        ImageTier::Preview => {
-            if let Some(asset) = rec.media.as_ref().and_then(|m| m.preview.as_ref()) {
-                let bytes = vault.read_asset_bytes(asset).map_err(|e| e.to_string())?;
-                decode_rgba_for_display(&bytes, None).map_err(|e| e.to_string())
-            } else {
-                let bytes = vault
-                    .read_file_bytes(rec.uuid())
-                    .map_err(|e| e.to_string())?;
-                decode_rgba_for_display(&bytes, Some(vault_media::PREVIEW_MAX_EDGE))
-                    .map_err(|e| e.to_string())
-            }
-        }
-        ImageTier::Original => {
-            let bytes = vault
-                .read_file_bytes(rec.uuid())
-                .map_err(|e| e.to_string())?;
-            decode_rgba_for_display(&bytes, None).map_err(|e| e.to_string())
-        }
     }
 }
 

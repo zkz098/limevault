@@ -39,6 +39,7 @@ pub enum FrameSyncAction {
 pub struct AudioMasterClock {
     start_ms: Arc<AtomicU64>,
     played_samples: Arc<AtomicU64>,
+    speed_milli: Arc<AtomicU32>,
     active: Arc<AtomicBool>,
     sample_rate: u32,
     channels: u16,
@@ -49,6 +50,7 @@ impl AudioMasterClock {
         Self {
             start_ms: Arc::new(AtomicU64::new(0)),
             played_samples: Arc::new(AtomicU64::new(0)),
+            speed_milli: Arc::new(AtomicU32::new(1000)),
             active: Arc::new(AtomicBool::new(false)),
             sample_rate: sample_rate.max(1),
             channels: channels.max(1),
@@ -56,8 +58,14 @@ impl AudioMasterClock {
     }
 
     pub fn reset(&self, start_ms: u64, active: bool) {
+        self.reset_with_speed(start_ms, 1.0, active);
+    }
+
+    pub fn reset_with_speed(&self, start_ms: u64, speed: f64, active: bool) {
+        let clamped = (speed.clamp(0.5, 2.0) * 1000.0).round() as u32;
         self.start_ms.store(start_ms, Ordering::SeqCst);
         self.played_samples.store(0, Ordering::SeqCst);
+        self.speed_milli.store(clamped.max(500), Ordering::SeqCst);
         self.active.store(active, Ordering::SeqCst);
     }
 
@@ -74,7 +82,8 @@ impl AudioMasterClock {
         }
         let samples = self.played_samples.load(Ordering::Relaxed);
         let denom = (self.sample_rate as u64) * (self.channels as u64);
-        let elapsed_ms = samples.saturating_mul(1000) / denom;
+        let speed_milli = u64::from(self.speed_milli.load(Ordering::Relaxed));
+        let elapsed_ms = samples.saturating_mul(speed_milli) / denom;
         Some(
             self.start_ms
                 .load(Ordering::Relaxed)
@@ -149,18 +158,34 @@ pub struct PcmAudioFeeder {
 
 impl PcmAudioFeeder {
     pub fn spawn(stream_url: &str, start_ms: u64) -> Result<(Self, HeapCons<f32>), MediaError> {
+        Self::spawn_with_speed(stream_url, start_ms, 1.0)
+    }
+
+    pub fn spawn_with_speed(
+        stream_url: &str,
+        start_ms: u64,
+        speed: f64,
+    ) -> Result<(Self, HeapCons<f32>), MediaError> {
         let start_secs = (start_ms as f64) / 1000.0;
+        let speed_clamped = speed.clamp(0.5, 2.0);
         let mut cmd = Command::new("ffmpeg");
         cmd.args([
             "-hide_banner",
             "-loglevel",
             "error",
+            "-multiple_requests",
+            "1",
             "-ss",
             &format!("{start_secs:.3}"),
             "-i",
             stream_url,
             "-vn",
             "-sn",
+        ]);
+        if (speed_clamped - 1.0).abs() > 0.01 {
+            cmd.args(["-af", &format!("atempo={speed_clamped:.3}")]);
+        }
+        cmd.args([
             "-ac",
             &AUDIO_CHANNELS.to_string(),
             "-ar",
@@ -218,6 +243,7 @@ fn pump_pcm_stdout(
     stop: &AtomicBool,
 ) {
     let mut raw_buf = [0u8; 16 * 1024];
+    let mut sample_buf = Vec::with_capacity(4096);
     let mut carry = [0u8; 4];
     let mut carry_len = 0usize;
 
@@ -228,6 +254,7 @@ fn pump_pcm_stdout(
         if n == 0 {
             break;
         }
+        sample_buf.clear();
         let mut slice = &raw_buf[..n];
         if carry_len > 0 {
             let need = 4 - carry_len;
@@ -237,31 +264,41 @@ fn pump_pcm_stdout(
                 continue;
             }
             carry[carry_len..4].copy_from_slice(&slice[..need]);
-            push_sample_blocking(prod, f32::from_le_bytes(carry), stop);
+            sample_buf.push(f32::from_le_bytes(carry));
             carry_len = 0;
             slice = &slice[need..];
         }
 
         let (chunks, rem) = slice.as_chunks::<4>();
         for b in chunks {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
-            let sample = f32::from_le_bytes(*b);
-            push_sample_blocking(prod, sample, stop);
+            sample_buf.push(f32::from_le_bytes(*b));
         }
         if !rem.is_empty() {
             carry[..rem.len()].copy_from_slice(rem);
             carry_len = rem.len();
         }
+
+        if !push_slice_blocking(prod, &sample_buf, stop) {
+            return;
+        }
     }
 }
 
-fn push_sample_blocking(prod: &mut ringbuf::HeapProd<f32>, sample: f32, stop: &AtomicBool) {
-    while prod.try_push(sample).is_err() {
+fn push_slice_blocking(
+    prod: &mut ringbuf::HeapProd<f32>,
+    mut samples: &[f32],
+    stop: &AtomicBool,
+) -> bool {
+    while !samples.is_empty() {
         if stop.load(Ordering::Relaxed) {
-            return;
+            return false;
         }
-        thread::sleep(Duration::from_millis(2));
+        let pushed = prod.push_slice(samples);
+        if pushed > 0 {
+            samples = &samples[pushed..];
+        } else {
+            thread::sleep(Duration::from_millis(2));
+        }
     }
+    true
 }

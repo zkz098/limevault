@@ -13,22 +13,29 @@ import {
     GalleryItem,
     GalleryRow,
     ImportSourceEntry,
+    KeySlotEntry,
     LightboxAlbumEntry,
     RecentVaultEntry,
     TagEntry,
 } from "types.slint";
+import { CloneRemoteModal } from "clone_remote_modal.slint";
 import { GalleryTile } from "gallery_tile.slint";
 import { ImportModal, ImportState } from "import_modal.slint";
 import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
+import { MediaViewerState } from "media_viewer_state.slint";
 import { RecoveryKeyModal } from "recovery_modal.slint";
+import { PrivacyShieldOverlay, SecurityState } from "security_state.slint";
 import { SettingsDialog } from "settings_dialog.slint";
 import { Sidebar } from "sidebar.slint";
 import { SyncModal } from "sync_modal.slint";
+import { AlbumHeaderBar, BatchActionBar, TrashBannerBar, VaultExtras } from "vault_extras.slint";
+import { NewNoteModal } from "viewer_stages.slint";
 
 export {
-    Theme, ColorModePref, ThemeAccent, OpacityPreset, ImportState,
-    AlbumEntry, GalleryItem, GalleryRow, ImportSourceEntry, LightboxAlbumEntry, RecentVaultEntry, TagEntry,
+    Theme, ColorModePref, ThemeAccent, OpacityPreset, ImportState, MediaViewerState, SecurityState, VaultExtras,
+    AlbumEntry, GalleryItem, GalleryRow, ImportSourceEntry, KeySlotEntry, LightboxAlbumEntry,
+    RecentVaultEntry, TagEntry,
 }
 
 export component MainWindow inherits Window {
@@ -193,20 +200,47 @@ export component MainWindow inherits Window {
         height: 100%;
 
         key-pressed(event) => {
+            SecurityState.touch-activity();
+            if (root.is-unlocked && event.modifiers.control && (event.text == "l" || event.text == "L")) {
+                root.lock-vault();
+                return accept;
+            }
+            if (root.is-unlocked && event.modifiers.control && event.modifiers.shift && (event.text == "h" || event.text == "H")) {
+                SecurityState.activate-privacy-shield();
+                return accept;
+            }
             if (event.text == Key.Escape) {
+                if (SecurityState.privacy-shield-active) { SecurityState.dismiss-privacy-shield(); return accept; }
+                if (MediaViewerState.new-note-modal-open) { MediaViewerState.new-note-modal-open = false; return accept; }
+                if (VaultExtras.clone-modal-open) {
+                    if (!VaultExtras.clone-busy) { VaultExtras.clone-modal-open = false; }
+                    return accept;
+                }
                 if (root.settings-open) { root.settings-open = false; return accept; }
                 if (ImportState.open) {
                     if (!ImportState.running) { ImportState.close-modal(); }
                     return accept;
                 }
                 if (root.sync-modal-open) { root.sync-modal-open = false; return accept; }
-                if (root.lightbox-open) { root.close-lightbox(); return accept; }
+                if (root.lightbox-open) {
+                    if (MediaViewerState.fullscreen) { MediaViewerState.toggle-fullscreen(); return accept; }
+                    root.close-lightbox();
+                    return accept;
+                }
             }
-            if (root.lightbox-open) {
+            if (root.lightbox-open && !VaultExtras.lightbox-renaming && !MediaViewerState.text-editing) {
                 if (event.text == Key.LeftArrow) { root.lightbox-prev(); return accept; }
                 if (event.text == Key.RightArrow) { root.lightbox-next(); return accept; }
-                if (event.text == " " && root.lightbox-is-video) { root.video-toggle-play(); return accept; }
-                if ((event.text == "m" || event.text == "M") && root.lightbox-is-video) { root.video-toggle-mute(); return accept; }
+                if (event.text == " " && (MediaViewerState.viewer-kind == 1 || MediaViewerState.viewer-kind == 2)) { root.video-toggle-play(); return accept; }
+                if (event.text == " " && MediaViewerState.viewer-kind == 0 && MediaViewerState.is-animated) { MediaViewerState.toggle-animation-play(); return accept; }
+                if ((event.text == "m" || event.text == "M") && (MediaViewerState.viewer-kind == 1 || MediaViewerState.viewer-kind == 2)) { root.video-toggle-mute(); return accept; }
+                if ((event.text == "r" || event.text == "R") && MediaViewerState.viewer-kind == 0) { MediaViewerState.rotate-image-cw(); return accept; }
+                if ((event.text == "h" || event.text == "H") && MediaViewerState.viewer-kind == 0) { MediaViewerState.flip-image-h(); return accept; }
+                if (event.text == "i" || event.text == "I") { MediaViewerState.toggle-exif-panel(); return accept; }
+                if ((event.text == "s" || event.text == "S") && MediaViewerState.viewer-kind == 0) { MediaViewerState.toggle-slideshow(); return accept; }
+                if (event.text == "f" || event.text == "F") { MediaViewerState.toggle-fullscreen(); return accept; }
+                if (event.text == "," && MediaViewerState.viewer-kind == 1) { MediaViewerState.video-step-frame(-1); return accept; }
+                if (event.text == "." && MediaViewerState.viewer-kind == 1) { MediaViewerState.video-step-frame(1); return accept; }
                 if (event.text == "+" || event.text == "=") { root.lightbox-zoom = Math.min(4.0, root.lightbox-zoom + 0.25); return accept; }
                 if (event.text == "-") { root.lightbox-zoom = Math.max(0.5, root.lightbox-zoom - 0.25); return accept; }
                 if (event.text == "0") { root.lightbox-zoom = 1.0; return accept; }
@@ -281,13 +315,17 @@ export component MainWindow inherits Window {
                             alignment: start;
 
                             Text {
-                                text: root.favorites-only
-                                    ? @tr("Favorites")
-                                    : (root.media-filter == 1
-                                        ? @tr("Photos")
-                                        : (root.media-filter == 2
-                                            ? @tr("Videos")
-                                            : (root.media-filter == 3 ? @tr("Other Files") : @tr("All Files"))));
+                                text: VaultExtras.trash-view
+                                    ? @tr("Trash")
+                                    : (root.favorites-only
+                                        ? @tr("Favorites")
+                                        : (root.media-filter == 1
+                                            ? @tr("Photos")
+                                            : (root.media-filter == 2
+                                                ? @tr("Videos")
+                                                : (root.media-filter == 4
+                                                    ? @tr("Audio")
+                                                    : (root.media-filter == 3 ? @tr("Other Files") : @tr("All Files"))))));
                                 color: Theme.text_primary;
                                 font-size: 16px;
                                 font-weight: 700;
@@ -311,6 +349,16 @@ export component MainWindow inherits Window {
                                 text: @tr("Import");
                                 enabled: !root.busy;
                                 clicked => { root.import-files(); }
+                            }
+                            SecondaryButton {
+                                icon: @image-url("assets/icons/file.svg");
+                                text: @tr("New Note");
+                                enabled: !root.busy;
+                                clicked => {
+                                    MediaViewerState.new-note-name = "";
+                                    MediaViewerState.new-note-body = "";
+                                    MediaViewerState.new-note-modal-open = true;
+                                }
                             }
                             SecondaryButton {
                                 icon: @image-url("assets/icons/cloud.svg");
@@ -338,69 +386,17 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Animated batch multi-select bar
-                Rectangle {
-                    height: root.selected-count > 0 ? 52px : 0px;
-                    opacity: root.selected-count > 0 ? 1.0 : 0.0;
-                    visible: root.selected-count > 0 || self.height > 0.5px;
-                    animate height, opacity { duration: Theme.anim_normal; easing: ease-out; }
-                    clip: true;
-                    background: Theme.accent_tint;
-                    border-width: root.selected-count > 0 ? 1px : 0px;
-                    border-color: Theme.accent_primary;
+                AlbumHeaderBar {}
+                TrashBannerBar {}
 
-                    HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 20px;
-                        padding-top: 10px;
-                        padding-bottom: 10px;
-                        spacing: 10px;
-                        alignment: space-between;
-
-                        HorizontalLayout {
-                            spacing: 10px;
-                            Text {
-                                text: @tr("{} selected", root.selected-count);
-                                color: Theme.accent_primary;
-                                font-size: 12px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                            }
-                            SecondaryButton {
-                                button-height: 32px;
-                                icon: @image-url("assets/icons/star.svg");
-                                text: @tr("Star");
-                                clicked => { root.batch-favorite(); }
-                            }
-                            CustomTextInput {
-                                horizontal-stretch: 0;
-                                width: 156px;
-                                input-height: 32px;
-                                placeholder: @tr("Batch tag...");
-                                text <=> root.batch-tag-input;
-                                accepted => {
-                                    if (root.batch-tag-input != "") {
-                                        root.batch-add-tag(root.batch-tag-input);
-                                        root.batch-tag-input = "";
-                                    }
-                                }
-                            }
-                            for alb in root.sidebar-albums : VerticalLayout {
-                                alignment: center;
-                                FilterPill {
-                                    label: "+ " + alb.name;
-                                    active: false;
-                                    clicked => { root.batch-add-to-album(alb.album-id); }
-                                }
-                            }
-                        }
-
-                        SecondaryButton {
-                            button-height: 32px;
-                            text: @tr("Clear");
-                            clicked => { root.batch-clear-selection(); }
-                        }
-                    }
+                BatchActionBar {
+                    selected-count: root.selected-count;
+                    sidebar-albums: root.sidebar-albums;
+                    batch-tag-input <=> root.batch-tag-input;
+                    batch-favorite => { root.batch-favorite(); }
+                    batch-add-tag(t) => { root.batch-add-tag(t); }
+                    batch-add-to-album(id) => { root.batch-add-to-album(id); }
+                    batch-clear-selection => { root.batch-clear-selection(); }
                 }
 
                 // Virtualized Gallery Viewport
@@ -578,6 +574,14 @@ export component MainWindow inherits Window {
             video-skip-ms(delta) => { root.video-skip-ms(delta); }
             video-toggle-mute => { root.video-toggle-mute(); }
             video-set-volume(v) => { root.video-set-volume(v); }
+        }
+
+        CloneRemoteModal {}
+        NewNoteModal {}
+
+        PrivacyShieldOverlay {
+            unlock-screen => { SecurityState.dismiss-privacy-shield(); }
+            lock-now => { root.lock-vault(); }
         }
     }
 }

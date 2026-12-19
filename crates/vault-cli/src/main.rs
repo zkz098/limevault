@@ -3,6 +3,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod organize_cmd;
 mod remote;
+mod security_cmd;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -17,6 +18,10 @@ use vault_sync::{SyncEngine, clone_from_remote, save_remote_config};
 use crate::{
     organize_cmd::{AlbumAction, TagAction, run_album, run_tag},
     remote::RemoteArgs,
+    security_cmd::{
+        KeyfileAction, TrashAction, run_keyfile, run_note, run_rename, run_rotate_recovery,
+        run_trash,
+    },
 };
 
 #[derive(Debug, Parser)]
@@ -122,6 +127,39 @@ enum Command {
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
     },
+    /// Manage Trash (soft-delete, restore, empty)
+    Trash {
+        #[command(subcommand)]
+        action: TrashAction,
+    },
+    /// Manage v2 keyfile unlock slots
+    Keyfile {
+        #[command(subcommand)]
+        action: KeyfileAction,
+    },
+    /// Rotate the vault recovery key (invalidates the previous recovery key)
+    RotateRecovery {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Rename a file inside the vault
+    Rename {
+        vault_dir: PathBuf,
+        file_id: Uuid,
+        new_name: String,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// View or update the encrypted note attached to a file
+    Note {
+        vault_dir: PathBuf,
+        file_id: Uuid,
+        #[arg(long)]
+        set: Option<String>,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -206,6 +244,24 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             );
             Ok(())
         }
+        Command::Trash { action } => run_trash(action),
+        Command::Keyfile { action } => run_keyfile(action),
+        Command::RotateRecovery {
+            vault_dir,
+            password,
+        } => run_rotate_recovery(&vault_dir, &password),
+        Command::Rename {
+            vault_dir,
+            file_id,
+            new_name,
+            password,
+        } => run_rename(&vault_dir, file_id, &new_name, &password),
+        Command::Note {
+            vault_dir,
+            file_id,
+            set,
+            password,
+        } => run_note(&vault_dir, file_id, set.as_deref(), &password),
     }
 }
 
@@ -261,10 +317,13 @@ fn cmd_import(
 fn cmd_ls(vault_dir: &PathBuf, password: &str) -> Result<(), Box<dyn std::error::Error>> {
     let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
     let files = vault.list_files()?;
-    let stats = vault.stats()?;
+    let unique_chunks = vault.unique_chunk_count()?;
+    let total_plain_bytes: u64 = files.iter().map(|f| f.plain_size).sum();
     println!(
         "Vault files: {} | total plain size: {} B | unique chunks: {}",
-        stats.file_count, stats.total_plain_bytes, stats.unique_chunk_count
+        files.len(),
+        total_plain_bytes,
+        unique_chunks
     );
     for f in files {
         println!(

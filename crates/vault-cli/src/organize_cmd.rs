@@ -36,6 +36,25 @@ pub enum AlbumAction {
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
     },
+    /// Rename an album and/or update its description
+    Edit {
+        vault_dir: PathBuf,
+        album_id: Uuid,
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "")]
+        description: String,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Set or clear an album's cover file UUID
+    Cover {
+        vault_dir: PathBuf,
+        album_id: Uuid,
+        file_id: Option<Uuid>,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -103,6 +122,37 @@ pub fn run_album(action: AlbumAction) -> Result<(), Box<dyn std::error::Error>> 
             let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
             vault.delete_album(album_id)?;
             println!("Deleted album {album_id} (files preserved)");
+        }
+        AlbumAction::Edit {
+            vault_dir,
+            album_id,
+            name,
+            description,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            if let Some(alb) = vault.update_album(album_id, &name, &description)? {
+                println!("Updated album '{}' (desc={:?})", alb.name, alb.description);
+            } else {
+                println!("Album not found: {album_id}");
+            }
+        }
+        AlbumAction::Cover {
+            vault_dir,
+            album_id,
+            file_id,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            if let Some(alb) = vault.set_album_cover(album_id, file_id)? {
+                println!(
+                    "Updated cover for '{}' -> {:?}",
+                    alb.name,
+                    alb.cover_file_id.map(Uuid::from_bytes)
+                );
+            } else {
+                println!("Album not found: {album_id}");
+            }
         }
     }
     Ok(())

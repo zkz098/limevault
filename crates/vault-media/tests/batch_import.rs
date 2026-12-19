@@ -6,8 +6,8 @@ use image::{DynamicImage, ImageFormat, RgbImage};
 use tempfile::tempdir;
 use vault_crypto::Argon2Params;
 use vault_media::{
-    BatchAlbumMode, BatchImportOptions, ScanOptions, parse_tag_list, run_batch_import,
-    scan_import_sources,
+    BatchAlbumMode, BatchImportOptions, PostImportAction, ScanOptions, parse_tag_list,
+    run_batch_import, scan_import_sources,
 };
 use vault_store::Vault;
 
@@ -105,6 +105,7 @@ fn run_batch_import_deduplicates_creates_folder_albums_and_applies_tags() {
         album_mode: BatchAlbumMode::ByFolderName,
         tags: vec!["Summer".into(), "2026".into()],
         concurrency: Some(4),
+        post_import: PostImportAction::Keep,
     };
     let cancel = AtomicBool::new(false);
     let mut ticks = 0usize;
@@ -203,6 +204,7 @@ fn run_batch_import_parallel_workers_preserve_integrity_and_dedup() {
         album_mode: BatchAlbumMode::ByFolderName,
         tags: vec!["Parallel".into()],
         concurrency: Some(4),
+        post_import: PostImportAction::Keep,
     };
     let cancel = AtomicBool::new(false);
     let mut last_processed = 0usize;
@@ -227,4 +229,41 @@ fn run_batch_import_parallel_workers_preserve_integrity_and_dedup() {
     let report = vault.verify_all().unwrap();
     assert!(report.is_ok(), "verify_all failed: {:?}", report.failures);
     assert_eq!(report.files_checked, 16);
+}
+
+#[test]
+fn run_batch_import_shreds_only_committed_sources_and_preserves_skipped_duplicates() {
+    let dir = tempdir().unwrap();
+    let src_dir = dir.path().join("Sensitive");
+    fs::create_dir_all(&src_dir).unwrap();
+    let p_a = src_dir.join("a.bin");
+    let p_b = src_dir.join("b.bin");
+    fs::write(&p_a, b"secret-payload-alpha").unwrap();
+    fs::write(&p_b, b"secret-payload-beta").unwrap();
+
+    let vault_dir = dir.path().join("vault");
+    let (vault, _) = Vault::init(&vault_dir, b"shred-pw", Argon2Params::fast_for_tests()).unwrap();
+    // Pre-import a.bin so it will be skipped as a duplicate
+    vault.import_file(&p_a, None).unwrap();
+
+    let scan = scan_import_sources(&[src_dir], ScanOptions::default());
+    let opts = BatchImportOptions {
+        skip_duplicates: true,
+        album_mode: BatchAlbumMode::None,
+        tags: vec![],
+        concurrency: Some(2),
+        post_import: PostImportAction::ShredAndDelete,
+    };
+    let cancel = AtomicBool::new(false);
+    let summary = run_batch_import(&vault, &scan.items, &opts, &cancel, |_| {});
+
+    assert_eq!(summary.imported, 1);
+    assert_eq!(summary.skipped, 1);
+    assert_eq!(summary.cleaned_sources, 1);
+    assert!(p_a.exists(), "skipped duplicate source must not be deleted");
+    assert!(
+        !p_b.exists(),
+        "committed source must be shredded and removed"
+    );
+    assert!(vault.verify_all().unwrap().is_ok());
 }

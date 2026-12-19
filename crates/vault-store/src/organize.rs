@@ -9,7 +9,7 @@ use crate::{
     model::{AlbumRecord, FileAnnotation, FileRecord, TagSummary},
     tables::{
         ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, CHUNK_REFCOUNT_TABLE, FAVORITES_TABLE,
-        FILE_ALBUMS_TABLE, FILES_TABLE, TAG_FILES_TABLE, TIMELINE_TABLE,
+        FILE_ALBUMS_TABLE, FILES_TABLE, TAG_FILES_TABLE, TIMELINE_TABLE, TRASH_TABLE,
     },
     util::unix_now,
     vault::Vault,
@@ -71,6 +71,49 @@ impl Vault {
         Ok(true)
     }
 
+    /// Update an album's name and description atomically.
+    pub fn update_album(
+        &self,
+        album_id: Uuid,
+        name: &str,
+        description: &str,
+    ) -> Result<Option<AlbumRecord>, StoreError> {
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty() {
+            return Err(StoreError::Serialization(
+                "album name cannot be empty".into(),
+            ));
+        }
+        let Some(mut album) = self.get_album(album_id)? else {
+            return Ok(None);
+        };
+        album.name = trimmed_name.to_string();
+        album.description = description.trim().to_string();
+        album.updated_at_unix = unix_now();
+        self.upsert_synced_album(&album)?;
+        Ok(Some(album))
+    }
+
+    /// Set or clear the custom cover file for a virtual album.
+    pub fn set_album_cover(
+        &self,
+        album_id: Uuid,
+        cover_file_id: Option<Uuid>,
+    ) -> Result<Option<AlbumRecord>, StoreError> {
+        let Some(mut album) = self.get_album(album_id)? else {
+            return Ok(None);
+        };
+        if let Some(fid) = cover_file_id
+            && self.get_file(fid)?.is_none()
+        {
+            return Err(StoreError::FileNotFound(fid.to_string()));
+        }
+        album.cover_file_id = cover_file_id.map(|u| *u.as_bytes());
+        album.updated_at_unix = unix_now();
+        self.upsert_synced_album(&album)?;
+        Ok(Some(album))
+    }
+
     pub fn get_album(&self, album_id: Uuid) -> Result<Option<AlbumRecord>, StoreError> {
         let read_txn = self.db.begin_read()?;
         let table = read_txn.open_table(ALBUMS_TABLE)?;
@@ -108,11 +151,12 @@ impl Vault {
         Ok(true)
     }
 
-    /// List all albums along with their current member counts.
+    /// List all albums along with their current active (non-trashed) member counts.
     pub fn list_albums(&self) -> Result<Vec<(AlbumRecord, u64)>, StoreError> {
         let read_txn = self.db.begin_read()?;
         let albums = read_txn.open_table(ALBUMS_TABLE)?;
         let album_items = read_txn.open_table(ALBUM_ITEMS_TABLE)?;
+        let trash = read_txn.open_table(TRASH_TABLE)?;
 
         let mut out = Vec::new();
         for entry in albums.iter()? {
@@ -122,6 +166,12 @@ impl Vault {
             let aid = &rec.album_id;
             let count = album_items
                 .range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
+                .filter(|e| {
+                    e.as_ref()
+                        .ok()
+                        .and_then(|(k, _)| trash.get(k.value().2).ok())
+                        .is_none_or(|v| v.is_none())
+                })
                 .count() as u64;
             out.push((rec, count));
         }
@@ -168,19 +218,25 @@ impl Vault {
             let existed = file_albums.remove((fid, aid))?.is_some();
             if existed {
                 let mut album_items = write_txn.open_table(ALBUM_ITEMS_TABLE)?;
-                let keys: Vec<i64> = album_items
-                    .range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
-                    .filter_map(|e| {
-                        let (k, _) = e.ok()?;
-                        if k.value().2 == fid {
-                            Some(k.value().1)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                for neg_ts in keys {
-                    album_items.remove((aid, neg_ts, fid))?;
+                let mut removed_direct = false;
+                let files = write_txn.open_table(FILES_TABLE)?;
+                if let Some(val) = files.get(fid)?
+                    && let Ok(rec) = postcard::from_bytes::<FileRecord>(val.value())
+                {
+                    let neg_ts = -rec.sort_timestamp();
+                    removed_direct = album_items.remove((aid, neg_ts, fid))?.is_some();
+                }
+                if !removed_direct {
+                    let keys: Vec<i64> = album_items
+                        .range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
+                        .filter_map(|e| {
+                            let (k, _) = e.ok()?;
+                            (k.value().2 == fid).then_some(k.value().1)
+                        })
+                        .collect();
+                    for neg_ts in keys {
+                        album_items.remove((aid, neg_ts, fid))?;
+                    }
                 }
             }
             existed
@@ -193,12 +249,16 @@ impl Vault {
         let aid = album_id.as_bytes();
         let read_txn = self.db.begin_read()?;
         let album_items = read_txn.open_table(ALBUM_ITEMS_TABLE)?;
+        let trash = read_txn.open_table(TRASH_TABLE)?;
         let mut out = Vec::new();
         for entry in
             album_items.range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
         {
             let (k, _) = entry?;
-            out.push(Uuid::from_bytes(*k.value().2));
+            let fid = k.value().2;
+            if trash.get(fid)?.is_none() {
+                out.push(Uuid::from_bytes(*fid));
+            }
         }
         Ok(out)
     }
@@ -281,18 +341,26 @@ impl Vault {
     pub fn list_favorite_ids(&self) -> Result<Vec<Uuid>, StoreError> {
         let read_txn = self.db.begin_read()?;
         let favs = read_txn.open_table(FAVORITES_TABLE)?;
+        let trash = read_txn.open_table(TRASH_TABLE)?;
         let mut out = Vec::new();
         for entry in favs.iter()? {
             let (k, _) = entry?;
-            out.push(Uuid::from_bytes(*k.value().1));
+            let fid = k.value().1;
+            if trash.get(fid)?.is_none() {
+                out.push(Uuid::from_bytes(*fid));
+            }
         }
         Ok(out)
     }
 
     pub fn list_tags(&self) -> Result<Vec<TagSummary>, StoreError> {
+        let trashed = self.trashed_file_map()?;
         let anns = self.all_annotations()?;
         let mut counts: BTreeMap<String, (String, u64)> = BTreeMap::new();
-        for ann in anns.values() {
+        for (fid, ann) in anns {
+            if trashed.contains_key(&fid) {
+                continue;
+            }
             for (norm, display) in &ann.tags {
                 let entry = counts
                     .entry(norm.clone())
@@ -328,6 +396,7 @@ impl Vault {
 
         let read_txn = self.db.begin_read()?;
         let tag_files = read_txn.open_table(TAG_FILES_TABLE)?;
+        let trash = read_txn.open_table(TRASH_TABLE)?;
 
         let mut iter = norms.iter();
         let first_tag = iter.next().map(String::as_str).unwrap_or("");
@@ -338,7 +407,11 @@ impl Vault {
             .range((first_tag, i64::MIN, &[0u8; 16])..=(first_tag, i64::MAX, &[0xffu8; 16]))?
         {
             let (k, _) = entry?;
-            let id = Uuid::from_bytes(*k.value().2);
+            let fid = k.value().2;
+            if trash.get(fid)?.is_some() {
+                continue;
+            }
+            let id = Uuid::from_bytes(*fid);
             ordered_first.push(id);
             allowed.insert(id);
         }

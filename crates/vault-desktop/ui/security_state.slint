@@ -1,0 +1,123 @@
+import { Theme } from "theme.slint";
+import { DangerButton, PrimaryButton } from "controls.slint";
+import { KeySlotEntry } from "types.slint";
+
+export global SecurityState {
+    // Persisted security preferences
+    in-out property <int> auto-lock-minutes: 10; // 0 = Off, 5, 10, 15, 30
+    in-out property <bool> privacy-shield-enabled: false;
+    in-out property <int> clipboard-clear-seconds: 30; // 0 = Off, 15, 30, 60
+
+    // Runtime security state
+    in-out property <bool> privacy-shield-active: false;
+    in-out property <int> clipboard-countdown: 0;
+    in-out property <int> header-version: 2;
+    in-out property <[KeySlotEntry]> extra-slots: [];
+
+    // Keyfile & recovery rotation UI state
+    in-out property <string> keyfile-label-input: "";
+    in-out property <string> rotate-pw-input: "";
+    in-out property <string> security-feedback: "";
+    in-out property <bool> security-feedback-error: false;
+    in-out property <bool> security-busy: false;
+
+    // LockScreen keyfile unlock state
+    in-out property <bool> keyfile-ready-for-path: false;
+    in-out property <string> unlock-keyfile-path: "";
+
+    callback set-auto-lock-minutes(int);
+    callback toggle-privacy-shield-pref();
+    callback activate-privacy-shield();
+    callback dismiss-privacy-shield();
+    callback set-clipboard-clear-seconds(int);
+    callback copy-secret-to-clipboard(string);
+    callback rotate-recovery-key();
+    callback generate-and-enroll-keyfile();
+    callback enroll-existing-keyfile();
+    callback remove-key-slot(string);
+    callback browse-unlock-keyfile();
+    callback submit-keyfile-unlock();
+    callback touch-activity();
+}
+
+export component PrivacyShieldOverlay inherits Rectangle {
+    callback unlock-screen();
+    callback lock-now();
+
+    width: 100%;
+    height: 100%;
+    visible: SecurityState.privacy-shield-active;
+    background: Theme.bg_canvas;
+
+    TouchArea {
+        enabled: SecurityState.privacy-shield-active;
+    }
+
+    Rectangle {
+        width: 420px;
+        height: card.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.bg_modal;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.border_modal;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: Theme.shadow_modal;
+
+        card := VerticalLayout {
+            padding: 28px;
+            spacing: 14px;
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 56px;
+                    height: 56px;
+                    border-radius: 16px;
+                    background: Theme.accent_tint;
+                    border-width: 1px;
+                    border-color: Theme.accent_primary;
+                    Image {
+                        source: @image-url("assets/icons/shield.svg");
+                        colorize: Theme.accent_primary;
+                        width: 28px;
+                        height: 28px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+            }
+
+            Text {
+                text: @tr("Privacy Shield Active");
+                color: Theme.text_primary;
+                font-size: 18px;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: @tr("Vault contents are hidden to protect against shoulder surfing and screen capture.");
+                color: Theme.text_muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                PrimaryButton {
+                    text: @tr("Resume View");
+                    clicked => { root.unlock-screen(); }
+                }
+                DangerButton {
+                    icon: @image-url("assets/icons/lock.svg");
+                    text: @tr("Lock Vault");
+                    clicked => { root.lock-now(); }
+                }
+            }
+        }
+    }
+}

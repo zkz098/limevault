@@ -3,18 +3,28 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod album_banner;
+mod audio_ui;
 mod auth_ui;
 mod cache;
+mod clipboard;
+mod clone_ui;
+mod extras_ui;
 mod gallery_model;
 mod i18n;
 mod import_ui;
 mod organize_ui;
 mod recent;
+mod security_ui;
 mod settings_ui;
 mod state;
 mod sync_ui;
+mod video_subs;
 mod video_ui;
+mod viewer_callbacks;
+mod viewer_ui;
 mod win_hello;
+mod workers;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,19 +33,23 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use foldhash::{HashSet, HashSetExt};
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use slint::{ComponentHandle, Image, ModelRc};
 use uuid::Uuid;
 use vault_store::Vault;
 
 use crate::{
+    audio_ui::AudioPlayerController,
     auth_ui::wire_auth_callbacks,
     cache::RgbaCache,
+    clone_ui::wire_clone_remote_callbacks,
+    extras_ui::wire_extras_callbacks,
     gallery_model::{GalleryRowModel, format_bytes, register_active_gallery_model},
     i18n::{Language, apply_translation, tr, tr_fmt},
     import_ui::{close_and_cancel_import_on_lock, wire_batch_import_callbacks},
     organize_ui::wire_organize_callbacks,
     recent::load_recent_vaults,
+    security_ui::{SecurityRuntime, clear_clipboard_on_lock, wire_security_callbacks},
     settings_ui::{
         refresh_recent_vaults_ui, refresh_settings_runtime_info, save_current_settings,
         wire_settings_callbacks,
@@ -43,6 +57,8 @@ use crate::{
     state::{AppState, register_app_state},
     sync_ui::wire_sync_callbacks,
     video_ui::VideoPlayerController,
+    viewer_callbacks::wire_media_viewer_callbacks,
+    viewer_ui::{MediaViewerController, register_active_viewer},
 };
 
 slint::include_modules!();
@@ -76,27 +92,40 @@ fn main() -> Result<(), slint::PlatformError> {
     register_active_gallery_model(&gallery_model);
     ui.set_gallery_rows(ModelRc::from(gallery_model.clone()));
 
+    let media_viewer = MediaViewerController::new();
+    register_active_viewer(&media_viewer);
+
     let state = Rc::new(AppState {
         vault: Arc::clone(&vault_slot),
         all_records: RefCell::new(Vec::new()),
+        cached_favorites: RefCell::new(HashSet::new()),
+        cached_annotations: RefCell::new(HashMap::new()),
         selected_album: RefCell::new(None),
         selected_tags: RefCell::new(HashSet::new()),
         favorites_only: RefCell::new(false),
+        trash_view: RefCell::new(false),
         selected_files: RefCell::new(HashSet::new()),
+        playback_speed_idx: RefCell::new(2), // 1.0x
         cache,
         gallery_model,
         generation,
         lightbox_request_id: Arc::new(AtomicU64::new(0)),
         video_player: VideoPlayerController::new(),
+        audio_player: AudioPlayerController::new(),
+        media_viewer,
     });
     register_app_state(&state);
 
+    let security_runtime = Rc::new(wire_security_callbacks(&ui, Rc::clone(&state)));
     wire_language_callback(&ui, Rc::clone(&state));
     wire_auth_callbacks(&ui, Arc::clone(&vault_slot));
+    wire_clone_remote_callbacks(&ui, Arc::clone(&vault_slot));
     wire_sync_callbacks(&ui, vault_slot);
     wire_settings_callbacks(&ui, Rc::clone(&state));
     wire_organize_callbacks(&ui, Rc::clone(&state));
-    wire_gallery_callbacks(&ui, Rc::clone(&state));
+    wire_extras_callbacks(&ui, Rc::clone(&state));
+    wire_media_viewer_callbacks(&ui, Rc::clone(&state));
+    wire_gallery_callbacks(&ui, Rc::clone(&state), Rc::clone(&security_runtime));
     wire_lightbox_callbacks(&ui, state);
 
     ui.run()
@@ -119,13 +148,22 @@ fn wire_language_callback(ui: &MainWindow, state: Rc<AppState>) {
     });
 }
 
-fn wire_gallery_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+fn wire_gallery_callbacks(
+    ui: &MainWindow,
+    state: Rc<AppState>,
+    security_runtime: Rc<SecurityRuntime>,
+) {
     {
         let ui_weak = ui.as_weak();
         let state_ref = Rc::clone(&state);
         ui.on_filter_changed(move |query, filter| {
             if let Some(ui) = ui_weak.upgrade() {
-                state_ref.apply_filter(&ui, &query, filter);
+                let effective = if *state_ref.trash_view.borrow() {
+                    0
+                } else {
+                    filter
+                };
+                state_ref.apply_filter(&ui, &query, effective);
             }
         });
     }
@@ -141,7 +179,7 @@ fn wire_gallery_callbacks(ui: &MainWindow, state: Rc<AppState>) {
 
     let import_cancel = wire_batch_import_callbacks(ui, Arc::clone(&state.vault));
     wire_verify_callback(ui, Arc::clone(&state.vault));
-    wire_lock_callback(ui, state, import_cancel);
+    wire_lock_callback(ui, state, import_cancel, security_runtime);
 }
 
 fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
@@ -155,7 +193,7 @@ fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
         ui.set_status_text(tr("Verifying all encrypted chunks & BLAKE3 digests...").into());
         let ui_weak_inner = ui.as_weak();
 
-        rayon::spawn(move || {
+        workers::spawn_io(move || {
             let res = vault.verify_all();
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak_inner.upgrade() else {
@@ -187,10 +225,16 @@ fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>
     });
 }
 
-fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>, import_cancel: Arc<AtomicBool>) {
+fn wire_lock_callback(
+    ui: &MainWindow,
+    state: Rc<AppState>,
+    import_cancel: Arc<AtomicBool>,
+    security_runtime: Rc<SecurityRuntime>,
+) {
     let ui_weak = ui.as_weak();
     ui.on_lock_vault(move || {
         state.video_player.stop();
+        state.audio_player.stop();
         state.generation.fetch_add(1, Ordering::SeqCst);
         state.lightbox_request_id.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = state.vault.lock() {
@@ -198,16 +242,31 @@ fn wire_lock_callback(ui: &MainWindow, state: Rc<AppState>, import_cancel: Arc<A
         }
         state.cache.clear();
         state.all_records.borrow_mut().clear();
+        state.cached_favorites.borrow_mut().clear();
+        state.cached_annotations.borrow_mut().clear();
         *state.selected_album.borrow_mut() = None;
         state.selected_tags.borrow_mut().clear();
         *state.favorites_only.borrow_mut() = false;
+        *state.trash_view.borrow_mut() = false;
         state.selected_files.borrow_mut().clear();
         state.gallery_model.set_selected(HashSet::new());
         state.gallery_model.set_favorites(HashSet::new());
         state.gallery_model.set_records(Vec::new());
 
         if let Some(ui) = ui_weak.upgrade() {
+            state.media_viewer.reset_on_close_or_lock(&ui);
+            clear_clipboard_on_lock(&security_runtime, &ui);
             close_and_cancel_import_on_lock(&ui, &import_cancel);
+            let ex = ui.global::<VaultExtras>();
+            ex.set_trash_view(false);
+            ex.set_trash_count(0);
+            ex.set_has_active_album(false);
+            ex.set_editing_album(false);
+            ex.set_active_album_has_cover(false);
+            ex.set_active_album_cover(Image::default());
+            ex.set_lightbox_note_input("".into());
+            ex.set_lightbox_renaming(false);
+            ex.set_lightbox_in_trash(false);
             ui.set_selected_count(0);
             ui.set_favorites_only(false);
             ui.set_favorites_count(0);
@@ -241,8 +300,10 @@ fn wire_lightbox_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         let state_ref = Rc::clone(&state);
         ui.on_close_lightbox(move || {
             state_ref.video_player.stop();
+            state_ref.audio_player.stop();
             state_ref.lightbox_request_id.fetch_add(1, Ordering::SeqCst);
             if let Some(ui) = ui_weak.upgrade() {
+                state_ref.media_viewer.reset_on_close_or_lock(&ui);
                 ui.set_lightbox_open(false);
                 ui.set_lightbox_image(Image::default());
                 ui.set_video_playing(false);
@@ -294,39 +355,62 @@ fn wire_lightbox_callbacks(ui: &MainWindow, state: Rc<AppState>) {
 }
 
 fn wire_video_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    wire_transport_playback(ui, Rc::clone(&state));
+    wire_transport_audio(ui, state);
+}
+
+fn wire_transport_playback(ui: &MainWindow, state: Rc<AppState>) {
     {
         let ui_weak = ui.as_weak();
-        let state_ref = Rc::clone(&state);
+        let st = Rc::clone(&state);
         ui.on_video_toggle_play(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state_ref.video_player.toggle_play(&ui);
+                if ui.global::<MediaViewerState>().get_viewer_kind() == 2 {
+                    st.audio_player.toggle_play(&ui);
+                } else {
+                    st.video_player.toggle_play(&ui);
+                }
             }
         });
     }
     {
         let ui_weak = ui.as_weak();
-        let state_ref = Rc::clone(&state);
+        let st = Rc::clone(&state);
         ui.on_video_seek_ratio(move |ratio| {
             if let Some(ui) = ui_weak.upgrade() {
-                state_ref.video_player.seek_ratio(&ui, ratio);
+                if ui.global::<MediaViewerState>().get_viewer_kind() == 2 {
+                    st.audio_player.seek_ratio(&ui, ratio);
+                } else {
+                    st.video_player.seek_ratio(&ui, ratio);
+                }
             }
         });
     }
     {
         let ui_weak = ui.as_weak();
-        let state_ref = Rc::clone(&state);
         ui.on_video_skip_ms(move |delta| {
             if let Some(ui) = ui_weak.upgrade() {
-                state_ref.video_player.skip_ms(&ui, delta);
+                if ui.global::<MediaViewerState>().get_viewer_kind() == 2 {
+                    state.audio_player.skip_ms(&ui, delta);
+                } else {
+                    state.video_player.skip_ms(&ui, delta);
+                }
             }
         });
     }
+}
+
+fn wire_transport_audio(ui: &MainWindow, state: Rc<AppState>) {
     {
         let ui_weak = ui.as_weak();
-        let state_ref = Rc::clone(&state);
+        let st = Rc::clone(&state);
         ui.on_video_toggle_mute(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state_ref.video_player.toggle_mute(&ui);
+                if ui.global::<MediaViewerState>().get_viewer_kind() == 2 {
+                    st.audio_player.toggle_mute(&ui);
+                } else {
+                    st.video_player.toggle_mute(&ui);
+                }
             }
         });
     }
@@ -334,7 +418,11 @@ fn wire_video_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         let ui_weak = ui.as_weak();
         ui.on_video_set_volume(move |vol| {
             if let Some(ui) = ui_weak.upgrade() {
-                state.video_player.set_volume(&ui, vol);
+                if ui.global::<MediaViewerState>().get_viewer_kind() == 2 {
+                    state.audio_player.set_volume(&ui, vol);
+                } else {
+                    state.video_player.set_volume(&ui, vol);
+                }
             }
         });
     }
@@ -366,7 +454,7 @@ fn wire_lightbox_export(ui: &MainWindow, state: Rc<AppState>) {
         let ui_weak_inner = ui.as_weak();
         ui.set_status_text(tr_fmt("Decrypting and exporting {}...", &[&rec.name]).into());
 
-        rayon::spawn(move || {
+        workers::spawn_io(move || {
             let res = vault.export_file(file_id, &dest);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak_inner.upgrade() {
@@ -405,15 +493,15 @@ fn wire_lightbox_delete(ui: &MainWindow, state: Rc<AppState>) {
             return;
         };
 
-        match vault.delete_file(rec.uuid()) {
+        match vault.trash_file(rec.uuid()) {
             Ok(_) => {
                 state.video_player.stop();
                 ui.set_lightbox_open(false);
                 ui.set_lightbox_image(Image::default());
-                ui.set_status_text(tr_fmt("Deleted {} and freed chunks", &[&rec.name]).into());
+                ui.set_status_text(tr_fmt("Moved {} to Trash", &[&rec.name]).into());
                 state.refresh_from_vault(&ui);
             }
-            Err(e) => ui.set_status_text(tr_fmt("Delete failed: {}", &[&e]).into()),
+            Err(e) => ui.set_status_text(tr_fmt("Move to Trash failed: {}", &[&e]).into()),
         }
     });
 }

@@ -7,6 +7,7 @@ import {
     SidebarNavItem,
 } from "controls.slint";
 import { AlbumEntry, TagEntry } from "types.slint";
+import { VaultExtras } from "vault_extras.slint";
 
 export component Sidebar inherits Rectangle {
     in property <int> media-filter: 0;
@@ -100,33 +101,46 @@ export component Sidebar inherits Rectangle {
                     SidebarNavItem {
                         icon: @image-url("assets/icons/grid.svg");
                         label: @tr("All Files");
-                        active: !root.favorites-only && root.media-filter == 0;
+                        active: !VaultExtras.trash-view && !root.favorites-only && root.media-filter == 0;
                         clicked => { root.select-library-filter(0, false); }
                     }
                     SidebarNavItem {
                         icon: @image-url("assets/icons/image.svg");
                         label: @tr("Photos");
-                        active: !root.favorites-only && root.media-filter == 1;
+                        active: !VaultExtras.trash-view && !root.favorites-only && root.media-filter == 1;
                         clicked => { root.select-library-filter(1, false); }
                     }
                     SidebarNavItem {
                         icon: @image-url("assets/icons/video.svg");
                         label: @tr("Videos");
-                        active: !root.favorites-only && root.media-filter == 2;
+                        active: !VaultExtras.trash-view && !root.favorites-only && root.media-filter == 2;
                         clicked => { root.select-library-filter(2, false); }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/volume.svg");
+                        label: @tr("Audio");
+                        active: !VaultExtras.trash-view && !root.favorites-only && root.media-filter == 4;
+                        clicked => { root.select-library-filter(4, false); }
                     }
                     SidebarNavItem {
                         icon: @image-url("assets/icons/file.svg");
                         label: @tr("Other Files");
-                        active: !root.favorites-only && root.media-filter == 3;
+                        active: !VaultExtras.trash-view && !root.favorites-only && root.media-filter == 3;
                         clicked => { root.select-library-filter(3, false); }
                     }
                     SidebarNavItem {
                         icon: @image-url("assets/icons/star.svg");
                         label: @tr("Favorites");
                         badge: root.favorites-count;
-                        active: root.favorites-only;
+                        active: !VaultExtras.trash-view && root.favorites-only;
                         clicked => { root.select-library-filter(0, true); }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/trash.svg");
+                        label: @tr("Trash");
+                        badge: VaultExtras.trash-count;
+                        active: VaultExtras.trash-view;
+                        clicked => { VaultExtras.select-trash-view(); }
                     }
                 }
 

@@ -1,0 +1,72 @@
+export global MediaViewerState {
+    // Viewer mode: 0 = Image, 1 = Video, 2 = Audio, 3 = Text/Markdown, 4 = PDF, 5 = Binary
+    in-out property <int> viewer-kind: 0;
+    in-out property <bool> fullscreen: false;
+    in-out property <bool> auto-next: false;
+
+    // Image transforms, animation, slideshow, and EXIF info drawer
+    in-out property <int> rotation-deg: 0;
+    in-out property <bool> flipped-h: false;
+    in-out property <bool> is-animated: false;
+    in-out property <bool> animation-playing: true;
+    in-out property <bool> slideshow-active: false;
+    in-out property <int> slideshow-interval-sec: 5;
+    in-out property <bool> exif-panel-open: false;
+    in-out property <string> exif-camera: "";
+    in-out property <string> exif-lens: "";
+    in-out property <string> exif-exposure: "";
+    in-out property <string> exif-captured: "";
+    in-out property <string> exif-software: "";
+    in-out property <string> exif-gps: "";
+    in-out property <bool> exif-gps-revealed: false;
+    in-out property <string> exif-file-info: "";
+
+    // Standalone Audio Player metadata
+    in-out property <string> audio-title: "";
+    in-out property <string> audio-artist: "";
+    in-out property <string> audio-album: "";
+    in-out property <string> audio-tech-meta: "";
+    in-out property <bool> audio-has-cover: false;
+
+    // Zero-disk-plaintext Text / Markdown / Code viewer & editor
+    in-out property <string> text-content: "";
+    in-out property <bool> text-truncated: false;
+    in-out property <bool> text-editing: false;
+    in-out property <string> text-edit-buffer: "";
+
+    // Quick "New Encrypted Note" modal
+    in-out property <bool> new-note-modal-open: false;
+    in-out property <string> new-note-name: "";
+    in-out property <string> new-note-body: "";
+
+    // Zero-disk-plaintext PDF viewer
+    in-out property <int> pdf-page: 1;
+    in-out property <int> pdf-page-count: 1;
+    in-out property <string> pdf-info-label: "";
+    in-out property <bool> pdf-has-render: false;
+    in-out property <string> pdf-fallback-text: "";
+
+    // Video enhancements (speed, subtitles, frame step, capture)
+    in-out property <string> playback-speed-label: "1.0x";
+    in-out property <int> subtitle-count: 0;
+    in-out property <string> subtitle-label: "";
+    in-out property <string> active-subtitle-text: "";
+
+    // Callbacks
+    callback rotate-image-cw();
+    callback flip-image-h();
+    callback toggle-animation-play();
+    callback toggle-slideshow();
+    callback cycle-slideshow-interval();
+    callback toggle-exif-panel();
+    callback toggle-fullscreen();
+    callback toggle-auto-next();
+    callback cycle-playback-speed();
+    callback video-step-frame(int);
+    callback video-capture-frame();
+    callback cycle-subtitle-track();
+    callback save-text-content();
+    callback create-encrypted-note();
+    callback pdf-prev-page();
+    callback pdf-next-page();
+}

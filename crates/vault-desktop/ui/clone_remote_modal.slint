@@ -1,0 +1,204 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import {
+    CustomTextInput,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+} from "controls.slint";
+import { VaultExtras } from "vault_extras.slint";
+
+export component CloneRemoteModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    visible: VaultExtras.clone-modal-open || self.opacity > 0.01;
+    opacity: VaultExtras.clone-modal-open ? 1.0 : 0.0;
+    animate opacity { duration: Theme.anim_normal; easing: ease-out; }
+    background: Theme.bg_scrim;
+    backdrop-blur: Theme.blur_scrim;
+
+    TouchArea { enabled: VaultExtras.clone-modal-open; }
+
+    Rectangle {
+        width: Math.min(parent.width - 48px, 600px);
+        height: Math.min(parent.height - 48px, 620px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (VaultExtras.clone-modal-open ? 0px : 16px);
+        animate y { duration: Theme.anim_spring; easing: spring; }
+        background: Theme.bg_modal;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.border_modal;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: Theme.shadow_modal;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("assets/icons/cloud.svg");
+                            colorize: Theme.accent_primary;
+                            width: 18px;
+                            height: 18px;
+                        }
+                    }
+                    Text {
+                        text: @tr("Clone Vault from Remote");
+                        color: Theme.text_primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                SecondaryButton {
+                    icon: @image-url("assets/icons/close.svg");
+                    enabled: !VaultExtras.clone-busy;
+                    clicked => {
+                        VaultExtras.clone-modal-open = false;
+                        VaultExtras.clone-error = "";
+                    }
+                }
+            }
+
+            Text {
+                text: @tr("Bootstrap a new local device replica from an existing encrypted remote (Folder/NAS, WebDAV, or S3).");
+                color: Theme.text_muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            sv := ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+
+                VerticalLayout {
+                    width: sv.visible-width;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text { text: @tr("Local Destination Directory"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CustomTextInput {
+                                text <=> VaultExtras.clone-dest-dir;
+                                placeholder: @tr("Select an empty local folder...");
+                                enabled: !VaultExtras.clone-busy;
+                            }
+                            SecondaryButton {
+                                icon: @image-url("assets/icons/folder.svg");
+                                text: @tr("Browse");
+                                enabled: !VaultExtras.clone-busy;
+                                clicked => { VaultExtras.browse-clone-dest(); }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text { text: @tr("Master Password"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                        CustomTextInput {
+                            password: true;
+                            text <=> VaultExtras.clone-password;
+                            placeholder: @tr("Enter vault master password");
+                            enabled: !VaultExtras.clone-busy;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        FilterPill { label: @tr("Folder / NAS"); active: VaultExtras.clone-backend-mode == 0; clicked => { VaultExtras.clone-backend-mode = 0; } }
+                        FilterPill { label: "WebDAV"; active: VaultExtras.clone-backend-mode == 1; clicked => { VaultExtras.clone-backend-mode = 1; } }
+                        FilterPill { label: "S3 / R2 / MinIO"; active: VaultExtras.clone-backend-mode == 2; clicked => { VaultExtras.clone-backend-mode = 2; } }
+                    }
+
+                    if VaultExtras.clone-backend-mode == 0 : VerticalLayout {
+                        spacing: 6px;
+                        Text { text: @tr("Remote Encrypted Folder"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CustomTextInput {
+                                text <=> VaultExtras.clone-fs-root;
+                                placeholder: @tr("Path to remote sync directory...");
+                                enabled: !VaultExtras.clone-busy;
+                            }
+                            SecondaryButton {
+                                icon: @image-url("assets/icons/folder.svg");
+                                text: @tr("Browse");
+                                enabled: !VaultExtras.clone-busy;
+                                clicked => { VaultExtras.browse-clone-fs-root(); }
+                            }
+                        }
+                    }
+
+                    if VaultExtras.clone-backend-mode == 1 : VerticalLayout {
+                        spacing: 8px;
+                        CustomTextInput { text <=> VaultExtras.clone-webdav-endpoint; placeholder: "https://dav.example.com/dav"; enabled: !VaultExtras.clone-busy; }
+                        CustomTextInput { text <=> VaultExtras.clone-webdav-user; placeholder: @tr("WebDAV Username"); enabled: !VaultExtras.clone-busy; }
+                        CustomTextInput { password: true; text <=> VaultExtras.clone-webdav-password; placeholder: @tr("WebDAV Password"); enabled: !VaultExtras.clone-busy; }
+                        CustomTextInput { text <=> VaultExtras.clone-remote-root; placeholder: "/"; enabled: !VaultExtras.clone-busy; }
+                    }
+
+                    if VaultExtras.clone-backend-mode == 2 : VerticalLayout {
+                        spacing: 8px;
+                        CustomTextInput { text <=> VaultExtras.clone-s3-endpoint; placeholder: @tr("S3 Endpoint (optional for AWS)"); enabled: !VaultExtras.clone-busy; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CustomTextInput { text <=> VaultExtras.clone-s3-region; placeholder: "auto"; enabled: !VaultExtras.clone-busy; }
+                            CustomTextInput { text <=> VaultExtras.clone-s3-bucket; placeholder: @tr("Bucket Name"); enabled: !VaultExtras.clone-busy; }
+                        }
+                        CustomTextInput { text <=> VaultExtras.clone-s3-access-key; placeholder: @tr("Access Key ID"); enabled: !VaultExtras.clone-busy; }
+                        CustomTextInput { password: true; text <=> VaultExtras.clone-s3-secret-key; placeholder: @tr("Secret Access Key"); enabled: !VaultExtras.clone-busy; }
+                        CustomTextInput { text <=> VaultExtras.clone-remote-root; placeholder: "/"; enabled: !VaultExtras.clone-busy; }
+                    }
+
+                    if VaultExtras.clone-error != "" : Rectangle {
+                        background: Theme.status_danger_surface;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: Theme.status_danger;
+                        HorizontalLayout {
+                            padding: 10px;
+                            Text {
+                                text: VaultExtras.clone-error;
+                                color: Theme.status_danger_text;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                SecondaryButton {
+                    text: @tr("Cancel");
+                    enabled: !VaultExtras.clone-busy;
+                    clicked => {
+                        VaultExtras.clone-modal-open = false;
+                        VaultExtras.clone-error = "";
+                    }
+                }
+                PrimaryButton {
+                    icon: @image-url("assets/icons/cloud.svg");
+                    text: VaultExtras.clone-busy ? @tr("Cloning remote vault...") : @tr("Clone & Unlock");
+                    enabled: !VaultExtras.clone-busy;
+                    clicked => { VaultExtras.submit-clone-remote(); }
+                }
+            }
+        }
+    }
+}

@@ -1,13 +1,15 @@
-use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use lru::LruCache;
+use slint::{Rgba8Pixel, SharedPixelBuffer};
 use uuid::Uuid;
 use vault_media::RgbaImageBuf;
 
 /// Distinguishes cached resolutions for the same encrypted file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImageTier {
+    /// Decoded ~32x32 ThumbHash placeholder
+    ThumbHash,
     /// ~320px gallery thumbnail
     Thumbnail,
     /// ~1600px fast lightbox preview
@@ -22,16 +24,21 @@ pub struct CacheKey {
     pub tier: ImageTier,
 }
 
+/// Convert an `RgbaImageBuf` into a ref-counted, zero-copy-cloneable `SharedPixelBuffer`.
+pub fn rgba_buf_to_pixel_buffer(buf: &RgbaImageBuf) -> SharedPixelBuffer<Rgba8Pixel> {
+    SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&buf.pixels, buf.width, buf.height)
+}
+
 struct CacheInner {
-    lru: LruCache<CacheKey, Arc<RgbaImageBuf>>,
+    lru: LruCache<CacheKey, SharedPixelBuffer<Rgba8Pixel>>,
     current_bytes: usize,
     max_bytes: usize,
 }
 
 /// Thread-safe, byte-bounded LRU cache for decrypted RGBA pixel buffers.
 ///
-/// Evicts least-recently-used buffers when `max_bytes` is exceeded, and supports
-/// instant full purge when locking the vault.
+/// Stores `slint::SharedPixelBuffer<Rgba8Pixel>` directly so UI hits perform an O(1)
+/// reference-counted clone with zero pixel copies, and supports instant full purge on lock.
 pub struct RgbaCache {
     inner: Mutex<CacheInner>,
 }
@@ -40,37 +47,47 @@ impl RgbaCache {
     pub fn new(max_bytes: usize) -> Self {
         Self {
             inner: Mutex::new(CacheInner {
-                lru: LruCache::new(NonZeroUsize::new(4096).expect("non-zero")),
+                lru: LruCache::unbounded(),
                 current_bytes: 0,
                 max_bytes: max_bytes.max(1024 * 1024),
             }),
         }
     }
 
-    pub fn get(&self, key: CacheKey) -> Option<Arc<RgbaImageBuf>> {
+    pub fn get(&self, key: CacheKey) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
         let mut inner = self.inner.lock().ok()?;
         inner.lru.get(&key).cloned()
     }
 
-    pub fn insert(&self, key: CacheKey, buf: Arc<RgbaImageBuf>) {
+    pub fn insert(&self, key: CacheKey, buf: SharedPixelBuffer<Rgba8Pixel>) {
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };
-        let entry_bytes = buf.pixels.len();
+        let entry_bytes = buf.as_bytes().len();
 
         if let Some(prev) = inner.lru.pop(&key) {
-            inner.current_bytes = inner.current_bytes.saturating_sub(prev.pixels.len());
+            inner.current_bytes = inner.current_bytes.saturating_sub(prev.as_bytes().len());
         }
 
         while inner.current_bytes + entry_bytes > inner.max_bytes {
             let Some((_, evicted)) = inner.lru.pop_lru() else {
                 break;
             };
-            inner.current_bytes = inner.current_bytes.saturating_sub(evicted.pixels.len());
+            inner.current_bytes = inner.current_bytes.saturating_sub(evicted.as_bytes().len());
         }
 
         inner.current_bytes += entry_bytes;
         inner.lru.put(key, buf);
+    }
+
+    pub fn insert_rgba_buf(
+        &self,
+        key: CacheKey,
+        buf: &RgbaImageBuf,
+    ) -> SharedPixelBuffer<Rgba8Pixel> {
+        let pixel_buf = rgba_buf_to_pixel_buffer(buf);
+        self.insert(key, pixel_buf.clone());
+        pixel_buf
     }
 
     pub fn set_max_bytes(&self, new_max_bytes: usize) {
@@ -82,7 +99,7 @@ impl RgbaCache {
             let Some((_, evicted)) = inner.lru.pop_lru() else {
                 break;
             };
-            inner.current_bytes = inner.current_bytes.saturating_sub(evicted.pixels.len());
+            inner.current_bytes = inner.current_bytes.saturating_sub(evicted.as_bytes().len());
         }
     }
 
@@ -102,12 +119,8 @@ impl RgbaCache {
 mod tests {
     use super::*;
 
-    fn fake_buf(size: usize) -> Arc<RgbaImageBuf> {
-        Arc::new(RgbaImageBuf {
-            width: 1,
-            height: (size / 4) as u32,
-            pixels: vec![0u8; size],
-        })
+    fn fake_buf(size: usize) -> SharedPixelBuffer<Rgba8Pixel> {
+        SharedPixelBuffer::<Rgba8Pixel>::new(1, (size / 4) as u32)
     }
 
     #[test]

@@ -19,19 +19,26 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn read_chunk_exact<R: Read>(reader: &mut R, max_len: usize) -> io::Result<Vec<u8>> {
-    let mut buf = vec![0u8; max_len];
+pub(crate) fn read_chunk_into<R: Read>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_len: usize,
+) -> io::Result<usize> {
+    buf.resize(max_len, 0);
     let mut filled = 0usize;
     while filled < max_len {
         match reader.read(&mut buf[filled..]) {
             Ok(0) => break,
             Ok(n) => filled += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
+            Err(e) => {
+                buf.truncate(filled);
+                return Err(e);
+            }
         }
     }
     buf.truncate(filled);
-    Ok(buf)
+    Ok(filled)
 }
 
 pub(crate) fn normalize_virtual_path(path: &str) -> String {
@@ -69,12 +76,34 @@ pub fn guess_mime(path: &Path) -> String {
         Some("tif" | "tiff") => "image/tiff",
         Some("heic" | "heif") => "image/heic",
         Some("avif") => "image/avif",
+        Some("jxl") => "image/jxl",
+        Some("ico") => "image/x-icon",
+        Some("dng") => "image/x-adobe-dng",
+        Some("cr2" | "cr3" | "nef" | "arw" | "orf" | "rw2" | "raf" | "pef" | "srw") => {
+            "image/x-raw"
+        }
         Some("mp4" | "m4v") => "video/mp4",
         Some("mov") => "video/quicktime",
         Some("mkv") => "video/x-matroska",
         Some("webm") => "video/webm",
+        Some("avi") => "video/x-msvideo",
+        Some("mp3") => "audio/mpeg",
+        Some("flac") => "audio/flac",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("m4a" | "aac") => "audio/mp4",
+        Some("wma") => "audio/x-ms-wma",
         Some("pdf") => "application/pdf",
-        Some("txt" | "md") => "text/plain",
+        Some("md" | "markdown") => "text/markdown",
+        Some("json") => "application/json",
+        Some("toml") => "application/toml",
+        Some("yaml" | "yml") => "text/yaml",
+        Some("xml") => "application/xml",
+        Some("csv") => "text/csv",
+        Some(
+            "txt" | "log" | "ini" | "conf" | "cfg" | "rs" | "py" | "js" | "ts" | "tsx" | "jsx"
+            | "c" | "cpp" | "h" | "hpp" | "java" | "go" | "sh" | "sql" | "html" | "css",
+        ) => "text/plain",
         _ => "application/octet-stream",
     }
     .into()

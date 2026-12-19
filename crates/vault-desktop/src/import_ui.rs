@@ -1,16 +1,17 @@
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 use uuid::Uuid;
 use vault_media::{
-    BatchAlbumMode, BatchImportOptions, BatchImportSummary, ScanOptions, ScannedImportItem,
-    parse_tag_list, run_batch_import, scan_import_sources,
+    BatchAlbumMode, BatchImportOptions, BatchImportSummary, PostImportAction, ScanOptions,
+    ScannedImportItem, SourceScanSummary, parse_tag_list, run_batch_import, scan_import_sources,
 };
 use vault_store::Vault;
 
@@ -19,11 +20,15 @@ use crate::{
     gallery_model::format_bytes,
     i18n::{tr, tr_fmt},
     state::trigger_refresh_on_ui,
+    workers,
 };
+
+const PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(50);
 
 struct ImportQueueState {
     sources: RefCell<Vec<PathBuf>>,
-    scanned: RefCell<Vec<ScannedImportItem>>,
+    scanned: Arc<Mutex<Vec<ScannedImportItem>>>,
+    scan_gen: Arc<AtomicU64>,
     cancel_flag: Arc<AtomicBool>,
 }
 
@@ -31,7 +36,8 @@ impl ImportQueueState {
     fn new() -> Self {
         Self {
             sources: RefCell::new(Vec::new()),
-            scanned: RefCell::new(Vec::new()),
+            scanned: Arc::new(Mutex::new(Vec::new())),
+            scan_gen: Arc::new(AtomicU64::new(0)),
             cancel_flag: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -52,23 +58,63 @@ impl ImportQueueState {
             media_only: state.get_media_only(),
         };
         let sources_snapshot = self.sources.borrow().clone();
-        let scan = scan_import_sources(&sources_snapshot, opts);
+        let expected_gen = self.scan_gen.fetch_add(1, Ordering::SeqCst) + 1;
 
-        let entries: Vec<ImportSourceEntry> = sources_snapshot
-            .iter()
-            .map(|p| build_source_entry(p, opts))
-            .collect();
+        if sources_snapshot.is_empty() {
+            if let Ok(mut guard) = self.scanned.lock() {
+                guard.clear();
+            }
+            state.set_sources(ModelRc::new(
+                VecModel::from(Vec::<ImportSourceEntry>::new()),
+            ));
+            state.set_scanned_file_count(0);
+            state.set_filtered_out_count(0);
+            state.set_total_size_text("0 B".into());
+            return;
+        }
 
-        state.set_sources(ModelRc::new(VecModel::from(entries)));
-        state.set_scanned_file_count(scan.items.len() as i32);
-        state.set_filtered_out_count(scan.filtered_out as i32);
-        state.set_total_size_text(format_bytes(scan.total_bytes).into());
-        *self.scanned.borrow_mut() = scan.items;
+        let scan_gen = Arc::clone(&self.scan_gen);
+        let scanned_slot = Arc::clone(&self.scanned);
+        let ui_weak = ui.as_weak();
+
+        workers::spawn_io(move || {
+            let scan = scan_import_sources(&sources_snapshot, opts);
+            if scan_gen.load(Ordering::SeqCst) != expected_gen {
+                return;
+            }
+            let file_count = scan.items.len() as i32;
+            let filtered_out = scan.filtered_out as i32;
+            let total_size_text = format_bytes(scan.total_bytes);
+            let summaries = scan.source_summaries;
+            if let Ok(mut guard) = scanned_slot.lock() {
+                *guard = scan.items;
+            }
+
+            let _ = slint::invoke_from_event_loop(move || {
+                if scan_gen.load(Ordering::SeqCst) != expected_gen {
+                    return;
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    let entries: Vec<ImportSourceEntry> = summaries
+                        .iter()
+                        .map(build_source_entry_from_summary)
+                        .collect();
+                    let st = ui.global::<ImportState>();
+                    st.set_sources(ModelRc::new(VecModel::from(entries)));
+                    st.set_scanned_file_count(file_count);
+                    st.set_filtered_out_count(filtered_out);
+                    st.set_total_size_text(total_size_text.into());
+                }
+            });
+        });
     }
 
     fn clear_all(&self, ui: &MainWindow) {
+        self.scan_gen.fetch_add(1, Ordering::SeqCst);
         self.sources.borrow_mut().clear();
-        self.scanned.borrow_mut().clear();
+        if let Ok(mut guard) = self.scanned.lock() {
+            guard.clear();
+        }
         let state = ui.global::<ImportState>();
         state.set_sources(ModelRc::new(
             VecModel::from(Vec::<ImportSourceEntry>::new()),
@@ -80,8 +126,8 @@ impl ImportQueueState {
     }
 }
 
-fn build_source_entry(path: &Path, opts: ScanOptions) -> ImportSourceEntry {
-    let is_dir = path.is_dir();
+fn build_source_entry_from_summary(summary: &SourceScanSummary) -> ImportSourceEntry {
+    let path = &summary.path;
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -89,13 +135,13 @@ fn build_source_entry(path: &Path, opts: ScanOptions) -> ImportSourceEntry {
         .map(str::to_string)
         .unwrap_or_else(|| path.display().to_string());
 
-    let detail = if is_dir {
-        let sub = scan_import_sources(&[path.to_path_buf()], opts);
-        let size_str = format_bytes(sub.total_bytes);
-        tr_fmt("Folder · {} file(s) · {}", &[&sub.items.len(), &size_str])
+    let size_str = format_bytes(summary.total_bytes);
+    let detail = if summary.is_dir {
+        tr_fmt(
+            "Folder · {} file(s) · {}",
+            &[&summary.file_count, &size_str],
+        )
     } else {
-        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let size_str = format_bytes(size);
         let parent = path
             .parent()
             .map(|p| p.display().to_string())
@@ -106,7 +152,7 @@ fn build_source_entry(path: &Path, opts: ScanOptions) -> ImportSourceEntry {
     ImportSourceEntry {
         path: path.display().to_string().into(),
         name: name.into(),
-        is_dir,
+        is_dir: summary.is_dir,
         detail: detail.into(),
     }
 }
@@ -244,6 +290,7 @@ fn wire_source_callbacks(ui: &MainWindow, queue: Rc<ImportQueueState>) {
             }
             if st.get_finished() {
                 queue.clear_all(&ui);
+                st.set_post_import_mode(0);
             }
             st.set_open(false);
         });
@@ -270,7 +317,7 @@ fn wire_execution_callbacks(
         let Some(vault) = vault_slot.lock().ok().and_then(|g| g.clone()) else {
             return;
         };
-        let items = queue.scanned.borrow().clone();
+        let items = queue.scanned.lock().map(|g| g.clone()).unwrap_or_default();
         if items.is_empty() {
             return;
         }
@@ -297,8 +344,19 @@ fn wire_execution_callbacks(
         let ui_weak_inner = ui.as_weak();
         let cancel_flag = Arc::clone(&queue.cancel_flag);
 
-        rayon::spawn(move || {
+        workers::spawn_io(move || {
+            let mut last_emit = Instant::now()
+                .checked_sub(PROGRESS_THROTTLE_INTERVAL)
+                .unwrap_or_else(Instant::now);
+
             let summary = run_batch_import(&vault, &items, &options, &cancel_flag, |prog| {
+                let now = Instant::now();
+                let is_final = prog.processed >= prog.total;
+                if !is_final && now.duration_since(last_emit) < PROGRESS_THROTTLE_INTERVAL {
+                    return;
+                }
+                last_emit = now;
+
                 let ui_prog = ui_weak_inner.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_prog.upgrade() {
@@ -346,11 +404,18 @@ fn build_batch_options(state: &ImportState<'_>) -> BatchImportOptions {
         _ => BatchAlbumMode::None,
     };
 
+    let post_import = match state.get_post_import_mode() {
+        1 => PostImportAction::Delete,
+        2 => PostImportAction::ShredAndDelete,
+        _ => PostImportAction::Keep,
+    };
+
     BatchImportOptions {
         skip_duplicates: state.get_skip_duplicates(),
         album_mode,
         tags: parse_tag_list(&state.get_tags_input()),
         concurrency: None,
+        post_import,
     }
 }
 
@@ -366,6 +431,16 @@ fn apply_import_finished(ui: &MainWindow, summary: &BatchImportSummary) {
         tr_fmt(
             "Batch import cancelled: {} imported, {} skipped, {} failed",
             &[&summary.imported, &summary.skipped, &summary.failed],
+        )
+    } else if summary.cleaned_sources > 0 {
+        tr_fmt(
+            "Batch import done: {} imported, {} skipped, {} failed ({} source(s) cleaned)",
+            &[
+                &summary.imported,
+                &summary.skipped,
+                &summary.failed,
+                &summary.cleaned_sources,
+            ],
         )
     } else if summary.albums_created > 0 {
         tr_fmt(

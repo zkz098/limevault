@@ -6,14 +6,18 @@
 pub mod chunk;
 pub mod error;
 pub mod header;
+mod header_aead;
 pub mod keys;
 
 pub use chunk::{
     AEAD_TAG_LEN, ChunkSource, DEFAULT_CHUNK_SIZE, DEFAULT_STREAM_CACHE_CHUNKS,
-    EncryptedChunkStream, FileCryptoContext, decrypt_chunk, encrypt_chunk,
+    EncryptedChunkStream, FileChunkCipher, FileCryptoContext, decrypt_chunk, encrypt_chunk,
 };
 pub use error::CryptoError;
-pub use header::{Argon2Params, KeySlot, VaultHeader};
+pub use header::{
+    Argon2Params, ExtraKeySlot, ExtraSlotKind, HEADER_VERSION_V1, HEADER_VERSION_V2, KeySlot,
+    VaultHeader, generate_keyfile_bytes,
+};
 pub use keys::{
     ChunkIdKey, FileDek, KeyEncryptionKey, LocalDbKey, MetaLogKey, RecoveryKey, VaultKeys,
     VaultMasterKey, random_bytes_16, random_bytes_32, random_nonce_24,
@@ -209,5 +213,99 @@ mod tests {
             decrypt_chunk(&other_ctx, 0, false, &c0),
             Err(CryptoError::AuthenticationFailed)
         ));
+    }
+
+    #[test]
+    fn header_v1_backward_compat_and_upgrade_to_v2_with_keyfile_and_rotation() {
+        let (mut v1, keys, old_recovery) =
+            VaultHeader::create_v1(b"legacy-pass", Argon2Params::fast_for_tests()).unwrap();
+        assert_eq!(v1.version, HEADER_VERSION_V1);
+
+        let v1_bytes = v1.to_bytes().unwrap();
+        assert_eq!(&v1_bytes[..6], b"PVLT\x00\x01");
+        let parsed_v1 = VaultHeader::from_bytes(&v1_bytes).unwrap();
+        assert_eq!(parsed_v1, v1);
+        assert_eq!(
+            parsed_v1
+                .unlock_with_password(b"legacy-pass")
+                .unwrap()
+                .vmk()
+                .as_bytes(),
+            keys.vmk().as_bytes()
+        );
+
+        // Rotate recovery key on v1 header
+        let new_recovery = v1.rotate_recovery_key(keys.vmk()).unwrap();
+        assert!(v1.unlock_with_recovery_key(&old_recovery).is_err());
+        assert_eq!(
+            v1.unlock_with_recovery_key(&new_recovery)
+                .unwrap()
+                .vmk()
+                .as_bytes(),
+            keys.vmk().as_bytes()
+        );
+
+        // Adding a keyfile upgrades header seamlessly from v1 -> v2 without re-entering password
+        let kf_bytes = generate_keyfile_bytes();
+        let slot_id = v1
+            .add_keyfile_slot(keys.vmk(), "USB Key", &kf_bytes)
+            .unwrap();
+        assert_eq!(v1.version, HEADER_VERSION_V2);
+        assert!(v1.has_keyfile_slots());
+
+        // Add an extra password slot too
+        let pw_slot_id = v1
+            .add_password_slot(
+                keys.vmk(),
+                "Backup PW",
+                b"backup-pass-123",
+                Argon2Params::fast_for_tests(),
+            )
+            .unwrap();
+
+        let v2_bytes = v1.to_bytes().unwrap();
+        assert_eq!(&v2_bytes[..6], b"PVLT\x00\x02");
+        let mut parsed_v2 = VaultHeader::from_bytes(&v2_bytes).unwrap();
+        assert_eq!(parsed_v2, v1);
+
+        // Primary password, extra password, new recovery key, and keyfile all unlock identical VMK
+        assert_eq!(
+            parsed_v2
+                .unlock_with_password(b"legacy-pass")
+                .unwrap()
+                .vmk()
+                .as_bytes(),
+            keys.vmk().as_bytes()
+        );
+        assert_eq!(
+            parsed_v2
+                .unlock_with_password(b"backup-pass-123")
+                .unwrap()
+                .vmk()
+                .as_bytes(),
+            keys.vmk().as_bytes()
+        );
+        assert_eq!(
+            parsed_v2
+                .unlock_with_keyfile_bytes(&kf_bytes)
+                .unwrap()
+                .vmk()
+                .as_bytes(),
+            keys.vmk().as_bytes()
+        );
+        assert!(
+            parsed_v2
+                .unlock_with_keyfile_bytes(b"wrong-keyfile")
+                .is_err()
+        );
+
+        // Revoking keyfile & extra password slots works cleanly
+        assert!(parsed_v2.remove_extra_slot(&slot_id));
+        assert!(!parsed_v2.has_keyfile_slots());
+        assert!(parsed_v2.unlock_with_keyfile_bytes(&kf_bytes).is_err());
+
+        assert!(parsed_v2.remove_extra_slot(&pw_slot_id));
+        assert!(parsed_v2.unlock_with_password(b"backup-pass-123").is_err());
+        assert!(parsed_v2.unlock_with_password(b"legacy-pass").is_ok());
     }
 }

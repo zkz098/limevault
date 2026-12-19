@@ -92,6 +92,13 @@ enum DeviceEdit {
         file_idx: usize,
         tag_idx: usize,
     },
+    TrashFile {
+        file_idx: usize,
+        ts: i64,
+    },
+    RestoreFile {
+        file_idx: usize,
+    },
 }
 
 fn device_edit_strategy() -> impl Strategy<Value = DeviceEdit> {
@@ -134,6 +141,9 @@ fn device_edit_strategy() -> impl Strategy<Value = DeviceEdit> {
             .prop_map(|(file_idx, tag_idx)| DeviceEdit::AddTag { file_idx, tag_idx }),
         (0..FILE_POOL, 0..TAG_POOL.len())
             .prop_map(|(file_idx, tag_idx)| DeviceEdit::RemoveTag { file_idx, tag_idx }),
+        (0..FILE_POOL, 1_700_000_000i64..1_700_010_000i64)
+            .prop_map(|(file_idx, ts)| DeviceEdit::TrashFile { file_idx, ts }),
+        (0..FILE_POOL).prop_map(|file_idx| DeviceEdit::RestoreFile { file_idx }),
     ]
 }
 
@@ -143,6 +153,7 @@ struct SimulatedLocalDb {
     albums: BTreeMap<Uuid, AlbumRecord>,
     members: std::collections::BTreeSet<(Uuid, Uuid)>,
     annotations: BTreeMap<Uuid, FileAnnotation>,
+    trashed: BTreeMap<Uuid, i64>,
 }
 
 impl SimulatedLocalDb {
@@ -212,6 +223,12 @@ impl SimulatedLocalDb {
                     }
                 }
             }
+            DeviceEdit::TrashFile { file_idx, ts } => {
+                self.trashed.insert(pool_file_id(*file_idx), *ts);
+            }
+            DeviceEdit::RestoreFile { file_idx } => {
+                self.trashed.remove(&pool_file_id(*file_idx));
+            }
         }
     }
 
@@ -221,6 +238,7 @@ impl SimulatedLocalDb {
             albums: self.albums.values().cloned().collect(),
             album_members: self.members.iter().copied().collect(),
             annotations: self.annotations.clone(),
+            trashed: self.trashed.clone(),
         }
     }
 
@@ -237,6 +255,7 @@ impl SimulatedLocalDb {
             .collect();
         self.members = converged.album_members.iter().copied().collect();
         self.annotations = converged.annotations.clone();
+        self.trashed = converged.trashed.clone();
     }
 }
 
@@ -245,6 +264,7 @@ fn assert_states_equal(a: &ConvergedVaultState, b: &ConvergedVaultState) {
     assert_eq!(a.albums, b.albums, "albums diverged");
     assert_eq!(a.album_members, b.album_members, "album_members diverged");
     assert_eq!(a.annotations, b.annotations, "annotations diverged");
+    assert_eq!(a.trashed, b.trashed, "trashed diverged");
 }
 
 proptest! {

@@ -1,47 +1,104 @@
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, AtomicUsize, Ordering},
+};
+
+use vault_crypto::{FileChunkCipher, FileCryptoContext};
+
 use crate::{
     cas::encode_hex,
     error::StoreError,
-    model::{VerifyFailure, VerifyReport},
+    model::{FileRecord, VerifyFailure, VerifyReport},
     vault::Vault,
 };
-use vault_crypto::{FileCryptoContext, decrypt_chunk};
 
 impl Vault {
     /// Cryptographically verify every file (and derivative assets) in the vault in memory.
+    ///
+    /// Runs chunk reads, keyed BLAKE3 hashing, and XChaCha20-Poly1305 decryption in parallel
+    /// across a bounded worker pool while preserving deterministic failure order.
     pub fn verify_all(&self) -> Result<VerifyReport, StoreError> {
-        let records = self.list_files()?;
-        let mut report = VerifyReport::default();
-
-        for record in records {
-            report.files_checked += 1;
-            let ctx = record.crypto_context(self.header.vault_id);
-            if let Err(reason) = self.verify_object(
-                &ctx,
-                &record.chunks,
-                &record.plain_blake3,
-                "original",
-                &mut report.chunks_checked,
-            ) {
-                report.failures.push(VerifyFailure {
-                    file_id: record.uuid(),
-                    virtual_path: record.virtual_path,
-                    reason,
-                });
-                continue;
-            }
-
-            if let Some(media) = &record.media
-                && let Some(reason) = self.verify_derivatives(media, &mut report.chunks_checked)
-            {
-                report.failures.push(VerifyFailure {
-                    file_id: record.uuid(),
-                    virtual_path: record.virtual_path,
-                    reason,
-                });
-            }
+        let records = self.list_all_files_including_trashed()?;
+        let total = records.len();
+        if total == 0 {
+            return Ok(VerifyReport::default());
         }
 
-        Ok(report)
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(1, 8)
+            .min(total);
+
+        let next_idx = AtomicUsize::new(0);
+        let chunks_checked = AtomicU64::new(0);
+        let indexed_failures: Mutex<Vec<(usize, VerifyFailure)>> = Mutex::new(Vec::new());
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let records_ref = &records;
+                let next_ref = &next_idx;
+                let chunks_ref = &chunks_checked;
+                let failures_ref = &indexed_failures;
+                scope.spawn(move || {
+                    loop {
+                        let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                        if idx >= records_ref.len() {
+                            break;
+                        }
+                        let mut local_chunks = 0u64;
+                        if let Some(failure) =
+                            self.verify_single_record(&records_ref[idx], &mut local_chunks)
+                            && let Ok(mut guard) = failures_ref.lock()
+                        {
+                            guard.push((idx, failure));
+                        }
+                        chunks_ref.fetch_add(local_chunks, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+
+        let mut failures = indexed_failures.into_inner().unwrap_or_default();
+        failures.sort_by_key(|(idx, _)| *idx);
+
+        Ok(VerifyReport {
+            files_checked: total as u64,
+            chunks_checked: chunks_checked.load(Ordering::Relaxed),
+            failures: failures.into_iter().map(|(_, f)| f).collect(),
+        })
+    }
+
+    fn verify_single_record(
+        &self,
+        record: &FileRecord,
+        chunks_checked: &mut u64,
+    ) -> Option<VerifyFailure> {
+        let ctx = record.crypto_context(self.vault_id());
+        if let Err(reason) = self.verify_object(
+            &ctx,
+            &record.chunks,
+            &record.plain_blake3,
+            "original",
+            chunks_checked,
+        ) {
+            return Some(VerifyFailure {
+                file_id: record.uuid(),
+                virtual_path: record.virtual_path.clone(),
+                reason,
+            });
+        }
+
+        if let Some(media) = &record.media
+            && let Some(reason) = self.verify_derivatives(media, chunks_checked)
+        {
+            return Some(VerifyFailure {
+                file_id: record.uuid(),
+                virtual_path: record.virtual_path.clone(),
+                reason,
+            });
+        }
+        None
     }
 
     fn verify_derivatives(
@@ -50,7 +107,7 @@ impl Vault {
         chunks_checked: &mut u64,
     ) -> Option<String> {
         if let Some(thumb) = &media.thumbnail {
-            let tctx = thumb.crypto_context(self.header.vault_id);
+            let tctx = thumb.crypto_context(self.vault_id());
             if let Err(reason) = self.verify_object(
                 &tctx,
                 &thumb.chunks,
@@ -62,7 +119,7 @@ impl Vault {
             }
         }
         if let Some(prev) = &media.preview {
-            let pctx = prev.crypto_context(self.header.vault_id);
+            let pctx = prev.crypto_context(self.vault_id());
             if let Err(reason) = self.verify_object(
                 &pctx,
                 &prev.chunks,
@@ -92,6 +149,7 @@ impl Vault {
             ));
         }
 
+        let cipher = FileChunkCipher::new(ctx.clone());
         let mut hasher = blake3::Hasher::new();
         for (idx, chunk_id) in chunk_ids.iter().enumerate() {
             *chunks_checked += 1;
@@ -107,7 +165,8 @@ impl Vault {
                 ));
             }
             let is_final = (idx as u64) + 1 == expected_chunks;
-            let plain = decrypt_chunk(ctx, idx as u64, is_final, &ciphertext)
+            let plain = cipher
+                .decrypt_in_place(idx as u64, is_final, ciphertext)
                 .map_err(|e| format!("{label}: chunk {idx} AEAD failure: {e}"))?;
             hasher.update(&plain);
         }

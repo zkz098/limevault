@@ -10,19 +10,47 @@ use crate::error::SyncError;
 const ALBUMS_MAP: &str = "albums";
 const ALBUM_MEMBERS_MAP: &str = "album_members";
 const ANNOTATIONS_MAP: &str = "file_annotations";
+const TRASHED_MAP: &str = "trashed_files";
 
-/// Reconcile local albums, album memberships, and per-file annotations into fine-grained
-/// Loro CRDT containers so concurrent multi-device edits merge without overwrites.
+/// Reconcile local albums, album memberships, per-file annotations, and trash timestamps
+/// into fine-grained Loro CRDT containers so concurrent multi-device edits merge cleanly.
 pub fn reconcile_organization(
     doc: &LoroDoc,
     local_albums: &[AlbumRecord],
     local_members: &[(Uuid, Uuid)],
     local_annotations: &BTreeMap<Uuid, FileAnnotation>,
+    local_trashed: &BTreeMap<Uuid, i64>,
 ) -> Result<bool, SyncError> {
     let mut mutated = false;
     mutated |= reconcile_albums(doc, local_albums)?;
     mutated |= reconcile_album_members(doc, local_members)?;
     mutated |= reconcile_annotations(doc, local_annotations)?;
+    mutated |= reconcile_trashed(doc, local_trashed)?;
+    Ok(mutated)
+}
+
+fn reconcile_trashed(
+    doc: &LoroDoc,
+    local_trashed: &BTreeMap<Uuid, i64>,
+) -> Result<bool, SyncError> {
+    let root = doc.get_map(TRASHED_MAP);
+    let existing = extract_trashed(doc)?;
+    let mut mutated = false;
+
+    for (&fid, &ts) in local_trashed {
+        if existing.get(&fid) != Some(&ts) {
+            root.insert(&fid.to_string(), ts)
+                .map_err(|e| SyncError::Crdt(e.to_string()))?;
+            mutated = true;
+        }
+    }
+    for &old_fid in existing.keys() {
+        if !local_trashed.contains_key(&old_fid) {
+            root.delete(&old_fid.to_string())
+                .map_err(|e| SyncError::Crdt(e.to_string()))?;
+            mutated = true;
+        }
+    }
     Ok(mutated)
 }
 
@@ -283,6 +311,23 @@ pub fn extract_annotations(doc: &LoroDoc) -> Result<BTreeMap<Uuid, FileAnnotatio
         };
         if !ann.is_empty() {
             out.insert(fid, ann);
+        }
+    }
+    Ok(out)
+}
+
+pub fn extract_trashed(doc: &LoroDoc) -> Result<BTreeMap<Uuid, i64>, SyncError> {
+    let deep = doc.get_map(TRASHED_MAP).get_deep_value();
+    let mut out = BTreeMap::new();
+    let LoroValue::Map(entries) = deep else {
+        return Ok(out);
+    };
+    for (key, value) in entries.iter() {
+        let Ok(fid) = Uuid::parse_str(key) else {
+            continue;
+        };
+        if let LoroValue::I64(ts) = value {
+            out.insert(fid, *ts);
         }
     }
     Ok(out)

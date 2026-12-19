@@ -10,6 +10,18 @@ msgstr ""
 msgid "+ tag (Enter)"
 msgstr "+ tag (Enter)"
 
+msgid "10 min"
+msgstr "10 min"
+
+msgid "15 min"
+msgstr "15 min"
+
+msgid "30 min"
+msgstr "30 min"
+
+msgid "5 min"
+msgstr "5 min"
+
 msgid "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
 msgstr "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
 
@@ -31,6 +43,9 @@ msgstr "Add Files"
 msgid "Add Folders"
 msgstr "Add Folders"
 
+msgid "Add an encrypted note (searchable across vault)..."
+msgstr "Add an encrypted note (searchable across vault)..."
+
 msgid "Add multiple files or whole directories to encrypt and import them in one batch."
 msgstr "Add multiple files or whole directories to encrypt and import them in one batch."
 
@@ -39,6 +54,12 @@ msgstr "Added tag '#{}' to {} file(s)"
 
 msgid "Added {} file(s) to album"
 msgstr "Added {} file(s) to album"
+
+msgid "Album description..."
+msgstr "Album description..."
+
+msgid "Album name..."
+msgstr "Album name..."
 
 msgid "All Files"
 msgstr "All Files"
@@ -55,11 +76,29 @@ msgstr "Appearance"
 msgid "Assign to Album"
 msgstr "Assign to Album"
 
+msgid "Attach File"
+msgstr "Attach File"
+
+msgid "Audio"
+msgstr "Audio"
+
 msgid "Audio Accompaniment Engine"
 msgstr "Audio Accompaniment Engine"
 
+msgid "Audio playback backend unavailable"
+msgstr "Audio playback backend unavailable"
+
+msgid "Audio playback error: {}"
+msgstr "Audio playback error: {}"
+
 msgid "Auto Album by Folder"
 msgstr "Auto Album by Folder"
+
+msgid "Auto-Next"
+msgstr "Auto-Next"
+
+msgid "Auto-locked due to inactivity — keys zeroized"
+msgstr "Auto-locked due to inactivity — keys zeroized"
 
 msgid "Backdrop Blur Preset"
 msgstr "Backdrop Blur Preset"
@@ -70,6 +109,12 @@ msgstr "Batch Import"
 msgid "Batch Tags (comma-separated)"
 msgstr "Batch Tags (comma-separated)"
 
+msgid "Batch export finished: {} exported, {} failed"
+msgstr "Batch export finished: {} exported, {} failed"
+
+msgid "Batch exported {} file(s) to {} (BLAKE3 verified)"
+msgstr "Batch exported {} file(s) to {} (BLAKE3 verified)"
+
 msgid "Batch import cancelled: {} imported, {} skipped, {} failed"
 msgstr "Batch import cancelled: {} imported, {} skipped, {} failed"
 
@@ -79,20 +124,47 @@ msgstr "Batch import done: {} imported, {} skipped, {} failed"
 msgid "Batch import done: {} imported, {} skipped, {} failed ({} album(s) created)"
 msgstr "Batch import done: {} imported, {} skipped, {} failed ({} album(s) created)"
 
+msgid "Batch import done: {} imported, {} skipped, {} failed ({} source(s) cleaned)"
+msgstr "Batch import done: {} imported, {} skipped, {} failed ({} source(s) cleaned)"
+
 msgid "Batch tag..."
 msgstr "Batch tag..."
+
+msgid "Bootstrap a new local device replica from an existing encrypted remote (Folder/NAS, WebDAV, or S3)."
+msgstr "Bootstrap a new local device replica from an existing encrypted remote (Folder/NAS, WebDAV, or S3)."
 
 msgid "Browse"
 msgstr "Browse"
 
+msgid "Bucket Name"
+msgstr "Bucket Name"
+
 msgid "Bucket name"
 msgstr "Bucket name"
+
+msgid "CAMERA"
+msgstr "CAMERA"
+
+msgid "CAPTURED"
+msgstr "CAPTURED"
+
+msgid "CC Off"
+msgstr "CC Off"
 
 msgid "Cancel"
 msgstr "Cancel"
 
 msgid "Cancel Import"
 msgstr "Cancel Import"
+
+msgid "Capture"
+msgstr "Capture"
+
+msgid "Captured frame '{}' into vault"
+msgstr "Captured frame '{}' into vault"
+
+msgid "Capturing encrypted video frame..."
+msgstr "Capturing encrypted video frame..."
 
 msgid "Change Master Password"
 msgstr "Change Master Password"
@@ -106,14 +178,47 @@ msgstr "Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"
 msgid "Clear"
 msgstr "Clear"
 
+msgid "Clear Cover"
+msgstr "Clear Cover"
+
 msgid "Clear RAM Cache"
 msgstr "Clear RAM Cache"
+
+msgid "Cleared album cover"
+msgstr "Cleared album cover"
 
 msgid "Click Export to decrypt and save a BLAKE3-verified copy."
 msgstr "Click Export to decrypt and save a BLAKE3-verified copy."
 
 msgid "Click Import to encrypt photos or videos, or Sync to pull from a remote vault."
 msgstr "Click Import to encrypt photos or videos, or Sync to pull from a remote vault."
+
+msgid "Clipboard Auto-Clear for Copied Secrets"
+msgstr "Clipboard Auto-Clear for Copied Secrets"
+
+msgid "Clipboard automatically cleared"
+msgstr "Clipboard automatically cleared"
+
+msgid "Clipboard copy failed: {}"
+msgstr "Clipboard copy failed: {}"
+
+msgid "Clone & Unlock"
+msgstr "Clone & Unlock"
+
+msgid "Clone Remote"
+msgstr "Clone Remote"
+
+msgid "Clone Vault from Remote"
+msgstr "Clone Vault from Remote"
+
+msgid "Clone failed: {}"
+msgstr "Clone failed: {}"
+
+msgid "Cloned remote vault ({} files, {} chunks)"
+msgstr "Cloned remote vault ({} files, {} chunks)"
+
+msgid "Cloning remote vault..."
+msgstr "Cloning remote vault..."
 
 msgid "Close"
 msgstr "Close"
@@ -124,8 +229,26 @@ msgstr "Color Mode"
 msgid "Confirm Master Password"
 msgstr "Confirm Master Password"
 
+msgid "Confirm current password to rotate recovery key..."
+msgstr "Confirm current password to rotate recovery key..."
+
 msgid "Confirm new master password"
 msgstr "Confirm new master password"
+
+msgid "Copied to clipboard"
+msgstr "Copied to clipboard"
+
+msgid "Copied to clipboard (auto-clears in {}s)"
+msgstr "Copied to clipboard (auto-clears in {}s)"
+
+msgid "Copied to clipboard — auto-clearing in {}s"
+msgstr "Copied to clipboard — auto-clearing in {}s"
+
+msgid "Copy Key"
+msgstr "Copy Key"
+
+msgid "Covers the vault window with a privacy curtain to guard against shoulder surfing and accidental screen sharing."
+msgstr "Covers the vault window with a privacy curtain to guard against shoulder surfing and accidental screen sharing."
 
 msgid "Create Encrypted Vault"
 msgstr "Create Encrypted Vault"
@@ -135,6 +258,12 @@ msgstr "Create New"
 
 msgid "Create album failed: {}"
 msgstr "Create album failed: {}"
+
+msgid "Create note failed: {}"
+msgstr "Create note failed: {}"
+
+msgid "Created encrypted note '{}'"
+msgstr "Created encrypted note '{}'"
 
 msgid "Created virtual album '{}'"
 msgstr "Created virtual album '{}'"
@@ -160,6 +289,9 @@ msgstr "Decoded RAM cache cleared"
 msgid "Decrypting"
 msgstr "Decrypting"
 
+msgid "Decrypting and exporting {} file(s)..."
+msgstr "Decrypting and exporting {} file(s)..."
+
 msgid "Decrypting and exporting {}..."
 msgstr "Decrypting and exporting {}..."
 
@@ -169,20 +301,17 @@ msgstr "Decrypting in RAM..."
 msgid "Default"
 msgstr "Default"
 
-msgid "Delete"
-msgstr "Delete"
+msgid "Delete After Commit"
+msgstr "Delete After Commit"
+
+msgid "Delete Forever"
+msgstr "Delete Forever"
 
 msgid "Delete album failed: {}"
 msgstr "Delete album failed: {}"
 
-msgid "Delete failed: {}"
-msgstr "Delete failed: {}"
-
 msgid "Deleted virtual album (files preserved)"
 msgstr "Deleted virtual album (files preserved)"
-
-msgid "Deleted {} and freed chunks"
-msgstr "Deleted {} and freed chunks"
 
 msgid "Deriving key (Argon2id)..."
 msgstr "Deriving key (Argon2id)..."
@@ -193,11 +322,41 @@ msgstr "Disable spring transitions and hover animations across all views."
 msgid "Done"
 msgstr "Done"
 
+msgid "EXIF & File Info"
+msgstr "EXIF & File Info"
+
+msgid "EXPOSURE"
+msgstr "EXPOSURE"
+
+msgid "Edit Album"
+msgstr "Edit Album"
+
+msgid "Edit Encrypted Text"
+msgstr "Edit Encrypted Text"
+
+msgid "Empty Trash"
+msgstr "Empty Trash"
+
+msgid "Empty trash failed: {}"
+msgstr "Empty trash failed: {}"
+
+msgid "Encrypt & Save to Vault"
+msgstr "Encrypt & Save to Vault"
+
 msgid "Encrypted Document / Binary File"
 msgstr "Encrypted Document / Binary File"
 
 msgid "Encrypted Edition"
 msgstr "Encrypted Edition"
+
+msgid "Encrypted PDF Text Preview (Install pdftoppm for graphical page rendering)"
+msgstr "Encrypted PDF Text Preview (Install pdftoppm for graphical page rendering)"
+
+msgid "Encrypted Text / Markdown Viewer (RAM-only)"
+msgstr "Encrypted Text / Markdown Viewer (RAM-only)"
+
+msgid "Encrypted Text Viewer (Preview truncated — export for full file)"
+msgstr "Encrypted Text Viewer (Preview truncated — export for full file)"
 
 msgid "Encrypted Video Streaming"
 msgstr "Encrypted Video Streaming"
@@ -214,8 +373,20 @@ msgstr "Encrypting: {}"
 msgid "Endpoint URL (optional for AWS S3)"
 msgstr "Endpoint URL (optional for AWS S3)"
 
+msgid "Enroll a hardware USB file or generated keyfile as an additional VMK unlock slot (compatible with v1 vaults)."
+msgstr "Enroll a hardware USB file or generated keyfile as an additional VMK unlock slot (compatible with v1 vaults)."
+
+msgid "Enrolled Keyfile (Header v2)"
+msgstr "Enrolled Keyfile (Header v2)"
+
 msgid "Enter master password"
 msgstr "Enter master password"
+
+msgid "Enter vault master password"
+msgstr "Enter vault master password"
+
+msgid "Exit Fullscreen (F)"
+msgstr "Exit Fullscreen (F)"
 
 msgid "Export"
 msgstr "Export"
@@ -229,11 +400,20 @@ msgstr "Export failed: {}"
 msgid "Exported {} ({}, BLAKE3 verified)"
 msgstr "Exported {} ({}, BLAKE3 verified)"
 
+msgid "FILE & ENCRYPTION"
+msgstr "FILE & ENCRYPTION"
+
 msgid "Failed to create vault: {}"
 msgstr "Failed to create vault: {}"
 
 msgid "Failed to decode image: {}"
 msgstr "Failed to decode image: {}"
+
+msgid "Failed to decrypt PDF in RAM"
+msgstr "Failed to decrypt PDF in RAM"
+
+msgid "Failed to decrypt text: {}"
+msgstr "Failed to decrypt text: {}"
 
 msgid "Failed to read vault index: {}"
 msgstr "Failed to read vault index: {}"
@@ -256,6 +436,9 @@ msgstr "Files & Folders"
 msgid "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
 msgstr "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
 
+msgid "Flip"
+msgstr "Flip"
+
 msgid "Folder / NAS"
 msgstr "Folder / NAS"
 
@@ -265,11 +448,32 @@ msgstr "Folder · {} file(s) · {}"
 msgid "Follow System"
 msgstr "Follow System"
 
+msgid "Frame capture failed: {}"
+msgstr "Frame capture failed: {}"
+
 msgid "Frosted"
 msgstr "Frosted"
 
+msgid "Full"
+msgstr "Full"
+
+msgid "GPS LOCATION"
+msgstr "GPS LOCATION"
+
+msgid "Generate Keyfile"
+msgstr "Generate Keyfile"
+
+msgid "Header Format: v{} · Vault ID: {}"
+msgstr "Header Format: v{} · Vault ID: {}"
+
+msgid "Hidden for privacy"
+msgstr "Hidden for privacy"
+
 msgid "I Have Saved It Safely"
 msgstr "I Have Saved It Safely"
+
+msgid "Idle Auto-Lock Timeout (Ctrl+L for Instant Lock)"
+msgstr "Idle Auto-Lock Timeout (Ctrl+L for Instant Lock)"
 
 msgid "Ignore non-media documents, hidden files, and OS temp files."
 msgstr "Ignore non-media documents, hidden files, and OS temp files."
@@ -295,8 +499,47 @@ msgstr "Integrity FAILED: {} corrupted file(s) out of {}"
 msgid "Integrity OK: {} files ({} encrypted chunks verified)"
 msgstr "Integrity OK: {} files ({} encrypted chunks verified)"
 
+msgid "Interval: {}s"
+msgstr "Interval: {}s"
+
 msgid "Invalid recovery key format."
 msgstr "Invalid recovery key format."
+
+msgid "Keep Originals"
+msgstr "Keep Originals"
+
+msgid "Key slot revoked."
+msgstr "Key slot revoked."
+
+msgid "Keyfile"
+msgstr "Keyfile"
+
+msgid "Keyfile Available — Switch to Keyfile Unlock"
+msgstr "Keyfile Available — Switch to Keyfile Unlock"
+
+msgid "Keyfile Unlock Slots (Header v2) & Recovery Rotation"
+msgstr "Keyfile Unlock Slots (Header v2) & Recovery Rotation"
+
+msgid "Keyfile enroll failed: {}"
+msgstr "Keyfile enroll failed: {}"
+
+msgid "Keyfile enrolled (Header v2)."
+msgstr "Keyfile enrolled (Header v2)."
+
+msgid "Keyfile generated and enrolled (Header v2)."
+msgstr "Keyfile generated and enrolled (Header v2)."
+
+msgid "Keyfile label (e.g. USB Key)..."
+msgstr "Keyfile label (e.g. USB Key)..."
+
+msgid "Keyfile read failed: {}"
+msgstr "Keyfile read failed: {}"
+
+msgid "Keyfile write failed: {}"
+msgstr "Keyfile write failed: {}"
+
+msgid "LENS"
+msgstr "LENS"
 
 msgid "LIBRARY"
 msgstr "LIBRARY"
@@ -307,11 +550,20 @@ msgstr "Light"
 msgid "Lime"
 msgstr "Lime"
 
+msgid "Local Destination Directory"
+msgstr "Local Destination Directory"
+
 msgid "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
 msgstr "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
 
 msgid "Lock"
 msgstr "Lock"
+
+msgid "Lock Vault"
+msgstr "Lock Vault"
+
+msgid "Mask GPS"
+msgstr "Mask GPS"
 
 msgid "Master Password"
 msgstr "Master Password"
@@ -334,8 +586,23 @@ msgstr "Memory Budget (Cleared Immediately on Vault Lock)"
 msgid "Monochrome"
 msgstr "Monochrome"
 
+msgid "Move to Trash failed: {}"
+msgstr "Move to Trash failed: {}"
+
+msgid "Moved {} file(s) to Trash"
+msgstr "Moved {} file(s) to Trash"
+
+msgid "Moved {} to Trash"
+msgstr "Moved {} to Trash"
+
 msgid "Native cpal (Audio Master Clock)"
 msgstr "Native cpal (Audio Master Clock)"
+
+msgid "New Encrypted Markdown Note"
+msgstr "New Encrypted Markdown Note"
+
+msgid "New Note"
+msgstr "New Note"
 
 msgid "New album..."
 msgstr "New album..."
@@ -343,20 +610,50 @@ msgstr "New album..."
 msgid "New encrypted vault created"
 msgstr "New encrypted vault created"
 
+msgid "New file name..."
+msgstr "New file name..."
+
 msgid "New master password (at least 8 characters)"
 msgstr "New master password (at least 8 characters)"
+
+msgid "Next Page"
+msgstr "Next Page"
 
 msgid "No Album"
 msgstr "No Album"
 
+msgid "No camera EXIF tags embedded in this file."
+msgstr "No camera EXIF tags embedded in this file."
+
+msgid "No decoded video frame available to capture"
+msgstr "No decoded video frame available to capture"
+
+msgid "No description yet — click Edit Album to customize."
+msgstr "No description yet — click Edit Album to customize."
+
 msgid "No encrypted files in this view"
 msgstr "No encrypted files in this view"
+
+msgid "No extra keyfile slots enrolled yet."
+msgstr "No extra keyfile slots enrolled yet."
 
 msgid "No files or folders queued yet"
 msgstr "No files or folders queued yet"
 
 msgid "No tags yet"
 msgstr "No tags yet"
+
+msgid "Note title (e.g. secret-ideas.md)..."
+msgstr "Note title (e.g. secret-ideas.md)..."
+
+msgid "Note:"
+msgstr "Note:"
+
+msgid "Off"
+msgstr "Off"
+
+msgid "Operation failed: {}"
+msgstr "Operation failed: {}"
 
 msgid "Or enter a new album name..."
 msgstr "Or enter a new album name..."
@@ -366,6 +663,9 @@ msgstr "Organization"
 
 msgid "Original"
 msgstr "Original"
+
+msgid "Original Plaintext Source Files"
+msgstr "Original Plaintext Source Files"
 
 msgid "Other Files"
 msgstr "Other Files"
@@ -379,8 +679,23 @@ msgstr "Password update failed: {}"
 msgid "Passwords do not match."
 msgstr "Passwords do not match."
 
+msgid "Path to remote sync directory..."
+msgstr "Path to remote sync directory..."
+
 msgid "Pause"
 msgstr "Pause"
+
+msgid "Pause GIF"
+msgstr "Pause GIF"
+
+msgid "Permanently deleted file and freed chunks"
+msgstr "Permanently deleted file and freed chunks"
+
+msgid "Permanently deleted {} file(s) and freed chunks"
+msgstr "Permanently deleted {} file(s) and freed chunks"
+
+msgid "Permanently deleted {} file(s) from Trash"
+msgstr "Permanently deleted {} file(s) from Trash"
 
 msgid "Photos"
 msgstr "Photos"
@@ -388,8 +703,20 @@ msgstr "Photos"
 msgid "Play"
 msgstr "Play"
 
+msgid "Play GIF"
+msgstr "Play GIF"
+
 msgid "Playback Decode Max Resolution"
 msgstr "Playback Decode Max Resolution"
+
+msgid "Please enter a WebDAV endpoint URL."
+msgstr "Please enter a WebDAV endpoint URL."
+
+msgid "Please enter a note title."
+msgstr "Please enter a note title."
+
+msgid "Please enter an S3 bucket name."
+msgstr "Please enter an S3 bucket name."
 
 msgid "Please enter both vault directory and master password."
 msgstr "Please enter both vault directory and master password."
@@ -397,14 +724,35 @@ msgstr "Please enter both vault directory and master password."
 msgid "Please enter both vault directory and recovery key."
 msgstr "Please enter both vault directory and recovery key."
 
+msgid "Please enter the vault master password."
+msgstr "Please enter the vault master password."
+
 msgid "Please enter your current master password."
 msgstr "Please enter your current master password."
 
 msgid "Please select a directory for the new vault."
 msgstr "Please select a directory for the new vault."
 
+msgid "Please select a local destination directory."
+msgstr "Please select a local destination directory."
+
+msgid "Please select a remote folder / NAS directory."
+msgstr "Please select a remote folder / NAS directory."
+
 msgid "Please select a remote sync folder."
 msgstr "Please select a remote sync folder."
+
+msgid "Please select both vault directory and keyfile."
+msgstr "Please select both vault directory and keyfile."
+
+msgid "Prev Page"
+msgstr "Prev Page"
+
+msgid "Privacy Shield (Auto-Hide When Minimized / Ctrl+Shift+H)"
+msgstr "Privacy Shield (Auto-Hide When Minimized / Ctrl+Shift+H)"
+
+msgid "Privacy Shield Active"
+msgstr "Privacy Shield Active"
 
 msgid "Private Vault"
 msgstr "Private Vault"
@@ -414,6 +762,9 @@ msgstr "Private Vault — Encrypted Photo & File Safe"
 
 msgid "Quick Unlock with Windows Hello"
 msgstr "Quick Unlock with Windows Hello"
+
+msgid "Re-encrypted and saved '{}'"
+msgstr "Re-encrypted and saved '{}'"
 
 msgid "Re-enter master password"
 msgstr "Re-enter master password"
@@ -433,6 +784,12 @@ msgstr "Recovery Key"
 msgid "Recovery Key (Base32)"
 msgstr "Recovery Key (Base32)"
 
+msgid "Recovery key rotated — previous recovery key is now invalid."
+msgstr "Recovery key rotated — previous recovery key is now invalid."
+
+msgid "Recovery rotation failed: {}"
+msgstr "Recovery rotation failed: {}"
+
 msgid "Recovery unlock failed: {}"
 msgstr "Recovery unlock failed: {}"
 
@@ -442,20 +799,89 @@ msgstr "Reduced Motion"
 msgid "Region"
 msgstr "Region"
 
+msgid "Remote Encrypted Folder"
+msgstr "Remote Encrypted Folder"
+
 msgid "Remote Sync Folder"
 msgstr "Remote Sync Folder"
 
 msgid "Remote prefix (e.g. /vault)"
 msgstr "Remote prefix (e.g. /vault)"
 
+msgid "Rename"
+msgstr "Rename"
+
+msgid "Rename failed: {}"
+msgstr "Rename failed: {}"
+
+msgid "Renamed file to '{}'"
+msgstr "Renamed file to '{}'"
+
+msgid "Restore"
+msgstr "Restore"
+
+msgid "Restored file from Trash"
+msgstr "Restored file from Trash"
+
+msgid "Restored {} file(s) from Trash"
+msgstr "Restored {} file(s) from Trash"
+
+msgid "Resume View"
+msgstr "Resume View"
+
+msgid "Reveal GPS"
+msgstr "Reveal GPS"
+
+msgid "Revoke"
+msgstr "Revoke"
+
+msgid "Revoke failed: {}"
+msgstr "Revoke failed: {}"
+
+msgid "Rotate"
+msgstr "Rotate"
+
+msgid "Rotate Key"
+msgstr "Rotate Key"
+
+msgid "Rotate Recovery Key"
+msgstr "Rotate Recovery Key"
+
+msgid "S3 Endpoint (optional for AWS)"
+msgstr "S3 Endpoint (optional for AWS)"
+
 msgid "S3 bucket name is required."
 msgstr "S3 bucket name is required."
+
+msgid "SOFTWARE"
+msgstr "SOFTWARE"
+
+msgid "Save"
+msgstr "Save"
 
 msgid "Save & Sync Now"
 msgstr "Save & Sync Now"
 
+msgid "Save Encrypted"
+msgstr "Save Encrypted"
+
+msgid "Save Generated Keyfile"
+msgstr "Save Generated Keyfile"
+
+msgid "Save Note"
+msgstr "Save Note"
+
 msgid "Save Your Recovery Key"
 msgstr "Save Your Recovery Key"
+
+msgid "Save note failed: {}"
+msgstr "Save note failed: {}"
+
+msgid "Save text failed: {}"
+msgstr "Save text failed: {}"
+
+msgid "Saved encrypted note"
+msgstr "Saved encrypted note"
 
 msgid "Scan subfolders recursively"
 msgstr "Scan subfolders recursively"
@@ -469,11 +895,23 @@ msgstr "Secret Access Key"
 msgid "Security"
 msgstr "Security"
 
+msgid "Select Empty Local Vault Destination"
+msgstr "Select Empty Local Vault Destination"
+
 msgid "Select Files for Batch Import"
 msgstr "Select Files for Batch Import"
 
+msgid "Select Folder for Batch Export"
+msgstr "Select Folder for Batch Export"
+
 msgid "Select Folders for Batch Import"
 msgstr "Select Folders for Batch Import"
+
+msgid "Select Keyfile to Enroll"
+msgstr "Select Keyfile to Enroll"
+
+msgid "Select Keyfile to Unlock Vault"
+msgstr "Select Keyfile to Unlock Vault"
 
 msgid "Select Private Vault Directory"
 msgstr "Select Private Vault Directory"
@@ -484,14 +922,32 @@ msgstr "Select Remote Encrypted Sync Folder"
 msgid "Select a local or mounted NAS folder..."
 msgstr "Select a local or mounted NAS folder..."
 
+msgid "Select an empty local folder..."
+msgstr "Select an empty local folder..."
+
+msgid "Select enrolled keyfile path..."
+msgstr "Select enrolled keyfile path..."
+
 msgid "Select or enter vault folder path..."
 msgstr "Select or enter vault folder path..."
+
+msgid "Session & Privacy Protection"
+msgstr "Session & Privacy Protection"
+
+msgid "Set as Album Cover"
+msgstr "Set as Album Cover"
+
+msgid "Set cover failed: {}"
+msgstr "Set cover failed: {}"
 
 msgid "Settings"
 msgstr "Settings"
 
 msgid "Settings Center"
 msgstr "Settings Center"
+
+msgid "Shred & Delete"
+msgstr "Shred & Delete"
 
 msgid "Skip duplicate files (BLAKE3)"
 msgstr "Skip duplicate files (BLAKE3)"
@@ -502,11 +958,11 @@ msgstr "Skipped: {}"
 msgid "Sky Blue"
 msgstr "Sky Blue"
 
+msgid "Slideshow"
+msgstr "Slideshow"
+
 msgid "Star"
 msgstr "Star"
-
-msgid "Starred"
-msgstr "Starred"
 
 msgid "Starred {} selected file(s)"
 msgstr "Starred {} selected file(s)"
@@ -514,11 +970,17 @@ msgstr "Starred {} selected file(s)"
 msgid "Start Import"
 msgstr "Start Import"
 
+msgid "Stop ({}s)"
+msgstr "Stop ({}s)"
+
 msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
 msgstr "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
 
 msgid "Streaming encrypted video..."
 msgstr "Streaming encrypted video..."
+
+msgid "Subtitle load failed: {}"
+msgstr "Subtitle load failed: {}"
 
 msgid "Sync"
 msgstr "Sync"
@@ -541,6 +1003,15 @@ msgstr "TAGS"
 msgid "Theme & Language"
 msgstr "Theme & Language"
 
+msgid "This PDF uses compressed/scanned streams. Click Export to save a verified copy, or install poppler (pdftoppm) for in-memory page rendering."
+msgstr "This PDF uses compressed/scanned streams. Click Export to save a verified copy, or install poppler (pdftoppm) for in-memory page rendering."
+
+msgid "Trash"
+msgstr "Trash"
+
+msgid "Trash ({} item(s)) — files here keep encrypted chunks until permanently deleted."
+msgstr "Trash ({} item(s)) — files here keep encrypted chunks until permanently deleted."
+
 msgid "UI Language"
 msgstr "UI Language"
 
@@ -553,6 +1024,9 @@ msgstr "Unlock Vault"
 msgid "Unlock failed: {}"
 msgstr "Unlock failed: {}"
 
+msgid "Unlock with Keyfile"
+msgstr "Unlock with Keyfile"
+
 msgid "Unlock with Recovery Key"
 msgstr "Unlock with Recovery Key"
 
@@ -562,11 +1036,23 @@ msgstr "Unlock with Windows Hello"
 msgid "Unlocked via recovery key"
 msgstr "Unlocked via recovery key"
 
+msgid "Unsupported remote backend mode."
+msgstr "Unsupported remote backend mode."
+
 msgid "Unsupported sync backend mode."
 msgstr "Unsupported sync backend mode."
 
 msgid "Update Master Password"
 msgstr "Update Master Password"
+
+msgid "Update album failed: {}"
+msgstr "Update album failed: {}"
+
+msgid "Updated album '{}'"
+msgstr "Updated album '{}'"
+
+msgid "Updated cover for album '{}'"
+msgstr "Updated cover for album '{}'"
 
 msgid "Updating password..."
 msgstr "Updating password..."
@@ -583,14 +1069,17 @@ msgstr "Vault Cryptography"
 msgid "Vault Directory"
 msgstr "Vault Directory"
 
-msgid "Vault ID: {}"
-msgstr "Vault ID: {}"
+msgid "Vault contents are hidden to protect against shoulder surfing and screen capture."
+msgstr "Vault contents are hidden to protect against shoulder surfing and screen capture."
 
 msgid "Vault locked — keys zeroized from memory"
 msgstr "Vault locked — keys zeroized from memory"
 
 msgid "Vault unlocked (zero-knowledge session active)"
 msgstr "Vault unlocked (zero-knowledge session active)"
+
+msgid "Vault unlocked via Keyfile"
+msgstr "Vault unlocked via Keyfile"
 
 msgid "Vault unlocked via Windows Hello"
 msgstr "Vault unlocked via Windows Hello"
@@ -613,6 +1102,9 @@ msgstr "Verifying all encrypted chunks & BLAKE3 digests..."
 msgid "Video"
 msgstr "Video"
 
+msgid "Video decode stream failed"
+msgstr "Video decode stream failed"
+
 msgid "Video playback error: {}"
 msgstr "Video playback error: {}"
 
@@ -624,6 +1116,18 @@ msgstr "Violet"
 
 msgid "Virtual Album Assignment"
 msgstr "Virtual Album Assignment"
+
+msgid "Warning: Committed source files will be overwritten with zeros and permanently removed. Skipped duplicates are kept."
+msgstr "Warning: Committed source files will be overwritten with zeros and permanently removed. Skipped duplicates are kept."
+
+msgid "Warning: Committed source files will be removed from disk after encryption. Skipped duplicates are kept."
+msgstr "Warning: Committed source files will be removed from disk after encryption. Skipped duplicates are kept."
+
+msgid "WebDAV Password"
+msgstr "WebDAV Password"
+
+msgid "WebDAV Username"
+msgstr "WebDAV Username"
 
 msgid "WebDAV endpoint URL"
 msgstr "WebDAV endpoint URL"
@@ -654,6 +1158,9 @@ msgstr "Write this key down and store it offline. It is shown only once and allo
 
 msgid "Zero-Knowledge Encrypted Safe"
 msgstr "Zero-Knowledge Encrypted Safe"
+
+msgid "Zero-disk-plaintext encrypted audio stream"
+msgstr "Zero-disk-plaintext encrypted audio stream"
 
 msgid "Zero-knowledge local encryption (XChaCha20-Poly1305)"
 msgstr "Zero-knowledge local encryption (XChaCha20-Poly1305)"

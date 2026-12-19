@@ -13,6 +13,10 @@ use crate::{
     audio_player::AudioPlaybackHandle,
     image_pipe::{RgbaImageBuf, fit_dimensions},
     range_server::EncryptedRangeServer,
+    subtitles::{
+        SubtitleCue, SubtitleTrackInfo, extract_subtitle_cues_from_url,
+        probe_subtitle_tracks_from_url,
+    },
 };
 
 /// Returns true if `mime` is a supported video container/codec family.
@@ -33,11 +37,12 @@ pub struct VideoProbe {
     pub has_audio: bool,
 }
 
-/// Configuration controlling decoded playback frame size and cadence.
+/// Configuration controlling decoded playback frame size, cadence, and speed.
 #[derive(Debug, Clone, Copy)]
 pub struct VideoStreamConfig {
     pub max_edge: u32,
     pub max_fps: f64,
+    pub playback_speed: f64,
 }
 
 impl Default for VideoStreamConfig {
@@ -45,6 +50,7 @@ impl Default for VideoStreamConfig {
         Self {
             max_edge: 1280,
             max_fps: 30.0,
+            playback_speed: 1.0,
         }
     }
 }
@@ -87,10 +93,30 @@ impl EncryptedVideoSession {
         start_ms: u64,
         gain: Arc<AudioGainState>,
     ) -> Option<AudioPlaybackHandle> {
+        self.spawn_audio_from_with_speed(start_ms, 1.0, gain)
+    }
+
+    /// Start audio accompaniment at `speed` (0.5x–2.0x) synchronized to `start_ms`.
+    pub fn spawn_audio_from_with_speed(
+        &self,
+        start_ms: u64,
+        speed: f64,
+        gain: Arc<AudioGainState>,
+    ) -> Option<AudioPlaybackHandle> {
         if !self.probe.has_audio {
             return None;
         }
-        AudioPlaybackHandle::start(&self.server.url(), start_ms, gain).ok()
+        AudioPlaybackHandle::start_with_speed(&self.server.url(), start_ms, speed, gain).ok()
+    }
+
+    /// Discover embedded subtitle tracks in this encrypted video container.
+    pub fn subtitle_tracks(&self) -> Vec<SubtitleTrackInfo> {
+        probe_subtitle_tracks_from_url(&self.server.url())
+    }
+
+    /// Extract timed text subtitle cues for `track_index` purely in RAM.
+    pub fn load_subtitle_cues(&self, track_index: usize) -> Result<Vec<SubtitleCue>, MediaError> {
+        extract_subtitle_cues_from_url(&self.server.url(), track_index)
     }
 
     /// Start streaming decoded RGBA frames starting from `start_ms` (instant random seek).
@@ -104,14 +130,23 @@ impl EncryptedVideoSession {
         let out_w = (raw_w / 2 * 2).max(2);
         let out_h = (raw_h / 2 * 2).max(2);
         let fps = self.probe.fps.clamp(1.0, cfg.max_fps);
+        let speed = cfg.playback_speed.clamp(0.5, 2.0);
         let start_secs = (start_ms as f64) / 1000.0;
 
-        let vf = format!("scale={out_w}:{out_h}:flags=fast_bilinear,fps={fps:.3}");
+        let vf = if (speed - 1.0).abs() > 0.01 {
+            format!("setpts=PTS/{speed:.4},scale={out_w}:{out_h}:flags=fast_bilinear,fps={fps:.3}")
+        } else {
+            format!("scale={out_w}:{out_h}:flags=fast_bilinear,fps={fps:.3}")
+        };
         let mut cmd = Command::new("ffmpeg");
         cmd.args([
             "-hide_banner",
             "-loglevel",
             "error",
+            "-hwaccel",
+            "auto",
+            "-multiple_requests",
+            "1",
             "-ss",
             &format!("{start_secs:.3}"),
             "-i",
@@ -145,6 +180,7 @@ impl EncryptedVideoSession {
             width: out_w,
             height: out_h,
             fps,
+            speed,
             start_ms,
             frame_index: 0,
         })
@@ -158,6 +194,7 @@ pub struct VideoFrameReader {
     width: u32,
     height: u32,
     fps: f64,
+    speed: f64,
     start_ms: u64,
     frame_index: u64,
 }
@@ -167,14 +204,30 @@ impl VideoFrameReader {
         self.fps
     }
 
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Read the next decoded RGBA frame directly into caller-provided `dst` (`width * height * 4` bytes),
+    /// returning its presentation timestamp in milliseconds. Avoids intermediate frame allocations.
+    pub fn read_frame_into(&mut self, dst: &mut [u8]) -> Option<u64> {
+        let byte_len = (self.width as usize) * (self.height as usize) * 4;
+        if dst.len() != byte_len {
+            return None;
+        }
+        if self.stdout.read_exact(dst).is_err() {
+            return None;
+        }
+        let pts_ms = self.start_ms
+            + ((self.frame_index as f64) * 1000.0 * self.speed / self.fps).round() as u64;
+        self.frame_index += 1;
+        Some(pts_ms)
+    }
+
     pub fn next_frame(&mut self) -> Option<VideoFrame> {
         let byte_len = (self.width as usize) * (self.height as usize) * 4;
         let mut pixels = vec![0u8; byte_len];
-        if self.stdout.read_exact(&mut pixels).is_err() {
-            return None;
-        }
-        let pts_ms = self.start_ms + ((self.frame_index as f64) * 1000.0 / self.fps).round() as u64;
-        self.frame_index += 1;
+        let pts_ms = self.read_frame_into(&mut pixels)?;
         Some(VideoFrame {
             pts_ms,
             rgba: RgbaImageBuf {
@@ -239,9 +292,11 @@ struct FfprobeFormat {
 
 fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
     let mut cmd = Command::new("ffprobe");
+    cmd.args(["-v", "error"]);
+    if input.starts_with("http://") {
+        cmd.args(["-multiple_requests", "1"]);
+    }
     cmd.args([
-        "-v",
-        "error",
         "-show_entries",
         "stream=codec_type,width,height,r_frame_rate,duration:format=duration",
         "-of",

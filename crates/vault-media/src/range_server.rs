@@ -1,26 +1,142 @@
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::collections::VecDeque;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use uuid::Uuid;
-use vault_crypto::random_bytes_32;
-use vault_store::{Vault, encode_hex};
+use vault_crypto::{FileChunkCipher, VaultKeys, random_bytes_32};
+use vault_store::{ChunkStore, FileRecord, Vault, encode_hex};
 use zeroize::Zeroizing;
 
 use crate::MediaError;
 
-const STREAM_BUF_SIZE: usize = 64 * 1024;
 const MAX_HTTP_LINE_BYTES: usize = 8 * 1024;
 const MAX_HTTP_HEADERS: usize = 64;
+const SHARED_CHUNK_CACHE_CAP: usize = 16; // 16 * 256 KiB = 4 MiB shared across connections
+const KEEP_ALIVE_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Ephemeral loopback-only HTTP/1.1 Range server backed directly by `Vault::open_stream`.
+type SharedPlainChunk = Arc<Zeroizing<Vec<u8>>>;
+
+struct SharedRangeSource {
+    cipher: FileChunkCipher,
+    chunks: ChunkStore,
+    keys: VaultKeys,
+    chunk_ids: Vec<[u8; 32]>,
+    chunk_count: u64,
+    plain_size: u64,
+    mime_type: String,
+    expected_path: String,
+    cache: Mutex<VecDeque<(u64, SharedPlainChunk)>>,
+}
+
+impl SharedRangeSource {
+    fn new(vault: &Vault, rec: &FileRecord, expected_path: String) -> Result<Self, MediaError> {
+        let ctx = rec.crypto_context(vault.vault_id());
+        let chunk_count = ctx
+            .chunk_count()
+            .map_err(|e| MediaError::Video(e.to_string()))?;
+        Ok(Self {
+            cipher: FileChunkCipher::new(ctx),
+            chunks: vault.chunk_store().clone(),
+            keys: vault.keys().clone(),
+            chunk_ids: rec.chunks.clone(),
+            chunk_count,
+            plain_size: rec.plain_size,
+            mime_type: rec.mime_type.clone(),
+            expected_path,
+            cache: Mutex::new(VecDeque::with_capacity(SHARED_CHUNK_CACHE_CAP)),
+        })
+    }
+
+    fn get_or_decrypt_chunk(&self, chunk_index: u64) -> io::Result<SharedPlainChunk> {
+        if let Ok(mut guard) = self.cache.lock()
+            && let Some(pos) = guard.iter().position(|(idx, _)| *idx == chunk_index)
+        {
+            if pos + 1 != guard.len()
+                && let Some(entry) = guard.remove(pos)
+            {
+                guard.push_back(entry);
+            }
+            return Ok(Arc::clone(&guard.back().expect("cache non-empty").1));
+        }
+
+        let expected_id = self.chunk_ids.get(chunk_index as usize).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "chunk index out of range")
+        })?;
+        let ciphertext = self
+            .chunks
+            .get_chunk(expected_id)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if &self.keys.compute_chunk_id(&ciphertext) != expected_id {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "chunk hash mismatch",
+            ));
+        }
+        let is_final = chunk_index + 1 == self.chunk_count;
+        let plain = self
+            .cipher
+            .decrypt_in_place(chunk_index, is_final, ciphertext)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let expected_len = self
+            .cipher
+            .context()
+            .expected_chunk_plain_len(chunk_index)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if plain.len() != expected_len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "decrypted chunk length mismatch",
+            ));
+        }
+
+        let arc_plain = Arc::new(plain);
+        if let Ok(mut guard) = self.cache.lock()
+            && !guard.iter().any(|(idx, _)| *idx == chunk_index)
+        {
+            if guard.len() >= SHARED_CHUNK_CACHE_CAP {
+                guard.pop_front();
+            }
+            guard.push_back((chunk_index, Arc::clone(&arc_plain)));
+        }
+        Ok(arc_plain)
+    }
+
+    fn write_range(
+        &self,
+        socket: &mut TcpStream,
+        start: u64,
+        mut remaining: u64,
+    ) -> io::Result<()> {
+        let chunk_size = self.cipher.context().chunk_size as u64;
+        let mut pos = start;
+        while remaining > 0 && pos < self.plain_size {
+            let chunk_index = pos / chunk_size;
+            let offset_in_chunk = (pos % chunk_size) as usize;
+            let chunk = self.get_or_decrypt_chunk(chunk_index)?;
+            let available = &chunk[offset_in_chunk..];
+            let to_write = (remaining as usize).min(available.len());
+            if to_write == 0 {
+                break;
+            }
+            socket.write_all(&available[..to_write])?;
+            pos += to_write as u64;
+            remaining -= to_write as u64;
+        }
+        Ok(())
+    }
+}
+
+/// Ephemeral loopback-only HTTP/1.1 Range server backed directly by in-memory chunk decryption.
 ///
 /// Serves decrypted byte ranges strictly over `127.0.0.1:<ephemeral_port>` behind a
-/// per-session 256-bit random path token. Zero plaintext is ever written to disk.
+/// per-session 256-bit random path token, sharing a bounded zeroizing chunk LRU cache across
+/// connections with optional HTTP/1.1 Keep-Alive. Zero plaintext is ever written to disk.
 pub struct EncryptedRangeServer {
     addr: SocketAddr,
     expected_path: String,
@@ -33,29 +149,26 @@ impl EncryptedRangeServer {
         let rec = vault
             .get_file(file_id)?
             .ok_or_else(|| MediaError::Video(format!("file not found: {file_id}")))?;
-        let mime_type = rec.mime_type.clone();
-        let plain_size = rec.plain_size;
 
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         let token = encode_hex(&random_bytes_32());
         let expected_path = format!("/{token}/stream");
         let shutdown = Arc::new(AtomicBool::new(false));
+        let source = Arc::new(SharedRangeSource::new(&vault, &rec, expected_path.clone())?);
 
         let srv_shutdown = Arc::clone(&shutdown);
-        let srv_path = expected_path.clone();
-
         let handle = thread::spawn(move || {
             for incoming in listener.incoming() {
                 if srv_shutdown.load(Ordering::SeqCst) {
                     break;
                 }
                 let Ok(stream) = incoming else { continue };
-                let v = Arc::clone(&vault);
-                let p = srv_path.clone();
-                let m = mime_type.clone();
+                let _ = stream.set_nodelay(true);
+                let src = Arc::clone(&source);
+                let stop = Arc::clone(&srv_shutdown);
                 thread::spawn(move || {
-                    let _ = handle_connection(stream, &v, file_id, plain_size, &p, &m);
+                    let _ = handle_connection(stream, &src, &stop);
                 });
             }
         });
@@ -89,34 +202,69 @@ impl Drop for EncryptedRangeServer {
 
 fn handle_connection(
     mut socket: TcpStream,
-    vault: &Vault,
-    file_id: Uuid,
-    plain_size: u64,
-    expected_path: &str,
-    mime_type: &str,
-) -> std::io::Result<()> {
-    let (method, path, range_header) = read_http_request(&socket)?;
+    source: &SharedRangeSource,
+    shutdown: &AtomicBool,
+) -> io::Result<()> {
+    let reader_sock = socket.try_clone()?;
+    let mut reader = BufReader::new(reader_sock);
 
-    if !constant_time_eq(path.as_bytes(), expected_path.as_bytes()) {
+    while !shutdown.load(Ordering::Relaxed) {
+        if !handle_single_request(&mut reader, &mut socket, source)? {
+            break;
+        }
+        let _ = reader
+            .get_ref()
+            .set_read_timeout(Some(KEEP_ALIVE_READ_TIMEOUT));
+    }
+    Ok(())
+}
+
+/// Handle one HTTP/1.1 request on `socket`. Returns `Ok(true)` if the connection should stay open.
+fn handle_single_request<R: BufRead>(
+    reader: &mut R,
+    socket: &mut TcpStream,
+    source: &SharedRangeSource,
+) -> io::Result<bool> {
+    let (method, path, range_header, keep_alive) = parse_http_request_full(reader)?;
+    if method.is_empty() {
+        return Ok(false);
+    }
+
+    if !constant_time_eq(path.as_bytes(), source.expected_path.as_bytes()) {
         socket.write_all(
             b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         )?;
-        return Ok(());
+        return Ok(false);
     }
 
     if method != "GET" && method != "HEAD" {
         socket.write_all(
             b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         )?;
-        return Ok(());
+        return Ok(false);
     }
 
-    let (status_line, start, end) = match range_header.as_deref() {
+    serve_validated_request(socket, source, &method, range_header.as_deref(), keep_alive)?;
+    Ok(keep_alive)
+}
+
+fn serve_validated_request(
+    socket: &mut TcpStream,
+    source: &SharedRangeSource,
+    method: &str,
+    range_header: Option<&str>,
+    keep_alive: bool,
+) -> io::Result<()> {
+    let conn_hdr = if keep_alive { "keep-alive" } else { "close" };
+    let plain_size = source.plain_size;
+    let mime_type = &source.mime_type;
+
+    let (status_line, start, end) = match range_header {
         Some(hdr) => match parse_byte_range(hdr, plain_size) {
             Some((s, e)) => ("HTTP/1.1 206 Partial Content", s, e),
             None => {
                 let resp = format!(
-                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{plain_size}\r\nConnection: close\r\n\r\n"
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{plain_size}\r\nContent-Length: 0\r\nConnection: {conn_hdr}\r\n\r\n"
                 );
                 socket.write_all(resp.as_bytes())?;
                 return Ok(());
@@ -125,7 +273,7 @@ fn handle_connection(
         None => {
             if plain_size == 0 {
                 let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {mime_type}\r\nContent-Length: 0\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+                    "HTTP/1.1 200 OK\r\nContent-Type: {mime_type}\r\nContent-Length: 0\r\nAccept-Ranges: bytes\r\nConnection: {conn_hdr}\r\n\r\n"
                 );
                 socket.write_all(resp.as_bytes())?;
                 return Ok(());
@@ -136,7 +284,7 @@ fn handle_connection(
 
     let content_len = end - start + 1;
     let mut header = format!(
-        "{status_line}\r\nContent-Type: {mime_type}\r\nAccept-Ranges: bytes\r\nContent-Length: {content_len}\r\nConnection: close\r\n"
+        "{status_line}\r\nContent-Type: {mime_type}\r\nAccept-Ranges: bytes\r\nContent-Length: {content_len}\r\nConnection: {conn_hdr}\r\n"
     );
     if range_header.is_some() {
         header.push_str(&format!(
@@ -146,19 +294,13 @@ fn handle_connection(
     header.push_str("\r\n");
     socket.write_all(header.as_bytes())?;
 
-    if method == "HEAD" {
-        return Ok(());
+    if method != "HEAD" {
+        source.write_range(socket, start, content_len)?;
     }
-
-    stream_encrypted_range(&mut socket, vault, file_id, start, content_len)
+    Ok(())
 }
 
-fn read_http_request(socket: &TcpStream) -> std::io::Result<(String, String, Option<String>)> {
-    let mut reader = BufReader::new(socket);
-    parse_http_request(&mut reader)
-}
-
-fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> std::io::Result<Option<String>> {
+fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> io::Result<Option<String>> {
     let mut raw = Vec::new();
     let n = reader
         .by_ref()
@@ -168,22 +310,29 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> std::io::Resul
         return Ok(None);
     }
     if raw.len() > limit {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
             "HTTP header line exceeds limit",
         ));
     }
     let line = String::from_utf8(raw)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 HTTP line"))?;
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 HTTP line"))?;
     Ok(Some(line))
 }
 
 /// Parse a minimal HTTP/1.1 request line and optional `Range` header with strict bounds.
 pub fn parse_http_request<R: BufRead>(
     reader: &mut R,
-) -> std::io::Result<(String, String, Option<String>)> {
+) -> io::Result<(String, String, Option<String>)> {
+    let (method, path, range, _) = parse_http_request_full(reader)?;
+    Ok((method, path, range))
+}
+
+fn parse_http_request_full<R: BufRead>(
+    reader: &mut R,
+) -> io::Result<(String, String, Option<String>, bool)> {
     let Some(request_line) = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)? else {
-        return Ok((String::new(), String::new(), None));
+        return Ok((String::new(), String::new(), None, false));
     };
 
     let mut parts = request_line.split_whitespace();
@@ -191,6 +340,7 @@ pub fn parse_http_request<R: BufRead>(
     let path = parts.next().unwrap_or_default().to_string();
 
     let mut range_header = None;
+    let mut keep_alive = false;
     for _ in 0..MAX_HTTP_HEADERS {
         let Some(line) = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)? else {
             break;
@@ -198,38 +348,19 @@ pub fn parse_http_request<R: BufRead>(
         if line == "\r\n" || line == "\n" {
             break;
         }
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim().eq_ignore_ascii_case("range")
-        {
-            range_header = Some(v.trim().to_string());
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("range") {
+                range_header = Some(val.to_string());
+            } else if key.eq_ignore_ascii_case("connection")
+                && val.eq_ignore_ascii_case("keep-alive")
+            {
+                keep_alive = true;
+            }
         }
     }
-    Ok((method, path, range_header))
-}
-
-fn stream_encrypted_range(
-    socket: &mut TcpStream,
-    vault: &Vault,
-    file_id: Uuid,
-    start: u64,
-    mut remaining: u64,
-) -> std::io::Result<()> {
-    let mut enc_stream = vault
-        .open_stream(file_id)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    enc_stream.seek(SeekFrom::Start(start))?;
-
-    let mut buf = Zeroizing::new(vec![0u8; STREAM_BUF_SIZE]);
-    while remaining > 0 {
-        let to_read = (remaining as usize).min(buf.len());
-        let n = enc_stream.read(&mut buf[..to_read])?;
-        if n == 0 {
-            break;
-        }
-        socket.write_all(&buf[..n])?;
-        remaining -= n as u64;
-    }
-    Ok(())
+    Ok((method, path, range_header, keep_alive))
 }
 
 /// Parse an HTTP `Range: bytes=...` header value against a resource of `total` bytes.

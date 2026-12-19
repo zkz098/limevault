@@ -41,7 +41,7 @@ impl Vault {
 
     /// Serialized `vault.header` bytes for uploading to a freshly initialized remote.
     pub fn header_bytes(&self) -> Result<Vec<u8>, StoreError> {
-        Ok(self.header.to_bytes()?)
+        Ok(self.current_header()?.to_bytes()?)
     }
 
     /// Access active unlocked key set (used by `vault-sync` for `MetaLogKey` & `ChunkIdKey`).

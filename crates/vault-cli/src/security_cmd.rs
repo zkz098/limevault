@@ -1,0 +1,251 @@
+use std::fs;
+use std::path::PathBuf;
+
+use clap::Subcommand;
+use uuid::Uuid;
+use vault_crypto::{ExtraSlotKind, generate_keyfile_bytes};
+use vault_store::{Vault, encode_hex};
+
+#[derive(Debug, Subcommand)]
+pub enum TrashAction {
+    /// Move a file to Trash (soft-delete)
+    Put {
+        vault_dir: PathBuf,
+        file_id: Uuid,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Restore a file from Trash back to the active library
+    Restore {
+        vault_dir: PathBuf,
+        file_id: Uuid,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// List files currently in Trash
+    Ls {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Permanently delete all files in Trash and GC chunks
+    Empty {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum KeyfileAction {
+    /// Generate a new 64-byte random keyfile and enroll it into vault.header (v2)
+    Generate {
+        vault_dir: PathBuf,
+        output_path: PathBuf,
+        #[arg(long, default_value = "Keyfile")]
+        label: String,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Enroll an existing file on disk as a keyfile unlock slot
+    Add {
+        vault_dir: PathBuf,
+        keyfile_path: PathBuf,
+        #[arg(long, default_value = "Keyfile")]
+        label: String,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// List all enrolled v2 extra key slots
+    Ls {
+        vault_dir: PathBuf,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Revoke an extra key slot by its hex slot ID
+    Rm {
+        vault_dir: PathBuf,
+        slot_id_hex: String,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+}
+
+pub fn run_trash(action: TrashAction) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        TrashAction::Put {
+            vault_dir,
+            file_id,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            if vault.trash_file(file_id)? {
+                println!("Moved {file_id} to Trash");
+            } else {
+                println!("File not found or already in Trash: {file_id}");
+            }
+        }
+        TrashAction::Restore {
+            vault_dir,
+            file_id,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            if vault.restore_file(file_id)? {
+                println!("Restored {file_id} from Trash");
+            } else {
+                println!("File not in Trash: {file_id}");
+            }
+        }
+        TrashAction::Ls {
+            vault_dir,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            let items = vault.list_trashed_files()?;
+            println!("Trash items: {}", items.len());
+            for (rec, ts) in items {
+                println!("  {}  trashed_at={}  {}", rec.uuid(), ts, rec.virtual_path);
+            }
+        }
+        TrashAction::Empty {
+            vault_dir,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            let removed = vault.empty_trash()?;
+            println!("Permanently deleted {removed} file(s) from Trash");
+        }
+    }
+    Ok(())
+}
+
+pub fn run_keyfile(action: KeyfileAction) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        KeyfileAction::Generate {
+            vault_dir,
+            output_path,
+            label,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            let bytes = generate_keyfile_bytes();
+            fs::write(&output_path, bytes)?;
+            let slot_id = vault.add_keyfile_slot(label, &bytes)?;
+            println!(
+                "Generated keyfile at {} and enrolled slot {} (header v{})",
+                output_path.display(),
+                encode_hex(&slot_id),
+                vault.header_version()
+            );
+        }
+        KeyfileAction::Add {
+            vault_dir,
+            keyfile_path,
+            label,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            let bytes = fs::read(&keyfile_path)?;
+            let slot_id = vault.add_keyfile_slot(label, &bytes)?;
+            println!(
+                "Enrolled keyfile {} as slot {} (header v{})",
+                keyfile_path.display(),
+                encode_hex(&slot_id),
+                vault.header_version()
+            );
+        }
+        KeyfileAction::Ls {
+            vault_dir,
+            password,
+        } => {
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            let slots = vault.list_extra_slots();
+            println!(
+                "Header v{} | extra slots: {}",
+                vault.header_version(),
+                slots.len()
+            );
+            for slot in slots {
+                let kind = match slot.kind {
+                    ExtraSlotKind::Keyfile { .. } => "keyfile",
+                    ExtraSlotKind::Password { .. } => "password",
+                };
+                println!(
+                    "  {}  [{kind:<8}]  {}",
+                    encode_hex(&slot.slot_id),
+                    slot.label
+                );
+            }
+        }
+        KeyfileAction::Rm {
+            vault_dir,
+            slot_id_hex,
+            password,
+        } => {
+            let slot_id = parse_hex_16(&slot_id_hex)?;
+            let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+            if vault.remove_extra_slot(&slot_id)? {
+                println!("Removed key slot {slot_id_hex}");
+            } else {
+                println!("Key slot not found: {slot_id_hex}");
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn run_rotate_recovery(
+    vault_dir: &PathBuf,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    let new_key = vault.rotate_recovery_key_verified(password.as_bytes())?;
+    println!("Rotated recovery key (previous recovery key is now invalid):");
+    println!("  {}", new_key.to_display_string());
+    Ok(())
+}
+
+pub fn run_rename(
+    vault_dir: &PathBuf,
+    file_id: Uuid,
+    new_name: &str,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    match vault.rename_file(file_id, new_name)? {
+        Some(rec) => println!("Renamed {file_id} -> {}", rec.virtual_path),
+        None => println!("File not found: {file_id}"),
+    }
+    Ok(())
+}
+
+pub fn run_note(
+    vault_dir: &PathBuf,
+    file_id: Uuid,
+    note: Option<&str>,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    if let Some(text) = note {
+        let ann = vault.set_note(file_id, text)?;
+        println!("Updated note for {file_id}: {:?}", ann.note);
+    } else {
+        let ann = vault.get_annotation(file_id)?;
+        println!("{}", ann.note);
+    }
+    Ok(())
+}
+
+fn parse_hex_16(hex: &str) -> Result<[u8; 16], Box<dyn std::error::Error>> {
+    let trimmed = hex.trim();
+    if trimmed.len() != 32 {
+        return Err("slot ID must be 32 hex characters".into());
+    }
+    let mut out = [0u8; 16];
+    for (i, chunk) in trimmed.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        let s = std::str::from_utf8(chunk)?;
+        out[i] = u8::from_str_radix(s, 16)?;
+    }
+    Ok(out)
+}

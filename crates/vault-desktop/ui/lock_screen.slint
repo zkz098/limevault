@@ -6,9 +6,11 @@ import {
     SecondaryButton,
 } from "controls.slint";
 import { RecentVaultEntry } from "types.slint";
+import { SecurityState } from "security_state.slint";
+import { VaultExtras } from "vault_extras.slint";
 
 export component LockScreen inherits Rectangle {
-    in-out property <int> auth-mode: 0; // 0 = Unlock, 1 = Create, 2 = Recover
+    in-out property <int> auth-mode: 0; // 0 = Unlock, 1 = Create, 2 = Recover, 3 = Keyfile
     in-out property <string> vault-path: "";
     in-out property <string> password-input: "";
     in-out property <string> confirm-password-input: "";
@@ -32,13 +34,22 @@ export component LockScreen inherits Rectangle {
     height: 100%;
     background: Theme.bg_canvas;
 
-    // Top-right Settings entry
+    // Top-right Clone Remote & Settings entries
     HorizontalLayout {
         x: parent.width - self.preferred-width - 24px;
         y: 20px;
         width: self.preferred-width;
         height: 36px;
+        spacing: 10px;
 
+        SecondaryButton {
+            icon: @image-url("assets/icons/cloud.svg");
+            text: @tr("Clone Remote");
+            clicked => {
+                VaultExtras.clone-error = "";
+                VaultExtras.clone-modal-open = true;
+            }
+        }
         SecondaryButton {
             icon: @image-url("assets/icons/settings.svg");
             text: @tr("Settings");
@@ -94,6 +105,7 @@ export component LockScreen inherits Rectangle {
                 FilterPill { label: @tr("Unlock"); active: root.auth-mode == 0; clicked => { root.auth-mode = 0; root.auth-error = ""; } }
                 FilterPill { label: @tr("Create New"); active: root.auth-mode == 1; clicked => { root.auth-mode = 1; root.auth-error = ""; } }
                 FilterPill { label: @tr("Recovery Key"); active: root.auth-mode == 2; clicked => { root.auth-mode = 2; root.auth-error = ""; } }
+                FilterPill { label: @tr("Keyfile"); active: root.auth-mode == 3; clicked => { root.auth-mode = 3; root.auth-error = ""; } }
             }
 
             VerticalLayout {
@@ -154,6 +166,26 @@ export component LockScreen inherits Rectangle {
                 }
             }
 
+            if root.auth-mode == 3 : VerticalLayout {
+                spacing: 6px;
+                Text { text: @tr("Enrolled Keyfile (Header v2)"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    CustomTextInput {
+                        text <=> SecurityState.unlock-keyfile-path;
+                        placeholder: @tr("Select enrolled keyfile path...");
+                        enabled: !root.auth-busy;
+                        accepted => { SecurityState.submit-keyfile-unlock(); }
+                    }
+                    SecondaryButton {
+                        icon: @image-url("assets/icons/file.svg");
+                        text: @tr("Browse");
+                        enabled: !root.auth-busy;
+                        clicked => { SecurityState.browse-unlock-keyfile(); }
+                    }
+                }
+            }
+
             if root.auth-error != "" : Rectangle {
                 background: Theme.status_danger_surface;
                 border-radius: 6px;
@@ -171,12 +203,15 @@ export component LockScreen inherits Rectangle {
                     ? @tr("Deriving key (Argon2id)...")
                     : (root.auth-mode == 0
                         ? @tr("Unlock Vault")
-                        : (root.auth-mode == 1 ? @tr("Create Encrypted Vault") : @tr("Unlock with Recovery Key")));
+                        : (root.auth-mode == 1
+                            ? @tr("Create Encrypted Vault")
+                            : (root.auth-mode == 2 ? @tr("Unlock with Recovery Key") : @tr("Unlock with Keyfile"))));
                 enabled: !root.auth-busy;
                 clicked => {
                     if (root.auth-mode == 0) { root.submit-unlock(); }
                     else if (root.auth-mode == 1) { root.submit-create(); }
-                    else { root.submit-recover(); }
+                    else if (root.auth-mode == 2) { root.submit-recover(); }
+                    else { SecurityState.submit-keyfile-unlock(); }
                 }
             }
 
@@ -187,6 +222,13 @@ export component LockScreen inherits Rectangle {
                 active: true;
                 enabled: !root.auth-busy;
                 clicked => { root.submit-windows-hello(); }
+            }
+
+            if root.auth-mode == 0 && SecurityState.keyfile-ready-for-path : SecondaryButton {
+                icon: @image-url("assets/icons/file.svg");
+                text: @tr("Keyfile Available — Switch to Keyfile Unlock");
+                enabled: !root.auth-busy;
+                clicked => { root.auth-mode = 3; root.auth-error = ""; }
             }
 
             // Recently Opened Vaults list

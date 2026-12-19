@@ -9,6 +9,7 @@ import {
     ToggleSwitch,
 } from "controls.slint";
 import { AlbumEntry, ImportSourceEntry } from "types.slint";
+import { PostImportCleanupSection } from "vault_extras.slint";
 
 export global ImportState {
     in-out property <bool> open: false;
@@ -19,6 +20,7 @@ export global ImportState {
     in-out property <bool> recursive: true;
     in-out property <bool> media-only: false;
     in-out property <bool> skip-duplicates: true;
+    in-out property <int> post-import-mode: 0; // 0 = Keep, 1 = Delete, 2 = Shred & Delete
     in-out property <int> album-mode: 0; // 0 = None, 1 = Target Album, 2 = By Folder Name
     in-out property <string> selected-album-id: "";
     in-out property <string> new-album-name: "";
@@ -376,6 +378,11 @@ export component ImportModal inherits Rectangle {
                             checked: ImportState.skip-duplicates;
                             enabled: !ImportState.running;
                             toggled => { ImportState.skip-duplicates = !ImportState.skip-duplicates; }
+                        }
+
+                        PostImportCleanupSection {
+                            mode <=> ImportState.post-import-mode;
+                            running: ImportState.running;
                         }
                     }
 

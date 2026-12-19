@@ -142,6 +142,22 @@ impl FileRecord {
         self.mime_type.starts_with("video/")
     }
 
+    pub fn is_audio(&self) -> bool {
+        self.mime_type.starts_with("audio/")
+    }
+
+    pub fn is_pdf(&self) -> bool {
+        self.mime_type == "application/pdf"
+    }
+
+    pub fn is_text(&self) -> bool {
+        self.mime_type.starts_with("text/")
+            || matches!(
+                self.mime_type.as_str(),
+                "application/json" | "application/toml" | "application/xml"
+            )
+    }
+
     pub fn crypto_context(&self, vault_id: [u8; 16]) -> FileCryptoContext {
         FileCryptoContext {
             vault_id,

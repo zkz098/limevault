@@ -248,4 +248,70 @@ mod tests {
             assert!(members.contains(&p3.uuid()));
         }
     }
+
+    #[tokio::test]
+    async fn trash_restore_rename_note_and_album_cover_sync_across_devices() {
+        let tmp = tempdir().unwrap();
+        let remote_cfg = RemoteConfig::Fs {
+            root: tmp.path().join("remote-trash"),
+        };
+
+        let (vault_a, _) = Vault::init(
+            tmp.path().join("dev-a"),
+            b"trash-sync-pw",
+            Argon2Params::fast_for_tests(),
+        )
+        .unwrap();
+        let vault_a = Arc::new(vault_a);
+        let f1 = vault_a
+            .import_reader("/docs/old.txt", "text/plain", &b"secret doc"[..])
+            .unwrap();
+        let alb = vault_a.create_album("Docs", "Initial").unwrap();
+        vault_a.add_file_to_album(alb.uuid(), f1.uuid()).unwrap();
+
+        let eng_a = SyncEngine::from_config(Arc::clone(&vault_a), &remote_cfg).unwrap();
+        eng_a.sync().await.unwrap();
+
+        let (vault_b, _) =
+            clone_from_remote(tmp.path().join("dev-b"), b"trash-sync-pw", &remote_cfg)
+                .await
+                .unwrap();
+        let eng_b = SyncEngine::from_config(Arc::clone(&vault_b), &remote_cfg).unwrap();
+
+        // Device A renames file, adds note, updates album cover/desc; Device B trashes file
+        vault_a.rename_file(f1.uuid(), "renamed.txt").unwrap();
+        vault_a.set_note(f1.uuid(), "Important note").unwrap();
+        vault_a
+            .update_album(alb.uuid(), "Work Docs", "Encrypted archive")
+            .unwrap();
+        vault_a
+            .set_album_cover(alb.uuid(), Some(f1.uuid()))
+            .unwrap();
+        vault_b.trash_file(f1.uuid()).unwrap();
+
+        eng_a.sync().await.unwrap();
+        eng_b.sync().await.unwrap();
+        eng_a.sync().await.unwrap();
+
+        // Both devices converge: file is trashed, renamed, annotated, and album cover/desc synced
+        for v in [&vault_a, &vault_b] {
+            assert!(v.list_files().unwrap().is_empty());
+            assert_eq!(v.trashed_count().unwrap(), 1);
+            let rec = v.get_file(f1.uuid()).unwrap().expect("record preserved");
+            assert_eq!(rec.name, "renamed.txt");
+            assert_eq!(v.get_annotation(f1.uuid()).unwrap().note, "Important note");
+            let a = v.get_album(alb.uuid()).unwrap().unwrap();
+            assert_eq!(a.name, "Work Docs");
+            assert_eq!(a.description, "Encrypted archive");
+            assert_eq!(a.cover_file_id, Some(f1.file_id));
+        }
+
+        // Device A restores file -> Device B sees it active again
+        vault_a.restore_file(f1.uuid()).unwrap();
+        eng_a.sync().await.unwrap();
+        eng_b.sync().await.unwrap();
+        assert_eq!(vault_b.list_files().unwrap().len(), 1);
+        assert_eq!(vault_b.trashed_count().unwrap(), 0);
+        assert!(vault_b.verify_all().unwrap().is_ok());
+    }
 }

@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
-import { CustomTextInput, PrimaryButton } from "controls.slint";
+import { CustomTextInput, PrimaryButton, SecondaryButton } from "controls.slint";
+import { SecurityState } from "security_state.slint";
 
 export component RecoveryKeyModal inherits Rectangle {
     in property <string> recovery-key: "";
@@ -42,8 +43,19 @@ export component RecoveryKeyModal inherits Rectangle {
                 text: root.recovery-key;
                 read-only: true;
             }
+            if SecurityState.clipboard-countdown > 0 : Text {
+                text: @tr("Copied to clipboard — auto-clearing in {}s", SecurityState.clipboard-countdown);
+                color: Theme.accent_primary;
+                font-size: 11px;
+                font-weight: 600;
+            }
             HorizontalLayout {
-                alignment: end;
+                alignment: space-between;
+                spacing: 10px;
+                SecondaryButton {
+                    text: @tr("Copy Key");
+                    clicked => { SecurityState.copy-secret-to-clipboard(root.recovery-key); }
+                }
                 PrimaryButton { text: @tr("I Have Saved It Safely"); clicked => { root.dismiss(); } }
             }
         }

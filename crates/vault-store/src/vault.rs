@@ -1,43 +1,46 @@
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 
 use redb::{Database, ReadableTable, ReadableTableMetadata};
 use uuid::Uuid;
 use vault_crypto::{
-    Argon2Params, DEFAULT_CHUNK_SIZE, EncryptedChunkStream, FileCryptoContext, FileDek,
-    RecoveryKey, VaultHeader, VaultKeys, VaultMasterKey, encrypt_chunk, random_bytes_16,
+    AEAD_TAG_LEN, Argon2Params, DEFAULT_CHUNK_SIZE, FileChunkCipher, FileCryptoContext, FileDek,
+    RecoveryKey, VaultHeader, VaultKeys, VaultMasterKey, random_bytes_16,
 };
 use zeroize::Zeroizing;
 
 use crate::{
-    cas::{CasFileChunkSource, ChunkStore},
+    cas::ChunkStore,
     encrypted_backend::EncryptedPageBackend,
     error::StoreError,
     model::{DerivativeInput, EncryptedAssetRef, FileRecord, ImportOptions, MediaMeta, VaultStats},
     tables::{
-        CHUNK_REFCOUNT_TABLE, FILES_TABLE, TIMELINE_TABLE, cleanup_file_org_tables, init_all_tables,
+        CHUNK_REFCOUNT_TABLE, FILES_TABLE, TIMELINE_TABLE, TRASH_TABLE, cleanup_file_org_in_txn,
+        init_all_tables,
     },
-    util::{guess_mime, normalize_virtual_path, read_chunk_exact, unix_now, write_atomic},
+    util::{guess_mime, normalize_virtual_path, read_chunk_into, unix_now, write_atomic},
 };
 
 pub(crate) const HEADER_FILENAME: &str = "vault.header";
 const INDEX_FILENAME: &str = "index.redb.enc";
 const CHUNKS_DIRNAME: &str = "chunks";
 
-struct EncryptedBlobMeta {
-    dek: FileDek,
-    nonce_prefix: [u8; 16],
-    chunk_size: u32,
-    plain_size: u64,
-    plain_blake3: [u8; 32],
-    chunks: Vec<[u8; 32]>,
+pub(crate) struct EncryptedBlobMeta {
+    pub(crate) dek: FileDek,
+    pub(crate) nonce_prefix: [u8; 16],
+    pub(crate) chunk_size: u32,
+    pub(crate) plain_size: u64,
+    pub(crate) plain_blake3: [u8; 32],
+    pub(crate) chunks: Vec<[u8; 32]>,
 }
 
 /// Unlocked handle to a Private Vault directory.
 pub struct Vault {
     pub(crate) root: PathBuf,
-    pub(crate) header: VaultHeader,
+    pub(crate) vault_id: [u8; 16],
+    pub(crate) header: RwLock<VaultHeader>,
     pub(crate) keys: VaultKeys,
     pub(crate) db: Database,
     pub(crate) chunks: ChunkStore,
@@ -73,10 +76,12 @@ impl Vault {
         let db = open_encrypted_db(root.join(INDEX_FILENAME), keys.local_db_key().clone())?;
         init_all_tables(&db)?;
 
+        let vault_id = header.vault_id;
         Ok((
             Self {
                 root,
-                header,
+                vault_id,
+                header: RwLock::new(header),
                 keys,
                 db,
                 chunks,
@@ -129,9 +134,11 @@ impl Vault {
         let chunks = ChunkStore::new(root.join(CHUNKS_DIRNAME))?;
         let db = open_encrypted_db(root.join(INDEX_FILENAME), keys.local_db_key().clone())?;
         init_all_tables(&db)?;
+        let vault_id = header.vault_id;
         Ok(Self {
             root,
-            header,
+            vault_id,
+            header: RwLock::new(header),
             keys,
             db,
             chunks,
@@ -143,7 +150,7 @@ impl Vault {
     }
 
     pub fn vault_id(&self) -> [u8; 16] {
-        self.header.vault_id
+        self.vault_id
     }
 
     /// Stream plaintext from `reader`, encrypt in fixed-size chunks, store into CAS,
@@ -263,7 +270,7 @@ impl Vault {
         self.commit_batch_entries(&entries)
     }
 
-    fn encrypt_stream_to_cas<R: Read>(
+    pub(crate) fn encrypt_stream_to_cas<R: Read>(
         &self,
         object_id: [u8; 16],
         mut reader: R,
@@ -272,37 +279,42 @@ impl Vault {
         let dek = FileDek::generate();
         let nonce_prefix = random_bytes_16();
         let chunk_size = DEFAULT_CHUNK_SIZE;
+        let max_chunk = chunk_size as usize;
 
-        let ctx = FileCryptoContext {
-            vault_id: self.header.vault_id,
+        let cipher = FileChunkCipher::new(FileCryptoContext {
+            vault_id: self.vault_id,
             file_id: object_id,
             dek: dek.clone(),
             nonce_prefix,
             chunk_size,
             plain_size: 0,
-        };
+        });
 
         let mut plain_hasher = blake3::Hasher::new();
         let mut chunk_ids: Vec<[u8; 32]> = Vec::new();
         let mut total_plain = 0u64;
 
-        let mut current = Zeroizing::new(read_chunk_exact(&mut reader, chunk_size as usize)?);
+        let mut current = Zeroizing::new(Vec::with_capacity(max_chunk));
+        let mut next = Zeroizing::new(Vec::with_capacity(max_chunk));
+        let mut ciphertext = Vec::with_capacity(max_chunk + AEAD_TAG_LEN);
+
+        read_chunk_into(&mut reader, &mut current, max_chunk)?;
         let mut chunk_index = 0u64;
 
         while !current.is_empty() {
-            let next = Zeroizing::new(read_chunk_exact(&mut reader, chunk_size as usize)?);
+            read_chunk_into(&mut reader, &mut next, max_chunk)?;
             let is_final = next.is_empty();
 
             plain_hasher.update(&current);
             total_plain += current.len() as u64;
 
-            let ciphertext = encrypt_chunk(&ctx, chunk_index, is_final, &current)?;
+            cipher.encrypt_into(chunk_index, is_final, &current, &mut ciphertext)?;
             let chunk_id = self.keys.compute_chunk_id(&ciphertext);
             self.chunks
                 .put_chunk_with_sync(&chunk_id, &ciphertext, sync_chunks)?;
             chunk_ids.push(chunk_id);
 
-            current = next;
+            std::mem::swap(&mut current, &mut next);
             chunk_index += 1;
         }
 
@@ -379,88 +391,6 @@ impl Vault {
         self.prepare_reader_with_options(vpath, mime, file, options)
     }
 
-    /// Open a memory-only, seekable decrypting stream (`Read + Seek`) for a stored file.
-    /// Zero plaintext is written to disk.
-    pub fn open_stream(
-        &self,
-        file_id: Uuid,
-    ) -> Result<EncryptedChunkStream<CasFileChunkSource>, StoreError> {
-        let record = self
-            .get_file(file_id)?
-            .ok_or_else(|| StoreError::FileNotFound(file_id.to_string()))?;
-        let ctx = record.crypto_context(self.header.vault_id);
-        let source = CasFileChunkSource::new(self.chunks.clone(), self.keys.clone(), record.chunks);
-        Ok(EncryptedChunkStream::new(ctx, source)?)
-    }
-
-    /// Decrypt an entire stored file into a zeroizing memory buffer (for viewing original images).
-    pub fn read_file_bytes(&self, file_id: Uuid) -> Result<Zeroizing<Vec<u8>>, StoreError> {
-        let mut stream = self.open_stream(file_id)?;
-        let cap = usize::try_from(stream.plain_size()).unwrap_or(0);
-        let mut out = Zeroizing::new(Vec::with_capacity(cap));
-        stream.read_to_end(&mut out)?;
-        Ok(out)
-    }
-
-    /// Decrypt an encrypted derivative asset (thumbnail or preview) directly into memory.
-    pub fn read_asset_bytes(
-        &self,
-        asset: &EncryptedAssetRef,
-    ) -> Result<Zeroizing<Vec<u8>>, StoreError> {
-        let ctx = asset.crypto_context(self.header.vault_id);
-        let source =
-            CasFileChunkSource::new(self.chunks.clone(), self.keys.clone(), asset.chunks.clone());
-        let mut stream = EncryptedChunkStream::new(ctx, source)?;
-        let cap = usize::try_from(asset.plain_size).unwrap_or(0);
-        let mut out = Zeroizing::new(Vec::with_capacity(cap));
-        stream.read_to_end(&mut out)?;
-        Ok(out)
-    }
-
-    /// Decrypt and export a file to `dest_path`, verifying end-to-end plaintext BLAKE3 hash.
-    pub fn export_file(
-        &self,
-        file_id: Uuid,
-        dest_path: impl AsRef<Path>,
-    ) -> Result<u64, StoreError> {
-        let record = self
-            .get_file(file_id)?
-            .ok_or_else(|| StoreError::FileNotFound(file_id.to_string()))?;
-        let mut stream = self.open_stream(file_id)?;
-
-        let dest = dest_path.as_ref();
-        if let Some(parent) = dest.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
-
-        let mut out = File::create(dest)?;
-        let mut hasher = blake3::Hasher::new();
-        let mut buf = Zeroizing::new(vec![0u8; 64 * 1024]);
-        let mut total = 0u64;
-
-        loop {
-            let n = stream.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-            out.write_all(&buf[..n])?;
-            total += n as u64;
-        }
-        out.sync_all()?;
-
-        if total != record.plain_size || hasher.finalize().as_bytes() != &record.plain_blake3 {
-            let _ = fs::remove_file(dest);
-            return Err(StoreError::Integrity(format!(
-                "exported file {} failed plaintext BLAKE3 verification",
-                record.uuid()
-            )));
-        }
-        Ok(total)
-    }
-
     /// Look up metadata for a single file.
     pub fn get_file(&self, file_id: Uuid) -> Result<Option<FileRecord>, StoreError> {
         let read_txn = self.db.begin_read()?;
@@ -473,16 +403,20 @@ impl Vault {
         Ok(Some(record))
     }
 
-    /// List all files ordered by descending capture/creation time.
+    /// List all active (non-trashed) files ordered by descending capture/creation time.
     pub fn list_files(&self) -> Result<Vec<FileRecord>, StoreError> {
         let read_txn = self.db.begin_read()?;
         let timeline = read_txn.open_table(TIMELINE_TABLE)?;
         let files = read_txn.open_table(FILES_TABLE)?;
+        let trash = read_txn.open_table(TRASH_TABLE)?;
 
         let mut out = Vec::new();
         for entry in timeline.iter()? {
             let (key, _) = entry?;
             let (_, file_id) = key.value();
+            if trash.get(file_id)?.is_some() {
+                continue;
+            }
             if let Some(val) = files.get(file_id)? {
                 let record: FileRecord = postcard::from_bytes(val.value())
                     .map_err(|e| StoreError::Serialization(e.to_string()))?;
@@ -493,22 +427,22 @@ impl Vault {
     }
 
     /// Delete a file record (plus its derivative thumbnails/previews) and garbage-collect
-    /// any chunks whose refcount drops to 0.
+    /// any chunks whose refcount drops to 0 in a single atomic `redb` write transaction.
     pub fn delete_file(&self, file_id: Uuid) -> Result<bool, StoreError> {
         let Some(record) = self.get_file(file_id)? else {
             return Ok(false);
         };
-        cleanup_file_org_tables(&self.db, file_id, -record.sort_timestamp())?;
-
+        let neg_ts = -record.sort_timestamp();
         let all_chunk_ids = record.all_chunk_ids();
         let mut chunks_to_delete = Vec::new();
         let write_txn = self.db.begin_write()?;
         {
+            cleanup_file_org_in_txn(&write_txn, file_id, neg_ts)?;
             let mut files = write_txn.open_table(FILES_TABLE)?;
             files.remove(&record.file_id)?;
 
             let mut timeline = write_txn.open_table(TIMELINE_TABLE)?;
-            timeline.remove((-record.sort_timestamp(), &record.file_id))?;
+            timeline.remove((neg_ts, &record.file_id))?;
 
             let mut refs = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
             for cid in &all_chunk_ids {
@@ -529,10 +463,18 @@ impl Vault {
         Ok(true)
     }
 
-    /// Compute basic vault statistics.
+    /// Fast O(1) count of unique CAS chunks tracked in the encrypted index.
+    pub fn unique_chunk_count(&self) -> Result<u64, StoreError> {
+        let read_txn = self.db.begin_read()?;
+        let refs = read_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
+        Ok(refs.len()?)
+    }
+
+    /// Compute basic vault statistics across active (non-trashed) files.
     pub fn stats(&self) -> Result<VaultStats, StoreError> {
         let read_txn = self.db.begin_read()?;
         let files = read_txn.open_table(FILES_TABLE)?;
+        let trash = read_txn.open_table(TRASH_TABLE)?;
         let refs = read_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
 
         let mut stats = VaultStats {
@@ -540,7 +482,10 @@ impl Vault {
             ..VaultStats::default()
         };
         for entry in files.iter()? {
-            let (_, val) = entry?;
+            let (fid, val) = entry?;
+            if trash.get(fid.value())?.is_some() {
+                continue;
+            }
             let record: FileRecord = postcard::from_bytes(val.value())
                 .map_err(|e| StoreError::Serialization(e.to_string()))?;
             stats.file_count += 1;
@@ -555,11 +500,9 @@ impl Vault {
         new_password: &[u8],
         new_argon2: Argon2Params,
     ) -> Result<(), StoreError> {
-        let mut updated = self.header.clone();
+        let mut updated = self.current_header()?;
         updated.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
-        write_atomic(&self.root.join(HEADER_FILENAME), &updated.to_bytes()?)?;
-        self.header = updated;
-        Ok(())
+        self.persist_header(updated)
     }
 
     /// Verify `current_password` against the on-disk `vault.header`, then atomically
@@ -573,12 +516,11 @@ impl Vault {
         let mut header = load_header(&self.root)?;
         let _ = header.unlock_with_password(current_password)?;
         header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
-        write_atomic(&self.root.join(HEADER_FILENAME), &header.to_bytes()?)?;
-        Ok(())
+        self.persist_header(header)
     }
 }
 
-fn load_header(root: &Path) -> Result<VaultHeader, StoreError> {
+pub(crate) fn load_header(root: &Path) -> Result<VaultHeader, StoreError> {
     let header_path = root.join(HEADER_FILENAME);
     if !header_path.exists() {
         return Err(StoreError::VaultNotFound(root.display().to_string()));

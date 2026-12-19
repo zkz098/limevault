@@ -6,7 +6,7 @@ use foldhash::HashSet;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use opendal::{EntryMode, Operator};
 use vault_crypto::VaultHeader;
-use vault_store::{FileRecord, Vault, encode_hex};
+use vault_store::{FileRecord, SyncedProjection, Vault, encode_hex};
 
 use crate::{
     config::RemoteConfig,
@@ -17,7 +17,7 @@ use crate::{
 
 const REMOTE_HEADER_PATH: &str = "vault.header";
 const REMOTE_LOGS_PREFIX: &str = "meta/logs/";
-const CHUNK_TRANSFER_CONCURRENCY: usize = 6;
+const CHUNK_TRANSFER_CONCURRENCY: usize = 12;
 
 /// Summary of actions performed during a sync cycle.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -59,10 +59,11 @@ impl SyncEngine {
 
     /// Execute a full bidirectional zero-knowledge sync:
     /// 1. Verify or bootstrap remote `vault.header`
-    /// 2. Reconcile local changes into CRDT, upload missing chunks, append encrypted delta
-    /// 3. Pull unseen encrypted peer deltas, merge CRDT, download missing chunks, project to `redb`
+    /// 2. Reconcile local changes into CRDT, upload only newly added/changed chunks, append delta
+    /// 3. Pull unseen encrypted peer deltas concurrently, merge CRDT in order
+    /// 4. Download missing chunks without per-chunk fsync and project all state in one `redb` txn
     pub async fn sync(&self) -> Result<SyncReport, SyncError> {
-        self.ensure_remote_header().await?;
+        let remote_was_new = self.ensure_remote_header().await?;
 
         let device_id = self.vault.device_id()?;
         let snapshot = self.vault.load_crdt_snapshot()?;
@@ -70,69 +71,88 @@ impl SyncEngine {
 
         let mut report = SyncReport::default();
 
-        // Phase 1: Push local state (upload chunks first, then publish encrypted delta)
+        // Phase 1: Push local state (upload only new/changed chunks unless bootstrapping a fresh remote)
         let local_state = self.collect_local_state()?;
-        if let Some(delta) = crdt.reconcile_local_and_export_delta(&local_state)? {
-            report.uploaded_chunks += self.upload_missing_chunks(&local_state.files).await?;
-            self.push_encrypted_delta(&device_id, &delta).await?;
+        if let Some(local_delta) =
+            crdt.reconcile_local_and_export_delta_with_chunks(&local_state)?
+        {
+            let candidate_chunks: Vec<[u8; 32]> = if remote_was_new {
+                local_state
+                    .files
+                    .iter()
+                    .flat_map(FileRecord::all_chunk_ids)
+                    .collect()
+            } else {
+                local_delta.changed_chunks
+            };
+            if !candidate_chunks.is_empty() {
+                report.uploaded_chunks += self.upload_missing_chunk_ids(candidate_chunks).await?;
+            }
+            self.push_encrypted_delta(&device_id, &local_delta.delta_bytes)
+                .await?;
+            report.pushed_logs += 1;
+        } else if remote_was_new && !local_state.files.is_empty() {
+            // Remote was freshly created while local CRDT already had records (e.g. switched remote)
+            let all_chunks: Vec<[u8; 32]> = local_state
+                .files
+                .iter()
+                .flat_map(FileRecord::all_chunk_ids)
+                .collect();
+            report.uploaded_chunks += self.upload_missing_chunk_ids(all_chunks).await?;
+            let full_snap = crdt.export_snapshot()?;
+            self.push_encrypted_delta(&device_id, &full_snap).await?;
             report.pushed_logs += 1;
         }
 
-        // Phase 2: Pull unseen peer logs and merge into CRDT
+        // Phase 2: Pull unseen peer logs concurrently while importing in deterministic order
         let peer_logs = self.list_unseen_peer_logs(&device_id).await?;
-        let mut applied_cursors: BTreeMap<[u8; 16], u64> = BTreeMap::new();
+        let applied_cursors = self
+            .pull_and_merge_peer_logs(&crdt, peer_logs, &mut report)
+            .await?;
 
-        for log_entry in peer_logs {
-            let blob = self.op.read(&log_entry.path).await?.to_vec();
-            let plain_delta = decrypt_log_blob(
-                self.vault.keys().meta_log_key(),
-                &self.vault.vault_id(),
-                &log_entry.device_id,
-                log_entry.seq,
-                &blob,
-            )?;
-            crdt.import_delta(&plain_delta)?;
-            applied_cursors.insert(log_entry.device_id, log_entry.seq);
-            report.pulled_logs += 1;
-        }
+        // Phase 3 & 4: Project converged CRDT state + persist snapshot & peer cursors atomically
+        let need_snapshot = report.pushed_logs > 0 || report.pulled_logs > 0 || snapshot.is_none();
+        let new_snapshot = if need_snapshot {
+            Some(crdt.export_snapshot()?)
+        } else {
+            None
+        };
 
-        // Phase 3: Project converged CRDT state onto local encrypted redb + local CAS
         if report.pulled_logs > 0 {
             let converged = crdt.extract_state()?;
-            self.project_converged_state(&converged, &mut report)
-                .await?;
-        }
-
-        // Phase 4: Persist CRDT snapshot and peer cursors inside encrypted redb
-        if report.pushed_logs > 0 || report.pulled_logs > 0 || snapshot.is_none() {
-            let new_snapshot = crdt.export_snapshot()?;
-            self.vault.save_crdt_snapshot(&new_snapshot)?;
-        }
-        for (peer_id, seq) in applied_cursors {
-            self.vault.set_peer_sync_cursor(&peer_id, seq)?;
+            self.project_converged_state(
+                &converged,
+                new_snapshot.as_deref(),
+                &applied_cursors,
+                &mut report,
+            )
+            .await?;
+        } else if need_snapshot || !applied_cursors.is_empty() {
+            self.vault
+                .save_sync_state_batch(new_snapshot.as_deref(), &applied_cursors)?;
         }
 
         Ok(report)
     }
 
-    async fn ensure_remote_header(&self) -> Result<(), SyncError> {
+    async fn ensure_remote_header(&self) -> Result<bool, SyncError> {
         if self.op.exists(REMOTE_HEADER_PATH).await? {
             let remote_bytes = self.op.read(REMOTE_HEADER_PATH).await?.to_vec();
             let remote_header = VaultHeader::from_bytes(&remote_bytes)?;
             if remote_header.vault_id != self.vault.vault_id() {
                 return Err(SyncError::VaultMismatch);
             }
+            Ok(false)
         } else {
             let local_bytes = self.vault.header_bytes()?;
             self.op.write(REMOTE_HEADER_PATH, local_bytes).await?;
+            Ok(true)
         }
-        Ok(())
     }
 
-    async fn upload_missing_chunks(&self, records: &[FileRecord]) -> Result<u64, SyncError> {
-        let unique_chunks: Vec<[u8; 32]> = records
-            .iter()
-            .flat_map(FileRecord::all_chunk_ids)
+    async fn upload_missing_chunk_ids(&self, chunk_ids: Vec<[u8; 32]>) -> Result<u64, SyncError> {
+        let unique_chunks: Vec<[u8; 32]> = chunk_ids
+            .into_iter()
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
@@ -186,6 +206,7 @@ impl SyncEngine {
             .list_with(REMOTE_LOGS_PREFIX)
             .recursive(true)
             .await?;
+        let cursors = self.vault.load_all_peer_sync_cursors()?;
 
         let mut pending = Vec::new();
         for entry in entries {
@@ -198,7 +219,7 @@ impl SyncEngine {
             if &peer_id == my_device_id {
                 continue;
             }
-            let cursor = self.vault.peer_sync_cursor(&peer_id)?;
+            let cursor = cursors.get(&peer_id).copied().unwrap_or(0);
             if seq > cursor {
                 pending.push(RemoteLogEntry {
                     device_id: peer_id,
@@ -212,8 +233,43 @@ impl SyncEngine {
         Ok(pending)
     }
 
+    async fn pull_and_merge_peer_logs(
+        &self,
+        crdt: &VaultCrdt,
+        peer_logs: Vec<RemoteLogEntry>,
+        report: &mut SyncReport,
+    ) -> Result<BTreeMap<[u8; 16], u64>, SyncError> {
+        let mut applied_cursors: BTreeMap<[u8; 16], u64> = BTreeMap::new();
+        if peer_logs.is_empty() {
+            return Ok(applied_cursors);
+        }
+
+        let fetched: Vec<(RemoteLogEntry, Vec<u8>)> = stream::iter(peer_logs)
+            .map(|entry| async move {
+                let blob = self.op.read(&entry.path).await?.to_vec();
+                Ok::<(RemoteLogEntry, Vec<u8>), SyncError>((entry, blob))
+            })
+            .buffered(CHUNK_TRANSFER_CONCURRENCY)
+            .try_collect()
+            .await?;
+
+        for (log_entry, blob) in fetched {
+            let plain_delta = decrypt_log_blob(
+                self.vault.keys().meta_log_key(),
+                &self.vault.vault_id(),
+                &log_entry.device_id,
+                log_entry.seq,
+                &blob,
+            )?;
+            crdt.import_delta(&plain_delta)?;
+            applied_cursors.insert(log_entry.device_id, log_entry.seq);
+            report.pulled_logs += 1;
+        }
+        Ok(applied_cursors)
+    }
+
     fn collect_local_state(&self) -> Result<LocalVaultState, SyncError> {
-        let files = self.vault.list_files()?;
+        let files = self.vault.list_all_files_including_trashed()?;
         let albums = self
             .vault
             .list_albums()?
@@ -222,20 +278,24 @@ impl SyncEngine {
             .collect();
         let album_members = self.vault.all_album_memberships()?;
         let annotations = self.vault.all_annotations()?;
+        let trashed = self.vault.trashed_file_map()?;
         Ok(LocalVaultState {
             files,
             albums,
             album_members,
             annotations,
+            trashed,
         })
     }
 
     async fn project_converged_state(
         &self,
         converged: &ConvergedVaultState,
+        crdt_snapshot: Option<&[u8]>,
+        peer_cursors: &BTreeMap<[u8; 16], u64>,
         report: &mut SyncReport,
     ) -> Result<(), SyncError> {
-        // 1. Download any missing chunks referenced by converged records before touching redb
+        // 1. Download missing chunks concurrently (skip per-chunk fsync; redb commit enforces barrier)
         let missing_chunks: Vec<[u8; 32]> = converged
             .files
             .values()
@@ -256,7 +316,10 @@ impl SyncEngine {
                         encode_hex(&cid)
                     )));
                 }
-                let stored = self.vault.chunk_store().put_chunk(&cid, &data)?;
+                let stored = self
+                    .vault
+                    .chunk_store()
+                    .put_chunk_with_sync(&cid, &data, false)?;
                 Ok::<u64, SyncError>(u64::from(stored))
             })
             .buffer_unordered(CHUNK_TRANSFER_CONCURRENCY)
@@ -264,52 +327,18 @@ impl SyncEngine {
             .await?;
         report.downloaded_chunks += downloaded.into_iter().sum::<u64>();
 
-        // 2. Upsert active files & delete tombstoned files
-        for rec in converged.files.values() {
-            if self.vault.upsert_synced_record(rec)? {
-                report.upserted_files += 1;
-            }
-        }
-        for local_rec in self.vault.list_files()? {
-            if !converged.files.contains_key(&local_rec.uuid())
-                && self.vault.delete_file(local_rec.uuid())?
-            {
-                report.deleted_files += 1;
-            }
-        }
-
-        // 3. Project virtual albums, memberships, and per-file annotations (tags/favorites)
-        self.project_organization(converged)?;
-        Ok(())
-    }
-
-    fn project_organization(&self, converged: &ConvergedVaultState) -> Result<(), SyncError> {
-        for album in converged.albums.values() {
-            self.vault.upsert_synced_album(album)?;
-        }
-        for (local_album, _) in self.vault.list_albums()? {
-            if !converged.albums.contains_key(&local_album.uuid()) {
-                self.vault.delete_album(local_album.uuid())?;
-            }
-        }
-
-        let local_members: HashSet<(uuid::Uuid, uuid::Uuid)> =
-            self.vault.all_album_memberships()?.into_iter().collect();
-        for &(aid, fid) in &converged.album_members {
-            if !local_members.contains(&(aid, fid)) {
-                self.vault.add_file_to_album(aid, fid)?;
-            }
-        }
-        for &(aid, fid) in &local_members {
-            if !converged.album_members.contains(&(aid, fid)) {
-                self.vault.remove_file_from_album(aid, fid)?;
-            }
-        }
-
-        for fid in converged.files.keys() {
-            let target_ann = converged.annotations.get(fid).cloned().unwrap_or_default();
-            self.vault.upsert_synced_annotation(*fid, &target_ann)?;
-        }
+        // 2. Apply all files, albums, memberships, annotations, trash, CRDT snapshot, and cursors in ONE redb txn
+        let counts = self.vault.apply_synced_projection(&SyncedProjection {
+            files: &converged.files,
+            albums: &converged.albums,
+            album_members: &converged.album_members,
+            annotations: &converged.annotations,
+            trashed: &converged.trashed,
+            crdt_snapshot,
+            peer_cursors,
+        })?;
+        report.upserted_files += counts.upserted_files;
+        report.deleted_files += counts.deleted_files;
         Ok(())
     }
 }

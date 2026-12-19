@@ -2,30 +2,35 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use chrono::{DateTime, Local};
-use foldhash::{HashSet, HashSetExt};
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use slint::{
     Image, Model, ModelNotify, ModelRc, ModelTracker, Rgba8Pixel, SharedPixelBuffer, VecModel,
 };
 use uuid::Uuid;
 use vault_media::{
-    RgbaImageBuf, decode_rgba_for_display, decode_thumbhash_rgba, format_duration_ms,
+    RgbaImageBuf, decode_rgba_for_display, decode_rgba_no_exif, decode_thumbhash_rgba,
+    format_duration_ms,
 };
 use vault_store::{FileRecord, Vault};
 
 use crate::{
     GalleryItem, GalleryRow,
-    cache::{CacheKey, ImageTier, RgbaCache},
+    cache::{CacheKey, ImageTier, RgbaCache, rgba_buf_to_pixel_buffer},
+    workers,
 };
 
 /// Convert an `RgbaImageBuf` into a `slint::Image` on the UI thread.
 pub fn rgba_to_slint_image(buf: &RgbaImageBuf) -> Image {
-    let pixel_buf =
-        SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&buf.pixels, buf.width, buf.height);
-    Image::from_rgba8(pixel_buf)
+    Image::from_rgba8(rgba_buf_to_pixel_buffer(buf))
+}
+
+/// Zero-copy conversion from a cached `SharedPixelBuffer` into a `slint::Image`.
+pub fn pixel_buf_to_slint_image(buf: SharedPixelBuffer<Rgba8Pixel>) -> Image {
+    Image::from_rgba8(buf)
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -71,15 +76,11 @@ pub fn format_tile_meta(rec: &FileRecord) -> String {
 
 /// Virtualized row-grouped `slint::Model` for the photo gallery `ListView`.
 ///
-/// Slint's `ListView` only calls `row_data(row)` for rows currently inside (or near)
-/// the visible viewport. Each `row_data` call:
-/// 1. Returns cached 320px thumbnails immediately when present in `RgbaCache`.
-/// 2. Otherwise returns an instant zero-I/O `ThumbHash` placeholder and schedules
-///    a deduplicated background decryption/decode job on `rayon`.
-/// 3. When the worker finishes, it signals `ModelNotify::row_changed(row)` via
-///    `slint::invoke_from_event_loop` without blocking the UI thread.
+/// Uses `Arc<FileRecord>`, an O(1) `Uuid -> index` map, zero-copy `SharedPixelBuffer` cache
+/// hits, cached ThumbHash placeholders, coalesced row updates, and isolated decode workers.
 pub struct GalleryRowModel {
-    records: RefCell<Vec<FileRecord>>,
+    records: RefCell<Vec<Arc<FileRecord>>>,
+    index_by_id: RefCell<HashMap<Uuid, usize>>,
     favorites: RefCell<HashSet<Uuid>>,
     selected: RefCell<HashSet<Uuid>>,
     columns: RefCell<usize>,
@@ -87,8 +88,9 @@ pub struct GalleryRowModel {
     cache: Arc<RgbaCache>,
     vault: Arc<Mutex<Option<Arc<Vault>>>>,
     in_flight: Arc<Mutex<HashSet<Uuid>>>,
+    pending_ready: Arc<Mutex<Vec<Uuid>>>,
+    flush_scheduled: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
-    self_weak: RefCell<Option<std::rc::Weak<Self>>>,
 }
 
 impl GalleryRowModel {
@@ -97,8 +99,9 @@ impl GalleryRowModel {
         vault: Arc<Mutex<Option<Arc<Vault>>>>,
         generation: Arc<AtomicU64>,
     ) -> Rc<Self> {
-        let rc = Rc::new(Self {
+        Rc::new(Self {
             records: RefCell::new(Vec::new()),
+            index_by_id: RefCell::new(HashMap::new()),
             favorites: RefCell::new(HashSet::new()),
             selected: RefCell::new(HashSet::new()),
             columns: RefCell::new(5),
@@ -106,20 +109,42 @@ impl GalleryRowModel {
             cache,
             vault,
             in_flight: Arc::new(Mutex::new(HashSet::new())),
+            pending_ready: Arc::new(Mutex::new(Vec::new())),
+            flush_scheduled: Arc::new(AtomicBool::new(false)),
             generation,
-            self_weak: RefCell::new(None),
-        });
-        *rc.self_weak.borrow_mut() = Some(Rc::downgrade(&rc));
-        rc
+        })
     }
 
-    pub fn set_records(&self, records: Vec<FileRecord>) {
+    pub fn set_records(&self, records: Vec<Arc<FileRecord>>) {
+        self.replace_records_inner(records);
+        self.notify.reset();
+    }
+
+    /// Atomically replace favorites and filtered records with a single `notify.reset()`.
+    pub fn set_records_and_favorites(
+        &self,
+        records: Vec<Arc<FileRecord>>,
+        favorites: HashSet<Uuid>,
+    ) {
+        *self.favorites.borrow_mut() = favorites;
+        self.replace_records_inner(records);
+        self.notify.reset();
+    }
+
+    fn replace_records_inner(&self, records: Vec<Arc<FileRecord>>) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut set) = self.in_flight.lock() {
             set.clear();
         }
+        if let Ok(mut pending) = self.pending_ready.lock() {
+            pending.clear();
+        }
+        let mut idx_map = HashMap::with_capacity(records.len());
+        for (i, rec) in records.iter().enumerate() {
+            idx_map.insert(rec.uuid(), i);
+        }
+        *self.index_by_id.borrow_mut() = idx_map;
         *self.records.borrow_mut() = records;
-        self.notify.reset();
     }
 
     pub fn set_favorites(&self, favorites: HashSet<Uuid>) {
@@ -132,6 +157,22 @@ impl GalleryRowModel {
         self.notify.reset();
     }
 
+    /// Update selection state for a single item and notify only its owning row.
+    pub fn set_item_selected(&self, file_id: Uuid, is_selected: bool) {
+        {
+            let mut sel = self.selected.borrow_mut();
+            if is_selected {
+                sel.insert(file_id);
+            } else {
+                sel.remove(&file_id);
+            }
+        }
+        let cols = (*self.columns.borrow()).max(1);
+        if let Some(&idx) = self.index_by_id.borrow().get(&file_id) {
+            self.notify.row_changed(idx / cols);
+        }
+    }
+
     pub fn set_columns(&self, cols: usize) {
         let cols = cols.max(1);
         if *self.columns.borrow() != cols {
@@ -140,7 +181,7 @@ impl GalleryRowModel {
         }
     }
 
-    pub fn record_at(&self, index: usize) -> Option<FileRecord> {
+    pub fn record_at(&self, index: usize) -> Option<Arc<FileRecord>> {
         self.records.borrow().get(index).cloned()
     }
 
@@ -148,16 +189,49 @@ impl GalleryRowModel {
         self.records.borrow().len()
     }
 
-    pub fn notify_file_ready(&self, file_id: Uuid) {
-        let cols = *self.columns.borrow();
-        let records = self.records.borrow();
-        if let Some(idx) = records.iter().position(|r| r.uuid() == file_id) {
-            let row = idx / cols.max(1);
+    pub fn flush_ready_files(&self) {
+        self.flush_scheduled.store(false, Ordering::SeqCst);
+        let ready_ids: Vec<Uuid> = match self.pending_ready.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return,
+        };
+        if ready_ids.is_empty() {
+            return;
+        }
+        let cols = (*self.columns.borrow()).max(1);
+        let idx_map = self.index_by_id.borrow();
+        let mut dirty_rows: Vec<usize> = ready_ids
+            .into_iter()
+            .filter_map(|id| idx_map.get(&id).map(|&idx| idx / cols))
+            .collect();
+        dirty_rows.sort_unstable();
+        dirty_rows.dedup();
+        for row in dirty_rows {
             self.notify.row_changed(row);
         }
     }
 
-    fn schedule_thumbnail_decode(&self, rec: &FileRecord) {
+    fn placeholder_for(&self, file_id: Uuid, rec: &FileRecord) -> Image {
+        let key = CacheKey {
+            file_id,
+            tier: ImageTier::ThumbHash,
+        };
+        if let Some(cached) = self.cache.get(key) {
+            return pixel_buf_to_slint_image(cached);
+        }
+        let Some(buf) = rec
+            .media
+            .as_ref()
+            .and_then(|m| m.thumbhash.as_deref())
+            .and_then(decode_thumbhash_rgba)
+        else {
+            return Image::default();
+        };
+        let shared = self.cache.insert_rgba_buf(key, &buf);
+        pixel_buf_to_slint_image(shared)
+    }
+
+    fn schedule_thumbnail_decode(&self, rec: &Arc<FileRecord>) {
         let file_id = rec.uuid();
         {
             let Ok(mut set) = self.in_flight.lock() else {
@@ -177,18 +251,13 @@ impl GalleryRowModel {
 
         let cache = Arc::clone(&self.cache);
         let in_flight = Arc::clone(&self.in_flight);
+        let pending_ready = Arc::clone(&self.pending_ready);
+        let flush_scheduled = Arc::clone(&self.flush_scheduled);
         let generation_arc = Arc::clone(&self.generation);
         let expected_gen = generation_arc.load(Ordering::SeqCst);
-        let rec_clone = rec.clone();
+        let rec_arc = Arc::clone(rec);
 
-        // Store a weak reference in a thread-local-safe handle via `invoke_from_event_loop`
-        let weak_model_ptr = self.self_weak.borrow().clone();
-        // `Weak<GalleryRowModel>` is !Send, so we dispatch a notification callback through
-        // a tiny thread-local registry keyed by generation/file_id via `slint::invoke_from_event_loop`.
-        // Instead of passing `Weak` across threads, we register it once on the UI thread!
-        let _ = weak_model_ptr;
-
-        rayon::spawn(move || {
+        workers::spawn_decode(move || {
             if generation_arc.load(Ordering::SeqCst) != expected_gen {
                 if let Ok(mut set) = in_flight.lock() {
                     set.remove(&file_id);
@@ -196,7 +265,7 @@ impl GalleryRowModel {
                 return;
             }
 
-            let decoded = decrypt_and_decode_thumb(&vault_arc, &rec_clone);
+            let decoded = decrypt_and_decode_thumb(&vault_arc, &rec_arc);
             if let Ok(mut set) = in_flight.lock() {
                 set.remove(&file_id);
             }
@@ -206,16 +275,20 @@ impl GalleryRowModel {
             }
 
             if let Ok(rgba) = decoded {
+                let pixel_buf = rgba_buf_to_pixel_buffer(&rgba);
                 cache.insert(
                     CacheKey {
                         file_id,
                         tier: ImageTier::Thumbnail,
                     },
-                    Arc::new(rgba),
+                    pixel_buf,
                 );
-                let _ = slint::invoke_from_event_loop(move || {
-                    notify_active_gallery_model(file_id);
-                });
+                if let Ok(mut queue) = pending_ready.lock() {
+                    queue.push(file_id);
+                }
+                if !flush_scheduled.swap(true, Ordering::SeqCst) {
+                    let _ = slint::invoke_from_event_loop(flush_active_gallery_model);
+                }
             }
         });
     }
@@ -232,10 +305,10 @@ pub fn register_active_gallery_model(model: &Rc<GalleryRowModel>) {
     });
 }
 
-fn notify_active_gallery_model(file_id: Uuid) {
+fn flush_active_gallery_model() {
     ACTIVE_GALLERY_MODEL.with(|slot| {
         if let Some(rc) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
-            rc.notify_file_ready(file_id);
+            rc.flush_ready_files();
         }
     });
 }
@@ -245,11 +318,10 @@ fn decrypt_and_decode_thumb(vault: &Vault, rec: &FileRecord) -> Result<RgbaImage
         let bytes = vault
             .read_asset_bytes(thumb_asset)
             .map_err(|e| e.to_string())?;
-        decode_rgba_for_display(&bytes, None).map_err(|e| e.to_string())
+        decode_rgba_no_exif(&bytes, None).map_err(|e| e.to_string())
     } else {
-        // Fallback for images imported without precomputed thumbnail
         let bytes = vault
-            .read_file_bytes(rec.uuid())
+            .read_file_bytes_for_record(rec)
             .map_err(|e| e.to_string())?;
         decode_rgba_for_display(&bytes, Some(vault_media::THUMBNAIL_MAX_EDGE))
             .map_err(|e| e.to_string())
@@ -273,7 +345,10 @@ impl Model for GalleryRowModel {
         }
         let end = (start + cols).min(records.len());
 
+        let favorites = self.favorites.borrow();
+        let selected = self.selected.borrow();
         let mut items = Vec::with_capacity(end - start);
+
         for (offset, rec) in records[start..end].iter().enumerate() {
             let idx = start + offset;
             let file_id = rec.uuid();
@@ -296,24 +371,14 @@ impl Model for GalleryRowModel {
                     file_id,
                     tier: ImageTier::Thumbnail,
                 }) {
-                    (rgba_to_slint_image(&cached), true)
+                    (pixel_buf_to_slint_image(cached), true)
                 } else {
                     self.schedule_thumbnail_decode(rec);
-                    let placeholder = rec
-                        .media
-                        .as_ref()
-                        .and_then(|m| m.thumbhash.as_deref())
-                        .and_then(decode_thumbhash_rgba)
-                        .map(|buf| rgba_to_slint_image(&buf))
-                        .unwrap_or_default();
-                    (placeholder, false)
+                    (self.placeholder_for(file_id, rec), false)
                 }
             } else {
                 (Image::default(), true)
             };
-
-            let favorite = self.favorites.borrow().contains(&file_id);
-            let selected = self.selected.borrow().contains(&file_id);
 
             items.push(GalleryItem {
                 index: idx as i32,
@@ -324,8 +389,8 @@ impl Model for GalleryRowModel {
                 is_image,
                 is_video,
                 has_thumb,
-                favorite,
-                selected,
+                favorite: favorites.contains(&file_id),
+                selected: selected.contains(&file_id),
                 thumbnail,
                 thumb_loaded,
             });

@@ -1,30 +1,29 @@
 //! Bounded multi-threaded batch file & folder import pipeline with BLAKE3 deduplication,
 //! virtual album mapping, batch tagging, batched `redb` commits, live progress, and cancellation.
 
-use std::io;
-use std::path::Path;
+use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use uuid::Uuid;
-use vault_store::{BatchCommitEntry, FileRecord, Vault, normalize_tag};
+use vault_store::{BatchCommitEntry, FileRecord, Vault, guess_mime, normalize_tag};
 
 pub use crate::batch_scan::{
-    ScanOptions, ScanResult, ScannedImportItem, compute_file_blake3, is_media_path, parse_tag_list,
-    scan_import_sources,
+    PostImportAction, ScanOptions, ScanResult, ScannedImportItem, SourceScanSummary,
+    cleanup_source_file, compute_file_blake3, is_media_path, parse_tag_list, scan_import_sources,
 };
-use crate::prepare_media_file;
+use crate::{is_supported_image_mime, prepare_image_from_bytes, prepare_media_file};
 
 /// Maximum records committed per batched `redb` write transaction on the coordinator thread.
 const COMMIT_BATCH_LIMIT: usize = 16;
 
-/// Default bounded parallelism for batch imports (`min(cpu_cores, 4)` to balance throughput & RAM).
+/// Default bounded parallelism for batch imports (`min(cpu_cores, 8)` to balance throughput & RAM).
 pub fn default_batch_concurrency() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
-        .clamp(1, 4)
+        .clamp(1, 8)
 }
 
 /// How imported files should be assigned to virtual albums.
@@ -49,6 +48,8 @@ pub struct BatchImportOptions {
     pub tags: Vec<String>,
     /// Optional explicit worker count (`None` uses [`default_batch_concurrency`]).
     pub concurrency: Option<usize>,
+    /// Optional post-import cleanup applied to successfully committed source files.
+    pub post_import: PostImportAction,
 }
 
 /// Incremental progress snapshot emitted during [`run_batch_import`].
@@ -69,6 +70,7 @@ pub struct BatchImportSummary {
     pub imported: usize,
     pub skipped: usize,
     pub failed: usize,
+    pub cleaned_sources: usize,
     pub albums_created: usize,
     pub cancelled: bool,
     pub errors: Vec<String>,
@@ -142,7 +144,7 @@ where
         return summary;
     }
 
-    let known_hashes = Mutex::new(load_known_hashes(vault, options.skip_duplicates));
+    let dedup = DedupState::build(vault, items, options.skip_duplicates);
     let mut albums = AlbumResolver::load(vault);
     let fixed_album_id = resolve_fixed_album(vault, &options.album_mode, &mut albums);
     let normalized_tags: Vec<(String, String)> = options
@@ -165,10 +167,10 @@ where
         for _ in 0..worker_count {
             let tx_worker = tx.clone();
             let next_ref = &next_idx;
-            let hashes_ref = &known_hashes;
+            let dedup_ref = &dedup;
             scope.spawn(move || {
                 run_worker_loop(
-                    vault, items, options, cancel, next_ref, hashes_ref, tx_worker,
+                    vault, items, options, cancel, next_ref, dedup_ref, tx_worker,
                 );
             });
         }
@@ -198,16 +200,57 @@ where
     summary
 }
 
-fn load_known_hashes(vault: &Vault, skip_duplicates: bool) -> HashSet<[u8; 32]> {
-    if !skip_duplicates {
-        return HashSet::new();
+/// Size-prefiltered deduplication state: skips upfront full-file BLAKE3 hashing whenever
+/// no existing vault file or batch sibling shares the same byte size.
+struct DedupState {
+    known_hashes: Mutex<HashSet<[u8; 32]>>,
+    candidate_sizes: HashSet<u64>,
+}
+
+impl DedupState {
+    fn build(vault: &Vault, items: &[ScannedImportItem], enabled: bool) -> Self {
+        if !enabled {
+            return Self {
+                known_hashes: Mutex::new(HashSet::new()),
+                candidate_sizes: HashSet::new(),
+            };
+        }
+        let existing = vault.list_files().unwrap_or_default();
+        let mut known_hashes = HashSet::with_capacity(existing.len());
+        let mut candidate_sizes = HashSet::with_capacity(existing.len());
+        for rec in existing {
+            known_hashes.insert(rec.plain_blake3);
+            candidate_sizes.insert(rec.plain_size);
+        }
+
+        let mut seen_batch_sizes = HashSet::with_capacity(items.len());
+        for item in items {
+            if !seen_batch_sizes.insert(item.size_bytes) {
+                candidate_sizes.insert(item.size_bytes);
+            }
+        }
+        Self {
+            known_hashes: Mutex::new(known_hashes),
+            candidate_sizes,
+        }
     }
-    vault
-        .list_files()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| r.plain_blake3)
-        .collect()
+
+    fn needs_prehash(&self, size_bytes: u64) -> bool {
+        self.candidate_sizes.contains(&size_bytes)
+    }
+
+    fn claim_digest(&self, digest: [u8; 32]) -> bool {
+        self.known_hashes
+            .lock()
+            .map(|mut guard| guard.insert(digest))
+            .unwrap_or(true)
+    }
+
+    fn unclaim_digest(&self, digest: [u8; 32]) {
+        if let Ok(mut guard) = self.known_hashes.lock() {
+            guard.remove(&digest);
+        }
+    }
 }
 
 fn run_worker_loop(
@@ -216,7 +259,7 @@ fn run_worker_loop(
     options: &BatchImportOptions,
     cancel: &AtomicBool,
     next_idx: &AtomicUsize,
-    known_hashes: &Mutex<HashSet<[u8; 32]>>,
+    dedup: &DedupState,
     tx: mpsc::SyncSender<WorkerOutcome>,
 ) {
     loop {
@@ -227,7 +270,7 @@ fn run_worker_loop(
         if idx >= items.len() {
             break;
         }
-        let outcome = execute_worker_item(vault, &items[idx], idx, options, known_hashes);
+        let outcome = execute_worker_item(vault, &items[idx], idx, options, dedup);
         if tx.send(outcome).is_err() {
             break;
         }
@@ -239,12 +282,20 @@ fn execute_worker_item(
     item: &ScannedImportItem,
     idx: usize,
     options: &BatchImportOptions,
-    known_hashes: &Mutex<HashSet<[u8; 32]>>,
+    dedup: &DedupState,
 ) -> WorkerOutcome {
-    let claimed_digest = if options.skip_duplicates {
-        match claim_unique_digest(&item.path, known_hashes) {
-            Ok(Some(digest)) => Some(digest),
-            Ok(None) => return WorkerOutcome::Skipped { idx },
+    let check_dup = options.skip_duplicates && dedup.needs_prehash(item.size_bytes);
+    if check_dup {
+        let mime = guess_mime(&item.path);
+        if is_supported_image_mime(&mime) {
+            return execute_dedup_image_item(vault, item, idx, mime, dedup);
+        }
+    }
+
+    let claimed_digest = if check_dup {
+        match compute_file_blake3(&item.path) {
+            Ok(digest) if dedup.claim_digest(digest) => Some(digest),
+            Ok(_) => return WorkerOutcome::Skipped { idx },
             Err(e) => {
                 return WorkerOutcome::Failed {
                     idx,
@@ -262,10 +313,8 @@ fn execute_worker_item(
             record: Box::new(record),
         },
         Err(e) => {
-            if let Some(digest) = claimed_digest
-                && let Ok(mut guard) = known_hashes.lock()
-            {
-                guard.remove(&digest);
+            if let Some(digest) = claimed_digest {
+                dedup.unclaim_digest(digest);
             }
             WorkerOutcome::Failed {
                 idx,
@@ -275,16 +324,39 @@ fn execute_worker_item(
     }
 }
 
-fn claim_unique_digest(
-    path: &Path,
-    known_hashes: &Mutex<HashSet<[u8; 32]>>,
-) -> io::Result<Option<[u8; 32]>> {
-    let digest = compute_file_blake3(path)?;
-    let inserted = known_hashes
-        .lock()
-        .map(|mut guard| guard.insert(digest))
-        .unwrap_or(true);
-    if inserted { Ok(Some(digest)) } else { Ok(None) }
+fn execute_dedup_image_item(
+    vault: &Vault,
+    item: &ScannedImportItem,
+    idx: usize,
+    mime: String,
+    dedup: &DedupState,
+) -> WorkerOutcome {
+    let bytes = match fs::read(&item.path) {
+        Ok(b) => b,
+        Err(e) => {
+            return WorkerOutcome::Failed {
+                idx,
+                error: format!("{}: {e}", item.path.display()),
+            };
+        }
+    };
+    let digest = *blake3::hash(&bytes).as_bytes();
+    if !dedup.claim_digest(digest) {
+        return WorkerOutcome::Skipped { idx };
+    }
+    match prepare_image_from_bytes(vault, &item.path, Some(&item.virtual_path), mime, &bytes) {
+        Ok(record) => WorkerOutcome::Prepared {
+            idx,
+            record: Box::new(record),
+        },
+        Err(e) => {
+            dedup.unclaim_digest(digest);
+            WorkerOutcome::Failed {
+                idx,
+                error: format!("{}: {e}", item.path.display()),
+            }
+        }
+    }
 }
 
 fn drain_ready_outcomes(
@@ -350,12 +422,14 @@ fn commit_coordinator_batch<F>(
             .collect();
 
         match vault.commit_batch_entries(&entries) {
-            Ok(()) => {
-                for idx in prepared_indices {
-                    summary.imported += 1;
-                    emit_progress(items, idx, processed, summary, on_progress);
-                }
-            }
+            Ok(()) => finalize_committed_items(
+                items,
+                &prepared_indices,
+                options.post_import,
+                summary,
+                processed,
+                on_progress,
+            ),
             Err(e) => {
                 for idx in prepared_indices {
                     summary.failed += 1;
@@ -381,6 +455,30 @@ fn commit_coordinator_batch<F>(
             }
             WorkerOutcome::Prepared { .. } => {}
         }
+    }
+}
+
+fn finalize_committed_items<F>(
+    items: &[ScannedImportItem],
+    indices: &[usize],
+    post_import: PostImportAction,
+    summary: &mut BatchImportSummary,
+    processed: &mut usize,
+    on_progress: &mut F,
+) where
+    F: FnMut(BatchProgress),
+{
+    for &idx in indices {
+        summary.imported += 1;
+        if post_import != PostImportAction::Keep {
+            match cleanup_source_file(&items[idx].path, post_import) {
+                Ok(()) => summary.cleaned_sources += 1,
+                Err(e) => summary
+                    .errors
+                    .push(format!("cleanup {}: {e}", items[idx].path.display())),
+            }
+        }
+        emit_progress(items, idx, processed, summary, on_progress);
     }
 }
 

@@ -1,14 +1,14 @@
 //! File and folder discovery, media filtering, tag parsing, and streaming BLAKE3 hashing
 //! for batch import pipelines.
 
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use foldhash::{HashSet, HashSetExt};
 use vault_store::guess_mime;
 
-use crate::{is_supported_image_mime, is_supported_video_mime};
+use crate::{is_supported_audio_mime, is_supported_image_mime, is_supported_video_mime};
 
 /// Options controlling how local files and folders are discovered before import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,18 +38,30 @@ pub struct ScannedImportItem {
     pub folder_album: Option<String>,
 }
 
+/// Per-source aggregate stats captured during a single scan pass so UI layers never re-scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceScanSummary {
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub file_count: usize,
+    pub total_bytes: u64,
+}
+
 /// Aggregated result of scanning one or more file/folder paths.
 #[derive(Debug, Clone, Default)]
 pub struct ScanResult {
     pub items: Vec<ScannedImportItem>,
     pub total_bytes: u64,
     pub filtered_out: usize,
+    pub source_summaries: Vec<SourceScanSummary>,
 }
 
 /// Check whether `path` has a supported image or video file extension.
 pub fn is_media_path(path: &Path) -> bool {
     let mime = guess_mime(path);
-    is_supported_image_mime(&mime) || is_supported_video_mime(&mime)
+    is_supported_image_mime(&mime)
+        || is_supported_video_mime(&mime)
+        || is_supported_audio_mime(&mime)
 }
 
 /// Parse a user-entered tag string (comma, semicolon, or newline separated) into
@@ -85,18 +97,60 @@ pub fn compute_file_blake3(path: &Path) -> io::Result<[u8; 32]> {
     Ok(*hasher.finalize().as_bytes())
 }
 
-/// Discover all importable files from a mixed list of file and folder paths.
+/// Discover all importable files from a mixed list of file and folder paths in a single pass.
 pub fn scan_import_sources(sources: &[PathBuf], options: ScanOptions) -> ScanResult {
-    let mut result = ScanResult::default();
+    let mut result = ScanResult {
+        source_summaries: Vec::with_capacity(sources.len()),
+        ..ScanResult::default()
+    };
     let mut seen_paths: HashSet<PathBuf> = HashSet::new();
 
     for src in sources {
-        if src.is_file() {
-            collect_single_file(src, None, None, options, &mut seen_paths, &mut result);
-        } else if src.is_dir() {
+        let before_count = result.items.len();
+        let before_bytes = result.total_bytes;
+
+        let Ok(meta) = fs::metadata(src) else {
+            result.source_summaries.push(SourceScanSummary {
+                path: src.clone(),
+                is_dir: false,
+                file_count: 0,
+                total_bytes: 0,
+            });
+            continue;
+        };
+
+        let is_dir = meta.is_dir();
+        if meta.is_file() {
+            let key = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
+            collect_single_file(
+                src,
+                key,
+                meta.len(),
+                None,
+                None,
+                options,
+                &mut seen_paths,
+                &mut result,
+            );
+        } else if is_dir {
             let root_name = folder_display_name(src);
-            walk_directory(src, src, &root_name, options, &mut seen_paths, &mut result);
+            let canon_root = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
+            walk_directory(
+                &canon_root,
+                &canon_root,
+                &root_name,
+                options,
+                &mut seen_paths,
+                &mut result,
+            );
         }
+
+        result.source_summaries.push(SourceScanSummary {
+            path: src.clone(),
+            is_dir,
+            file_count: result.items.len() - before_count,
+            total_bytes: result.total_bytes.saturating_sub(before_bytes),
+        });
     }
 
     result.items.sort_by(|a, b| a.path.cmp(&b.path));
@@ -111,54 +165,83 @@ fn walk_directory(
     seen_paths: &mut HashSet<PathBuf>,
     result: &mut ScanResult,
 ) {
-    let Ok(entries) = fs::read_dir(dir) else {
+    let Ok(read_dir) = fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|de| de.path())).collect();
-    paths.sort();
+    let mut entries: Vec<fs::DirEntry> = read_dir.filter_map(Result::ok).collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
 
-    for path in paths {
+    for entry in entries {
+        let path = entry.path();
         if is_ignored_dir_entry(&path) {
             continue;
         }
-        if path.is_dir() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+
+        let (is_dir, is_file, is_symlink) = (ft.is_dir(), ft.is_file(), ft.is_symlink());
+        if is_dir {
             if options.recursive {
                 walk_directory(base_dir, &path, root_name, options, seen_paths, result);
             }
             continue;
         }
-        if path.is_file() {
+
+        if is_file {
+            let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
             let rel_vpath = build_folder_virtual_path(base_dir, &path, root_name);
             let album_name = build_folder_album_name(base_dir, &path, root_name);
             collect_single_file(
                 &path,
+                path.clone(),
+                size_bytes,
                 Some(rel_vpath),
                 Some(album_name),
                 options,
                 seen_paths,
                 result,
             );
+        } else if is_symlink && let Ok(meta) = fs::metadata(&path) {
+            if meta.is_dir() && options.recursive {
+                walk_directory(base_dir, &path, root_name, options, seen_paths, result);
+            } else if meta.is_file() {
+                let key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let rel_vpath = build_folder_virtual_path(base_dir, &path, root_name);
+                let album_name = build_folder_album_name(base_dir, &path, root_name);
+                collect_single_file(
+                    &path,
+                    key,
+                    meta.len(),
+                    Some(rel_vpath),
+                    Some(album_name),
+                    options,
+                    seen_paths,
+                    result,
+                );
+            }
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_single_file(
     path: &Path,
+    dedup_key: PathBuf,
+    size_bytes: u64,
     virtual_path: Option<String>,
     folder_album: Option<String>,
     options: ScanOptions,
     seen_paths: &mut HashSet<PathBuf>,
     result: &mut ScanResult,
 ) {
-    let key = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if !seen_paths.insert(key) {
+    if !seen_paths.insert(dedup_key) {
         return;
     }
     if options.media_only && !is_media_path(path) {
         result.filtered_out += 1;
         return;
     }
-    let size_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let vpath = virtual_path.unwrap_or_else(|| {
         let name = path
             .file_name()
@@ -235,4 +318,52 @@ fn build_folder_album_name(base_dir: &Path, file_path: &Path, root_name: &str) -
         Some(sub) => format!("{root_name} / {sub}"),
         None => root_name.to_string(),
     }
+}
+
+/// Optional cleanup action applied to original source files ONLY after they are encrypted
+/// and durably committed into the vault. Skipped duplicates and failed files are never touched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PostImportAction {
+    /// Keep original files untouched on disk (default).
+    #[default]
+    Keep,
+    /// Delete the original source file after verified vault commit.
+    Delete,
+    /// Overwrite the original source file with zeros, sync to disk, then delete it.
+    ShredAndDelete,
+}
+
+/// Safely delete or zero-overwrite + delete `path` according to `action`.
+pub fn cleanup_source_file(path: &Path, action: PostImportAction) -> io::Result<()> {
+    match action {
+        PostImportAction::Keep => Ok(()),
+        PostImportAction::Delete => fs::remove_file(path),
+        PostImportAction::ShredAndDelete => {
+            shred_file_contents(path)?;
+            fs::remove_file(path)
+        }
+    }
+}
+
+fn shred_file_contents(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.file_type().is_file() {
+        return Ok(());
+    }
+    let total_len = meta.len();
+    if total_len == 0 {
+        return Ok(());
+    }
+    let mut file = OpenOptions::new().write(true).open(path)?;
+    file.seek(SeekFrom::Start(0))?;
+    let zeros = [0u8; 64 * 1024];
+    let mut remaining = total_len;
+    while remaining > 0 {
+        let to_write = remaining.min(zeros.len() as u64) as usize;
+        file.write_all(&zeros[..to_write])?;
+        remaining -= to_write as u64;
+    }
+    file.sync_all()?;
+    file.set_len(0)?;
+    Ok(())
 }

@@ -10,6 +10,18 @@ msgstr ""
 msgid "+ tag (Enter)"
 msgstr "+ 標籤 (Enter)"
 
+msgid "10 min"
+msgstr "10 分鐘"
+
+msgid "15 min"
+msgstr "15 分鐘"
+
+msgid "30 min"
+msgstr "30 分鐘"
+
+msgid "5 min"
+msgstr "5 分鐘"
+
 msgid "A zero-knowledge encrypted photo, video, and private file safe built with Pure Rust + Slint."
 msgstr "基於純 Rust + Slint 建構的零知識加密相片、影片與私密檔案保管庫。"
 
@@ -31,6 +43,9 @@ msgstr "新增檔案"
 msgid "Add Folders"
 msgstr "新增資料夾"
 
+msgid "Add an encrypted note (searchable across vault)..."
+msgstr "新增加密備註（支援全庫搜尋）..."
+
 msgid "Add multiple files or whole directories to encrypt and import them in one batch."
 msgstr "新增一個或多個檔案、整個資料夾，一次性加密並批次匯入保險庫。"
 
@@ -39,6 +54,12 @@ msgstr "已加入標籤 '#{}' 至 {} 個檔案"
 
 msgid "Added {} file(s) to album"
 msgstr "已將 {} 個檔案加入相簿"
+
+msgid "Album description..."
+msgstr "相簿簡介..."
+
+msgid "Album name..."
+msgstr "相簿名稱..."
 
 msgid "All Files"
 msgstr "全部檔案"
@@ -55,11 +76,29 @@ msgstr "外觀"
 msgid "Assign to Album"
 msgstr "歸入指定相簿"
 
+msgid "Attach File"
+msgstr "綁定現有檔案"
+
+msgid "Audio"
+msgstr "音訊"
+
 msgid "Audio Accompaniment Engine"
 msgstr "音訊伴音引擎"
 
+msgid "Audio playback backend unavailable"
+msgstr "音訊播放後端不可用"
+
+msgid "Audio playback error: {}"
+msgstr "音訊播放錯誤：{}"
+
 msgid "Auto Album by Folder"
 msgstr "按資料夾自動建相簿"
+
+msgid "Auto-Next"
+msgstr "自動連播"
+
+msgid "Auto-locked due to inactivity — keys zeroized"
+msgstr "由於長時間無操作已自動鎖定 — 記憶體金鑰已擦除"
 
 msgid "Backdrop Blur Preset"
 msgstr "背景毛玻璃預設"
@@ -70,6 +109,12 @@ msgstr "批次匯入"
 msgid "Batch Tags (comma-separated)"
 msgstr "批次標籤（逗號分隔）"
 
+msgid "Batch export finished: {} exported, {} failed"
+msgstr "批次匯出完成：成功 {} 個，失敗 {} 個"
+
+msgid "Batch exported {} file(s) to {} (BLAKE3 verified)"
+msgstr "已批次匯出 {} 個檔案至 {}（已通過 BLAKE3 校驗）"
+
 msgid "Batch import cancelled: {} imported, {} skipped, {} failed"
 msgstr "批次匯入已取消：成功 {} 個，跳過 {} 個，失敗 {} 個"
 
@@ -79,20 +124,47 @@ msgstr "批次匯入完成：成功 {} 個，跳過 {} 個，失敗 {} 個"
 msgid "Batch import done: {} imported, {} skipped, {} failed ({} album(s) created)"
 msgstr "批次匯入完成：成功 {} 個，跳過 {} 個，失敗 {} 個（新建 {} 個相簿）"
 
+msgid "Batch import done: {} imported, {} skipped, {} failed ({} source(s) cleaned)"
+msgstr "批次匯入完成：成功 {} 個，略過 {} 個，失敗 {} 個（已清理 {} 個來源檔案）"
+
 msgid "Batch tag..."
 msgstr "批次標記..."
+
+msgid "Bootstrap a new local device replica from an existing encrypted remote (Folder/NAS, WebDAV, or S3)."
+msgstr "從既有加密遠端（資料夾/NAS、WebDAV 或 S3）拉取並建立新的本機裝置副本。"
 
 msgid "Browse"
 msgstr "瀏覽"
 
+msgid "Bucket Name"
+msgstr "儲存貯體名稱 (Bucket)"
+
 msgid "Bucket name"
 msgstr "儲存貯體名稱"
+
+msgid "CAMERA"
+msgstr "相機裝置"
+
+msgid "CAPTURED"
+msgstr "拍攝時間"
+
+msgid "CC Off"
+msgstr "字幕關"
 
 msgid "Cancel"
 msgstr "取消"
 
 msgid "Cancel Import"
 msgstr "取消匯入"
+
+msgid "Capture"
+msgstr "擷幀入庫"
+
+msgid "Captured frame '{}' into vault"
+msgstr "已將影片擷幀「{}」加密存入保管庫"
+
+msgid "Capturing encrypted video frame..."
+msgstr "正在擷取並加密目前影片幀..."
 
 msgid "Change Master Password"
 msgstr "變更主密碼"
@@ -106,14 +178,47 @@ msgstr "密碼套件：Argon2id + XChaCha20-Poly1305（256 KiB 分塊 AEAD）"
 msgid "Clear"
 msgstr "清除"
 
+msgid "Clear Cover"
+msgstr "清除封面"
+
 msgid "Clear RAM Cache"
 msgstr "清除記憶體快取"
+
+msgid "Cleared album cover"
+msgstr "已清除相簿封面"
 
 msgid "Click Export to decrypt and save a BLAKE3-verified copy."
 msgstr "點擊「匯出」可在本地解密並儲存經 BLAKE3 驗證的副本。"
 
 msgid "Click Import to encrypt photos or videos, or Sync to pull from a remote vault."
 msgstr "點擊「匯入」加密相片或影片，或點擊「同步」從遠端保管庫拉取。"
+
+msgid "Clipboard Auto-Clear for Copied Secrets"
+msgstr "剪貼簿敏感內容定時自動清空"
+
+msgid "Clipboard automatically cleared"
+msgstr "剪貼簿已自動清空"
+
+msgid "Clipboard copy failed: {}"
+msgstr "複製到剪貼簿失敗：{}"
+
+msgid "Clone & Unlock"
+msgstr "複製並解鎖"
+
+msgid "Clone Remote"
+msgstr "從遠端複製"
+
+msgid "Clone Vault from Remote"
+msgstr "從遠端複製保管庫"
+
+msgid "Clone failed: {}"
+msgstr "複製失敗：{}"
+
+msgid "Cloned remote vault ({} files, {} chunks)"
+msgstr "已複製遠端保管庫（{} 個檔案，{} 個密文區塊）"
+
+msgid "Cloning remote vault..."
+msgstr "正在複製遠端保管庫..."
 
 msgid "Close"
 msgstr "關閉"
@@ -124,8 +229,26 @@ msgstr "主題模式"
 msgid "Confirm Master Password"
 msgstr "確認主密碼"
 
+msgid "Confirm current password to rotate recovery key..."
+msgstr "輸入目前主密碼以輪換恢復金鑰..."
+
 msgid "Confirm new master password"
 msgstr "請再次輸入新主密碼"
+
+msgid "Copied to clipboard"
+msgstr "已複製到剪貼簿"
+
+msgid "Copied to clipboard (auto-clears in {}s)"
+msgstr "已複製到剪貼簿（{} 秒後自動清空）"
+
+msgid "Copied to clipboard — auto-clearing in {}s"
+msgstr "已複製到剪貼簿 — {} 秒後自動清空"
+
+msgid "Copy Key"
+msgstr "複製金鑰"
+
+msgid "Covers the vault window with a privacy curtain to guard against shoulder surfing and accidental screen sharing."
+msgstr "以隱私遮罩覆蓋保管庫視窗，防止旁人窺屏與意外分享螢幕。"
 
 msgid "Create Encrypted Vault"
 msgstr "建立加密保管庫"
@@ -135,6 +258,12 @@ msgstr "新建保管庫"
 
 msgid "Create album failed: {}"
 msgstr "建立相簿失敗: {}"
+
+msgid "Create note failed: {}"
+msgstr "建立加密筆記失敗：{}"
+
+msgid "Created encrypted note '{}'"
+msgstr "已建立加密筆記「{}」"
 
 msgid "Created virtual album '{}'"
 msgstr "已建立虛擬相簿「{}」"
@@ -160,6 +289,9 @@ msgstr "已清除解碼影像記憶體快取"
 msgid "Decrypting"
 msgstr "解密中"
 
+msgid "Decrypting and exporting {} file(s)..."
+msgstr "正在解密並匯出 {} 個檔案..."
+
 msgid "Decrypting and exporting {}..."
 msgstr "正在解密並匯出 {}..."
 
@@ -169,20 +301,17 @@ msgstr "正在記憶體中解密..."
 msgid "Default"
 msgstr "預設"
 
-msgid "Delete"
-msgstr "刪除"
+msgid "Delete After Commit"
+msgstr "入庫後刪除來源檔案"
+
+msgid "Delete Forever"
+msgstr "永久刪除"
 
 msgid "Delete album failed: {}"
 msgstr "刪除相簿失敗: {}"
 
-msgid "Delete failed: {}"
-msgstr "刪除失敗: {}"
-
 msgid "Deleted virtual album (files preserved)"
 msgstr "已刪除虛擬相簿（原始檔案已保留）"
-
-msgid "Deleted {} and freed chunks"
-msgstr "已刪除 {} 並回收空閒區塊"
 
 msgid "Deriving key (Argon2id)..."
 msgstr "正在衍生金鑰 (Argon2id)..."
@@ -193,11 +322,41 @@ msgstr "關閉所有彈窗彈簧動效與卡片懸停過渡動畫。"
 msgid "Done"
 msgstr "完成"
 
+msgid "EXIF & File Info"
+msgstr "EXIF 與檔案詳情"
+
+msgid "EXPOSURE"
+msgstr "曝光參數"
+
+msgid "Edit Album"
+msgstr "編輯相簿"
+
+msgid "Edit Encrypted Text"
+msgstr "編輯加密文字"
+
+msgid "Empty Trash"
+msgstr "清空資源回收筒"
+
+msgid "Empty trash failed: {}"
+msgstr "清空資源回收筒失敗：{}"
+
+msgid "Encrypt & Save to Vault"
+msgstr "加密並存入保管庫"
+
 msgid "Encrypted Document / Binary File"
 msgstr "加密文件 / 二進位檔案"
 
 msgid "Encrypted Edition"
 msgstr "零知識加密版"
+
+msgid "Encrypted PDF Text Preview (Install pdftoppm for graphical page rendering)"
+msgstr "加密 PDF 文字預覽（安裝 pdftoppm 後支援圖形逐頁渲染）"
+
+msgid "Encrypted Text / Markdown Viewer (RAM-only)"
+msgstr "加密文字 / Markdown 檢視器（純記憶體零落碟）"
+
+msgid "Encrypted Text Viewer (Preview truncated — export for full file)"
+msgstr "加密文字檢視器（預覽已截斷 — 請匯出檢視完整檔案）"
 
 msgid "Encrypted Video Streaming"
 msgstr "加密影片串流播放"
@@ -214,8 +373,20 @@ msgstr "正在加密：{}"
 msgid "Endpoint URL (optional for AWS S3)"
 msgstr "服務端點 URL（AWS S3 可留空）"
 
+msgid "Enroll a hardware USB file or generated keyfile as an additional VMK unlock slot (compatible with v1 vaults)."
+msgstr "綁定隨身碟檔案或新產生的隨機金鑰檔作為額外的 VMK 解鎖槽位（相容 v1 保管庫）。"
+
+msgid "Enrolled Keyfile (Header v2)"
+msgstr "已綁定的金鑰檔（Header v2）"
+
 msgid "Enter master password"
 msgstr "請輸入主密碼"
+
+msgid "Enter vault master password"
+msgstr "輸入保管庫主密碼"
+
+msgid "Exit Fullscreen (F)"
+msgstr "退出全螢幕 (F)"
 
 msgid "Export"
 msgstr "匯出"
@@ -229,11 +400,20 @@ msgstr "匯出失敗: {}"
 msgid "Exported {} ({}, BLAKE3 verified)"
 msgstr "已匯出 {}（{}，BLAKE3 驗證通過）"
 
+msgid "FILE & ENCRYPTION"
+msgstr "檔案與加密資訊"
+
 msgid "Failed to create vault: {}"
 msgstr "建立保管庫失敗: {}"
 
 msgid "Failed to decode image: {}"
 msgstr "解碼圖片失敗: {}"
+
+msgid "Failed to decrypt PDF in RAM"
+msgstr "記憶體中解密 PDF 失敗"
+
+msgid "Failed to decrypt text: {}"
+msgstr "解密文字失敗：{}"
 
 msgid "Failed to read vault index: {}"
 msgstr "讀取保管庫索引失敗: {}"
@@ -256,6 +436,9 @@ msgstr "待匯入檔案與資料夾"
 msgid "Files and CRDT metadata logs are AEAD-encrypted before upload. Credentials stay inside your encrypted local database."
 msgstr "所有檔案區塊與 CRDT 中繼資料日誌皆在本地經 AEAD 加密後才上傳；同步憑證僅存於本地加密資料庫中。"
 
+msgid "Flip"
+msgstr "鏡像"
+
 msgid "Folder / NAS"
 msgstr "資料夾 / NAS"
 
@@ -265,11 +448,32 @@ msgstr "資料夾 · {} 個檔案 · {}"
 msgid "Follow System"
 msgstr "跟隨系統"
 
+msgid "Frame capture failed: {}"
+msgstr "影片擷幀失敗：{}"
+
 msgid "Frosted"
 msgstr "磨砂玻璃"
 
+msgid "Full"
+msgstr "全螢幕"
+
+msgid "GPS LOCATION"
+msgstr "GPS 位置"
+
+msgid "Generate Keyfile"
+msgstr "產生金鑰檔"
+
+msgid "Header Format: v{} · Vault ID: {}"
+msgstr "標頭格式：v{} · 保管庫 ID：{}"
+
+msgid "Hidden for privacy"
+msgstr "已為隱私隱藏"
+
 msgid "I Have Saved It Safely"
 msgstr "我已妥善保存"
+
+msgid "Idle Auto-Lock Timeout (Ctrl+L for Instant Lock)"
+msgstr "閒置自動鎖定逾時（Ctrl+L 緊急一鍵鎖定）"
 
 msgid "Ignore non-media documents, hidden files, and OS temp files."
 msgstr "自動忽略非媒體文件、隱藏檔案以及系統暫存檔。"
@@ -295,8 +499,47 @@ msgstr "完整性驗證失敗：{} 個檔案損毀（共 {} 個）"
 msgid "Integrity OK: {} files ({} encrypted chunks verified)"
 msgstr "完整性驗證通過：{} 個檔案（已驗證 {} 個密文區塊）"
 
+msgid "Interval: {}s"
+msgstr "間隔：{}秒"
+
 msgid "Invalid recovery key format."
 msgstr "復原金鑰格式無效。"
+
+msgid "Keep Originals"
+msgstr "保留來源檔案"
+
+msgid "Key slot revoked."
+msgstr "已撤銷該金鑰槽位。"
+
+msgid "Keyfile"
+msgstr "金鑰檔"
+
+msgid "Keyfile Available — Switch to Keyfile Unlock"
+msgstr "偵測到已綁定金鑰檔 — 切換金鑰檔解鎖"
+
+msgid "Keyfile Unlock Slots (Header v2) & Recovery Rotation"
+msgstr "金鑰檔槽位（Header v2）與恢復金鑰輪換"
+
+msgid "Keyfile enroll failed: {}"
+msgstr "綁定金鑰檔失敗：{}"
+
+msgid "Keyfile enrolled (Header v2)."
+msgstr "金鑰檔已綁定（Header v2）。"
+
+msgid "Keyfile generated and enrolled (Header v2)."
+msgstr "已產生並綁定金鑰檔（Header v2）。"
+
+msgid "Keyfile label (e.g. USB Key)..."
+msgstr "金鑰檔備註名（如：隨身碟金鑰）..."
+
+msgid "Keyfile read failed: {}"
+msgstr "讀取金鑰檔失敗：{}"
+
+msgid "Keyfile write failed: {}"
+msgstr "寫入金鑰檔失敗：{}"
+
+msgid "LENS"
+msgstr "鏡頭"
 
 msgid "LIBRARY"
 msgstr "媒體庫"
@@ -307,11 +550,20 @@ msgstr "淺色"
 msgid "Lime"
 msgstr "青檸綠"
 
+msgid "Local Destination Directory"
+msgstr "本機目標目錄"
+
 msgid "Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"
 msgstr "本地索引：純 Rust redb（4 KiB 頁級 AEAD 整庫加密）"
 
 msgid "Lock"
 msgstr "鎖定"
+
+msgid "Lock Vault"
+msgstr "立即鎖定"
+
+msgid "Mask GPS"
+msgstr "隱藏 GPS"
 
 msgid "Master Password"
 msgstr "主密碼"
@@ -334,8 +586,23 @@ msgstr "記憶體預算（鎖定保管庫時立即清零）"
 msgid "Monochrome"
 msgstr "極簡黑白"
 
+msgid "Move to Trash failed: {}"
+msgstr "移至資源回收筒失敗：{}"
+
+msgid "Moved {} file(s) to Trash"
+msgstr "已將 {} 個檔案移至資源回收筒"
+
+msgid "Moved {} to Trash"
+msgstr "已將 {} 移至資源回收筒"
+
 msgid "Native cpal (Audio Master Clock)"
 msgstr "原生 cpal（音訊主時鐘同步）"
+
+msgid "New Encrypted Markdown Note"
+msgstr "新增加密 Markdown 筆記"
+
+msgid "New Note"
+msgstr "新增筆記"
 
 msgid "New album..."
 msgstr "新建相簿..."
@@ -343,20 +610,50 @@ msgstr "新建相簿..."
 msgid "New encrypted vault created"
 msgstr "已建立新的加密保管庫"
 
+msgid "New file name..."
+msgstr "輸入新檔案名稱..."
+
 msgid "New master password (at least 8 characters)"
 msgstr "請輸入新主密碼（至少 8 個字元）"
+
+msgid "Next Page"
+msgstr "下一頁"
 
 msgid "No Album"
 msgstr "不歸入相簿"
 
+msgid "No camera EXIF tags embedded in this file."
+msgstr "此檔案未包含相機 EXIF 中繼資料。"
+
+msgid "No decoded video frame available to capture"
+msgstr "暫無可擷取的已解碼影片幀"
+
+msgid "No description yet — click Edit Album to customize."
+msgstr "尚無簡介 — 點擊「編輯相簿」自訂名稱與簡介。"
+
 msgid "No encrypted files in this view"
 msgstr "目前檢視下暫無加密檔案"
+
+msgid "No extra keyfile slots enrolled yet."
+msgstr "尚未綁定任何額外的金鑰檔槽位。"
 
 msgid "No files or folders queued yet"
 msgstr "尚未新增待匯入檔案或資料夾"
 
 msgid "No tags yet"
 msgstr "尚無標籤"
+
+msgid "Note title (e.g. secret-ideas.md)..."
+msgstr "筆記標題（例如 secret-ideas.md）..."
+
+msgid "Note:"
+msgstr "備註："
+
+msgid "Off"
+msgstr "關閉"
+
+msgid "Operation failed: {}"
+msgstr "操作失敗：{}"
 
 msgid "Or enter a new album name..."
 msgstr "或輸入新相簿名稱..."
@@ -366,6 +663,9 @@ msgstr "整理與歸類"
 
 msgid "Original"
 msgstr "檢視原圖"
+
+msgid "Original Plaintext Source Files"
+msgstr "加密入庫後的原明文檔案處理"
 
 msgid "Other Files"
 msgstr "其他檔案"
@@ -379,8 +679,23 @@ msgstr "變更主密碼失敗：{}"
 msgid "Passwords do not match."
 msgstr "兩次輸入的密碼不相符。"
 
+msgid "Path to remote sync directory..."
+msgstr "遠端同步目錄路徑..."
+
 msgid "Pause"
 msgstr "暫停"
+
+msgid "Pause GIF"
+msgstr "暫停動圖"
+
+msgid "Permanently deleted file and freed chunks"
+msgstr "已永久刪除檔案並回收密文區塊"
+
+msgid "Permanently deleted {} file(s) and freed chunks"
+msgstr "已永久刪除 {} 個檔案並回收密文區塊"
+
+msgid "Permanently deleted {} file(s) from Trash"
+msgstr "已從資源回收筒永久刪除 {} 個檔案"
 
 msgid "Photos"
 msgstr "相片"
@@ -388,8 +703,20 @@ msgstr "相片"
 msgid "Play"
 msgstr "播放"
 
+msgid "Play GIF"
+msgstr "播放動圖"
+
 msgid "Playback Decode Max Resolution"
 msgstr "影片播放最大解碼解析度"
+
+msgid "Please enter a WebDAV endpoint URL."
+msgstr "請輸入 WebDAV 端點 URL。"
+
+msgid "Please enter a note title."
+msgstr "請輸入筆記標題。"
+
+msgid "Please enter an S3 bucket name."
+msgstr "請輸入 S3 儲存貯體名稱。"
 
 msgid "Please enter both vault directory and master password."
 msgstr "請輸入保管庫目錄與主密碼。"
@@ -397,14 +724,35 @@ msgstr "請輸入保管庫目錄與主密碼。"
 msgid "Please enter both vault directory and recovery key."
 msgstr "請輸入保管庫目錄與復原金鑰。"
 
+msgid "Please enter the vault master password."
+msgstr "請輸入保管庫主密碼。"
+
 msgid "Please enter your current master password."
 msgstr "請輸入目前主密碼。"
 
 msgid "Please select a directory for the new vault."
 msgstr "請選擇新保管庫的存放目錄。"
 
+msgid "Please select a local destination directory."
+msgstr "請選擇本機目標目錄。"
+
+msgid "Please select a remote folder / NAS directory."
+msgstr "請選擇遠端資料夾 / NAS 目錄。"
+
 msgid "Please select a remote sync folder."
 msgstr "請選擇遠端同步資料夾。"
+
+msgid "Please select both vault directory and keyfile."
+msgstr "請同時選擇保管庫目錄與金鑰檔。"
+
+msgid "Prev Page"
+msgstr "上一頁"
+
+msgid "Privacy Shield (Auto-Hide When Minimized / Ctrl+Shift+H)"
+msgstr "隱私遮罩（最小化自動遮蔽 / Ctrl+Shift+H）"
+
+msgid "Privacy Shield Active"
+msgstr "隱私遮罩已開啟"
 
 msgid "Private Vault"
 msgstr "私密保管庫"
@@ -414,6 +762,9 @@ msgstr "私密保管庫 — 零知識加密相簿與檔案保險箱"
 
 msgid "Quick Unlock with Windows Hello"
 msgstr "使用 Windows Hello 快速解鎖"
+
+msgid "Re-encrypted and saved '{}'"
+msgstr "已重新加密並儲存「{}」"
 
 msgid "Re-enter master password"
 msgstr "請再次輸入主密碼"
@@ -433,6 +784,12 @@ msgstr "復原金鑰"
 msgid "Recovery Key (Base32)"
 msgstr "復原金鑰 (Base32)"
 
+msgid "Recovery key rotated — previous recovery key is now invalid."
+msgstr "恢復金鑰已輪換 — 舊恢復金鑰已立即失效。"
+
+msgid "Recovery rotation failed: {}"
+msgstr "輪換恢復金鑰失敗：{}"
+
 msgid "Recovery unlock failed: {}"
 msgstr "使用復原金鑰解鎖失敗: {}"
 
@@ -442,20 +799,89 @@ msgstr "減少動態效果"
 msgid "Region"
 msgstr "區域"
 
+msgid "Remote Encrypted Folder"
+msgstr "遠端加密資料夾"
+
 msgid "Remote Sync Folder"
 msgstr "遠端同步資料夾"
 
 msgid "Remote prefix (e.g. /vault)"
 msgstr "遠端路徑前綴（例如 /vault）"
 
+msgid "Rename"
+msgstr "重新命名"
+
+msgid "Rename failed: {}"
+msgstr "重新命名失敗：{}"
+
+msgid "Renamed file to '{}'"
+msgstr "已將檔案重新命名為「{}」"
+
+msgid "Restore"
+msgstr "還原"
+
+msgid "Restored file from Trash"
+msgstr "已從資源回收筒還原檔案"
+
+msgid "Restored {} file(s) from Trash"
+msgstr "已從資源回收筒還原 {} 個檔案"
+
+msgid "Resume View"
+msgstr "恢復顯示"
+
+msgid "Reveal GPS"
+msgstr "顯示 GPS"
+
+msgid "Revoke"
+msgstr "撤銷"
+
+msgid "Revoke failed: {}"
+msgstr "撤銷失敗：{}"
+
+msgid "Rotate"
+msgstr "旋轉"
+
+msgid "Rotate Key"
+msgstr "輪換金鑰"
+
+msgid "Rotate Recovery Key"
+msgstr "輪換恢復金鑰"
+
+msgid "S3 Endpoint (optional for AWS)"
+msgstr "S3 端點位址（AWS 官方可留空）"
+
 msgid "S3 bucket name is required."
 msgstr "請填寫 S3 儲存貯體名稱。"
+
+msgid "SOFTWARE"
+msgstr "軟體"
+
+msgid "Save"
+msgstr "儲存"
 
 msgid "Save & Sync Now"
 msgstr "儲存並立即同步"
 
+msgid "Save Encrypted"
+msgstr "加密儲存"
+
+msgid "Save Generated Keyfile"
+msgstr "儲存產生的金鑰檔"
+
+msgid "Save Note"
+msgstr "儲存備註"
+
 msgid "Save Your Recovery Key"
 msgstr "請妥善保存您的復原金鑰"
+
+msgid "Save note failed: {}"
+msgstr "儲存備註失敗：{}"
+
+msgid "Save text failed: {}"
+msgstr "儲存加密文字失敗：{}"
+
+msgid "Saved encrypted note"
+msgstr "已儲存加密備註"
 
 msgid "Scan subfolders recursively"
 msgstr "遞迴掃描子資料夾"
@@ -469,11 +895,23 @@ msgstr "Secret Access Key"
 msgid "Security"
 msgstr "安全性"
 
+msgid "Select Empty Local Vault Destination"
+msgstr "選擇空的本機保管庫目標目錄"
+
 msgid "Select Files for Batch Import"
 msgstr "選擇要批次匯入的檔案"
 
+msgid "Select Folder for Batch Export"
+msgstr "選擇批次匯出目標資料夾"
+
 msgid "Select Folders for Batch Import"
 msgstr "選擇要批次匯入的資料夾"
+
+msgid "Select Keyfile to Enroll"
+msgstr "選擇要綁定的金鑰檔"
+
+msgid "Select Keyfile to Unlock Vault"
+msgstr "選擇用於解鎖保管庫的金鑰檔"
 
 msgid "Select Private Vault Directory"
 msgstr "選擇私密保管庫目錄"
@@ -484,14 +922,32 @@ msgstr "選擇遠端加密同步資料夾"
 msgid "Select a local or mounted NAS folder..."
 msgstr "選擇本地資料夾或已掛載的 NAS 目錄..."
 
+msgid "Select an empty local folder..."
+msgstr "選擇一個空的本機目錄..."
+
+msgid "Select enrolled keyfile path..."
+msgstr "選擇已綁定的金鑰檔路徑..."
+
 msgid "Select or enter vault folder path..."
 msgstr "選擇或輸入保管庫目錄路徑..."
+
+msgid "Session & Privacy Protection"
+msgstr "工作階段安全與隱私保護"
+
+msgid "Set as Album Cover"
+msgstr "設為相簿封面"
+
+msgid "Set cover failed: {}"
+msgstr "設定封面失敗：{}"
 
 msgid "Settings"
 msgstr "設定"
 
 msgid "Settings Center"
 msgstr "設定中心"
+
+msgid "Shred & Delete"
+msgstr "覆寫粉碎並刪除"
 
 msgid "Skip duplicate files (BLAKE3)"
 msgstr "自動跳過重複檔案（BLAKE3）"
@@ -502,11 +958,11 @@ msgstr "已跳過：{}"
 msgid "Sky Blue"
 msgstr "天空藍"
 
+msgid "Slideshow"
+msgstr "幻燈片"
+
 msgid "Star"
 msgstr "收藏"
-
-msgid "Starred"
-msgstr "已收藏"
 
 msgid "Starred {} selected file(s)"
 msgstr "已收藏選取的 {} 個檔案"
@@ -514,11 +970,17 @@ msgstr "已收藏選取的 {} 個檔案"
 msgid "Start Import"
 msgstr "開始批次匯入"
 
+msgid "Stop ({}s)"
+msgstr "停止 ({}s)"
+
 msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
 msgstr "將庫主金鑰安全存入 Windows 認證管理員（僅限本機，絕不同步雲端），通過 PIN、指紋或臉部驗證後即可快速解鎖。"
 
 msgid "Streaming encrypted video..."
 msgstr "正在記憶體串流解密影片..."
+
+msgid "Subtitle load failed: {}"
+msgstr "載入字幕失敗：{}"
 
 msgid "Sync"
 msgstr "同步"
@@ -541,6 +1003,15 @@ msgstr "標籤篩選"
 msgid "Theme & Language"
 msgstr "主題與語言"
 
+msgid "This PDF uses compressed/scanned streams. Click Export to save a verified copy, or install poppler (pdftoppm) for in-memory page rendering."
+msgstr "此 PDF 使用壓縮或掃描頁面流。可點擊匯出儲存校驗副本，或安裝 poppler (pdftoppm) 啟用純記憶體逐頁渲染。"
+
+msgid "Trash"
+msgstr "資源回收筒"
+
+msgid "Trash ({} item(s)) — files here keep encrypted chunks until permanently deleted."
+msgstr "資源回收筒（共 {} 項）— 此處檔案仍保留加密區塊，永久刪除後才會釋放磁碟空間。"
+
 msgid "UI Language"
 msgstr "介面語言"
 
@@ -553,6 +1024,9 @@ msgstr "解鎖保管庫"
 msgid "Unlock failed: {}"
 msgstr "解鎖失敗: {}"
 
+msgid "Unlock with Keyfile"
+msgstr "使用金鑰檔解鎖"
+
 msgid "Unlock with Recovery Key"
 msgstr "使用復原金鑰解鎖"
 
@@ -562,11 +1036,23 @@ msgstr "使用 Windows Hello 解鎖"
 msgid "Unlocked via recovery key"
 msgstr "已透過復原金鑰解鎖"
 
+msgid "Unsupported remote backend mode."
+msgstr "不支援的遠端儲存類型。"
+
 msgid "Unsupported sync backend mode."
 msgstr "不支援的同步後端類型。"
 
 msgid "Update Master Password"
 msgstr "更新主密碼"
+
+msgid "Update album failed: {}"
+msgstr "更新相簿失敗：{}"
+
+msgid "Updated album '{}'"
+msgstr "已更新相簿「{}」"
+
+msgid "Updated cover for album '{}'"
+msgstr "已更新相簿「{}」的封面"
 
 msgid "Updating password..."
 msgstr "正在更新主密碼..."
@@ -583,14 +1069,17 @@ msgstr "保管庫密碼學資訊"
 msgid "Vault Directory"
 msgstr "保管庫目錄"
 
-msgid "Vault ID: {}"
-msgstr "保管庫 ID：{}"
+msgid "Vault contents are hidden to protect against shoulder surfing and screen capture."
+msgstr "保管庫內容已隱藏，以防止旁人窺屏或意外擷取螢幕。"
 
 msgid "Vault locked — keys zeroized from memory"
 msgstr "保管庫已鎖定 — 記憶體金鑰已清零"
 
 msgid "Vault unlocked (zero-knowledge session active)"
 msgstr "保管庫已解鎖（零知識工作階段生效）"
+
+msgid "Vault unlocked via Keyfile"
+msgstr "已透過金鑰檔解鎖保管庫"
 
 msgid "Vault unlocked via Windows Hello"
 msgstr "已透過 Windows Hello 解鎖保管庫"
@@ -613,6 +1102,9 @@ msgstr "正在驗證全部密文區塊與 BLAKE3 摘要..."
 msgid "Video"
 msgstr "影片"
 
+msgid "Video decode stream failed"
+msgstr "影片解碼流啟動失敗"
+
 msgid "Video playback error: {}"
 msgstr "影片播放錯誤: {}"
 
@@ -624,6 +1116,18 @@ msgstr "紫羅蘭"
 
 msgid "Virtual Album Assignment"
 msgstr "虛擬相簿歸類"
+
+msgid "Warning: Committed source files will be overwritten with zeros and permanently removed. Skipped duplicates are kept."
+msgstr "警告：成功加密入庫的來源檔案將被全零覆寫並永久刪除（略過的重複檔案不受影響）。"
+
+msgid "Warning: Committed source files will be removed from disk after encryption. Skipped duplicates are kept."
+msgstr "警告：成功加密入庫的來源檔案將從磁碟刪除（略過的重複檔案不受影響）。"
+
+msgid "WebDAV Password"
+msgstr "WebDAV 密碼"
+
+msgid "WebDAV Username"
+msgstr "WebDAV 使用者名稱"
 
 msgid "WebDAV endpoint URL"
 msgstr "WebDAV 端點 URL"
@@ -654,6 +1158,9 @@ msgstr "請將此金鑰抄錄並離線妥善保存。該金鑰僅顯示一次，
 
 msgid "Zero-Knowledge Encrypted Safe"
 msgstr "零知識密碼學安全保險箱"
+
+msgid "Zero-disk-plaintext encrypted audio stream"
+msgstr "零明文落碟加密音訊流"
 
 msgid "Zero-knowledge local encryption (XChaCha20-Poly1305)"
 msgstr "零知識本機加密（XChaCha20-Poly1305）"

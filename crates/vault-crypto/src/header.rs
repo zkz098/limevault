@@ -1,24 +1,29 @@
 use argon2::{Algorithm, Argon2, Params, Version};
-use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::{Aead, Payload},
-};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::{
     error::CryptoError,
+    header_aead::{
+        HEADER_MAGIC_V1, HEADER_MAGIC_V2, derive_keyfile_kek, sanitize_label, unwrap_extra_vmk,
+        unwrap_primary_vmk, wrap_extra_vmk, wrap_primary_vmk,
+    },
     keys::{
         KeyEncryptionKey, RecoveryKey, VaultKeys, VaultMasterKey, random_bytes_16, random_bytes_32,
-        random_nonce_24,
     },
 };
 
-const HEADER_MAGIC: &[u8; 6] = b"PVLT\x00\x01";
-const HEADER_VERSION: u16 = 1;
+pub use crate::header_aead::{
+    HEADER_VERSION_V1, HEADER_VERSION_V2, KeySlot, generate_keyfile_bytes,
+};
+
 const SLOT_PASSWORD: u8 = 1;
 const SLOT_RECOVERY: u8 = 2;
+const SLOT_KEYFILE: u8 = 3;
+const SLOT_EXTRA_PASSWORD: u8 = 4;
+
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_EXTRA_SLOTS: usize = 32;
 
 /// Argon2id parameters persisted inside `vault.header`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,15 +72,59 @@ impl Argon2Params {
     }
 }
 
-/// An AEAD-wrapped Vault Master Key slot.
+/// Type and KDF parameters of a v2 dynamic key slot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeySlot {
-    pub nonce: [u8; 24],
-    pub ciphertext: Vec<u8>,
+pub enum ExtraSlotKind {
+    /// Unlock using an arbitrary keyfile (its BLAKE3 digest combined with a 32-byte random salt).
+    Keyfile { salt: [u8; 32] },
+    /// Additional password slot with independent salt and Argon2id parameters.
+    Password {
+        salt: [u8; 32],
+        argon2: Argon2Params,
+    },
+}
+
+/// A v2 dynamic key slot wrapping the same Vault Master Key (`VMK`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtraKeySlot {
+    pub slot_id: [u8; 16],
+    pub label: String,
+    pub kind: ExtraSlotKind,
+    pub wrapped: KeySlot,
+}
+
+impl ExtraKeySlot {
+    pub fn is_keyfile(&self) -> bool {
+        matches!(self.kind, ExtraSlotKind::Keyfile { .. })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct VaultHeaderV1Wire {
+    version: u16,
+    vault_id: [u8; 16],
+    kdf_salt: [u8; 32],
+    argon2: Argon2Params,
+    password_slot: KeySlot,
+    recovery_slot: KeySlot,
+}
+
+#[derive(Serialize, Deserialize)]
+struct VaultHeaderV2Wire {
+    version: u16,
+    vault_id: [u8; 16],
+    kdf_salt: [u8; 32],
+    argon2: Argon2Params,
+    password_slot: KeySlot,
+    recovery_slot: KeySlot,
+    extra_slots: Vec<ExtraKeySlot>,
 }
 
 /// Persistent header stored in `<vault-root>/vault.header`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Supports reading legacy v1 (`PVLT\x00\x01`) headers losslessly and creating/upgrading
+/// to v2 (`PVLT\x00\x02`) headers with dynamic multi-slot authentication (Keyfile / extra passwords).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultHeader {
     pub version: u16,
     pub vault_id: [u8; 16],
@@ -83,11 +132,28 @@ pub struct VaultHeader {
     pub argon2: Argon2Params,
     pub password_slot: KeySlot,
     pub recovery_slot: KeySlot,
+    pub extra_slots: Vec<ExtraKeySlot>,
 }
 
 impl VaultHeader {
-    /// Create a brand-new vault header, generating fresh `vault_id`, `VMK`, and `RecoveryKey`.
+    /// Create a brand-new v2 vault header, generating fresh `vault_id`, `VMK`, and `RecoveryKey`.
     pub fn create(
+        password: &[u8],
+        argon2: Argon2Params,
+    ) -> Result<(Self, VaultKeys, RecoveryKey), CryptoError> {
+        Self::create_with_version(HEADER_VERSION_V2, password, argon2)
+    }
+
+    /// Create a legacy v1 vault header (primarily for backward-compatibility testing).
+    pub fn create_v1(
+        password: &[u8],
+        argon2: Argon2Params,
+    ) -> Result<(Self, VaultKeys, RecoveryKey), CryptoError> {
+        Self::create_with_version(HEADER_VERSION_V1, password, argon2)
+    }
+
+    fn create_with_version(
+        version: u16,
         password: &[u8],
         argon2: Argon2Params,
     ) -> Result<(Self, VaultKeys, RecoveryKey), CryptoError> {
@@ -99,26 +165,47 @@ impl VaultHeader {
         let password_kek = argon2.derive_kek(password, &kdf_salt)?;
         let recovery_kek = recovery_key.derive_kek();
 
-        let password_slot = wrap_vmk(&password_kek, &vmk, &vault_id, SLOT_PASSWORD)?;
-        let recovery_slot = wrap_vmk(&recovery_kek, &vmk, &vault_id, SLOT_RECOVERY)?;
+        let password_slot = wrap_primary_vmk(&password_kek, &vmk, &vault_id, SLOT_PASSWORD)?;
+        let recovery_slot = wrap_primary_vmk(&recovery_kek, &vmk, &vault_id, SLOT_RECOVERY)?;
 
         let header = Self {
-            version: HEADER_VERSION,
+            version,
             vault_id,
             kdf_salt,
             argon2,
             password_slot,
             recovery_slot,
+            extra_slots: Vec::new(),
         };
         let keys = VaultKeys::derive_from_vmk(vmk);
         Ok((header, keys, recovery_key))
     }
 
-    /// Unlock the vault using the user's master password.
+    /// Unlock the vault using the primary master password (or any enrolled extra password slot).
     pub fn unlock_with_password(&self, password: &[u8]) -> Result<VaultKeys, CryptoError> {
         let kek = self.argon2.derive_kek(password, &self.kdf_salt)?;
-        let vmk = unwrap_vmk(&kek, &self.password_slot, &self.vault_id, SLOT_PASSWORD)?;
-        Ok(VaultKeys::derive_from_vmk(vmk))
+        if let Ok(vmk) =
+            unwrap_primary_vmk(&kek, &self.password_slot, &self.vault_id, SLOT_PASSWORD)
+        {
+            return Ok(VaultKeys::derive_from_vmk(vmk));
+        }
+
+        for slot in &self.extra_slots {
+            if let ExtraSlotKind::Password { salt, argon2 } = &slot.kind
+                && let Ok(extra_kek) = argon2.derive_kek(password, salt)
+                && let Ok(vmk) = unwrap_extra_vmk(
+                    &extra_kek,
+                    &slot.wrapped,
+                    &self.vault_id,
+                    SLOT_EXTRA_PASSWORD,
+                    &slot.slot_id,
+                )
+            {
+                return Ok(VaultKeys::derive_from_vmk(vmk));
+            }
+        }
+
+        Err(CryptoError::AuthenticationFailed)
     }
 
     /// Unlock the vault using the high-entropy recovery key.
@@ -127,11 +214,37 @@ impl VaultHeader {
         recovery_key: &RecoveryKey,
     ) -> Result<VaultKeys, CryptoError> {
         let kek = recovery_key.derive_kek();
-        let vmk = unwrap_vmk(&kek, &self.recovery_slot, &self.vault_id, SLOT_RECOVERY)?;
+        let vmk = unwrap_primary_vmk(&kek, &self.recovery_slot, &self.vault_id, SLOT_RECOVERY)?;
         Ok(VaultKeys::derive_from_vmk(vmk))
     }
 
-    /// Change the master password by re-wrapping the existing VMK with a fresh salt and nonce.
+    /// Unlock the vault using raw bytes read from an enrolled keyfile.
+    pub fn unlock_with_keyfile_bytes(
+        &self,
+        keyfile_bytes: &[u8],
+    ) -> Result<VaultKeys, CryptoError> {
+        if keyfile_bytes.is_empty() {
+            return Err(CryptoError::AuthenticationFailed);
+        }
+        let digest = blake3::hash(keyfile_bytes);
+        for slot in &self.extra_slots {
+            if let ExtraSlotKind::Keyfile { salt } = &slot.kind {
+                let kek = derive_keyfile_kek(salt, digest.as_bytes());
+                if let Ok(vmk) = unwrap_extra_vmk(
+                    &kek,
+                    &slot.wrapped,
+                    &self.vault_id,
+                    SLOT_KEYFILE,
+                    &slot.slot_id,
+                ) {
+                    return Ok(VaultKeys::derive_from_vmk(vmk));
+                }
+            }
+        }
+        Err(CryptoError::AuthenticationFailed)
+    }
+
+    /// Change the primary master password by re-wrapping the existing VMK with a fresh salt and nonce.
     /// Does not require re-encrypting any stored files or database pages.
     pub fn rewrap_password(
         &mut self,
@@ -141,100 +254,226 @@ impl VaultHeader {
     ) -> Result<(), CryptoError> {
         let new_salt = random_bytes_32();
         let new_kek = new_argon2.derive_kek(new_password, &new_salt)?;
-        let new_slot = wrap_vmk(&new_kek, vmk, &self.vault_id, SLOT_PASSWORD)?;
+        let new_slot = wrap_primary_vmk(&new_kek, vmk, &self.vault_id, SLOT_PASSWORD)?;
         self.kdf_salt = new_salt;
         self.argon2 = new_argon2;
         self.password_slot = new_slot;
         Ok(())
     }
 
-    /// Serialize to binary format prefixed with magic bytes.
+    /// Rotate the recovery key, replacing `recovery_slot` with a freshly generated high-entropy key.
+    /// The previous recovery key immediately becomes invalid.
+    pub fn rotate_recovery_key(
+        &mut self,
+        vmk: &VaultMasterKey,
+    ) -> Result<RecoveryKey, CryptoError> {
+        let new_recovery = RecoveryKey::generate();
+        let recovery_kek = new_recovery.derive_kek();
+        let new_slot = wrap_primary_vmk(&recovery_kek, vmk, &self.vault_id, SLOT_RECOVERY)?;
+        self.recovery_slot = new_slot;
+        Ok(new_recovery)
+    }
+
+    /// Enroll a keyfile as an additional unlock slot (automatically upgrades a v1 header to v2).
+    pub fn add_keyfile_slot(
+        &mut self,
+        vmk: &VaultMasterKey,
+        label: impl Into<String>,
+        keyfile_bytes: &[u8],
+    ) -> Result<[u8; 16], CryptoError> {
+        if keyfile_bytes.is_empty() {
+            return Err(CryptoError::InvalidHeader("keyfile cannot be empty".into()));
+        }
+        self.ensure_slot_capacity()?;
+        let slot_id = random_bytes_16();
+        let salt = random_bytes_32();
+        let digest = blake3::hash(keyfile_bytes);
+        let kek = derive_keyfile_kek(&salt, digest.as_bytes());
+        let wrapped = wrap_extra_vmk(&kek, vmk, &self.vault_id, SLOT_KEYFILE, &slot_id)?;
+
+        self.version = HEADER_VERSION_V2;
+        self.extra_slots.push(ExtraKeySlot {
+            slot_id,
+            label: sanitize_label(label.into(), "Keyfile"),
+            kind: ExtraSlotKind::Keyfile { salt },
+            wrapped,
+        });
+        Ok(slot_id)
+    }
+
+    /// Enroll an additional password slot (automatically upgrades a v1 header to v2).
+    pub fn add_password_slot(
+        &mut self,
+        vmk: &VaultMasterKey,
+        label: impl Into<String>,
+        password: &[u8],
+        argon2: Argon2Params,
+    ) -> Result<[u8; 16], CryptoError> {
+        if password.is_empty() {
+            return Err(CryptoError::InvalidHeader(
+                "slot password cannot be empty".into(),
+            ));
+        }
+        self.ensure_slot_capacity()?;
+        let slot_id = random_bytes_16();
+        let salt = random_bytes_32();
+        let kek = argon2.derive_kek(password, &salt)?;
+        let wrapped = wrap_extra_vmk(&kek, vmk, &self.vault_id, SLOT_EXTRA_PASSWORD, &slot_id)?;
+
+        self.version = HEADER_VERSION_V2;
+        self.extra_slots.push(ExtraKeySlot {
+            slot_id,
+            label: sanitize_label(label.into(), "Password"),
+            kind: ExtraSlotKind::Password { salt, argon2 },
+            wrapped,
+        });
+        Ok(slot_id)
+    }
+
+    /// Remove a dynamic key slot by `slot_id`. Returns `true` if a slot was removed.
+    pub fn remove_extra_slot(&mut self, slot_id: &[u8; 16]) -> bool {
+        let before = self.extra_slots.len();
+        self.extra_slots.retain(|s| &s.slot_id != slot_id);
+        self.extra_slots.len() != before
+    }
+
+    /// Returns `true` if at least one keyfile slot is enrolled.
+    pub fn has_keyfile_slots(&self) -> bool {
+        self.extra_slots.iter().any(ExtraKeySlot::is_keyfile)
+    }
+
+    fn ensure_slot_capacity(&self) -> Result<(), CryptoError> {
+        if self.extra_slots.len() >= MAX_EXTRA_SLOTS {
+            return Err(CryptoError::InvalidHeader(format!(
+                "maximum extra key slots ({MAX_EXTRA_SLOTS}) reached"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Serialize to binary format prefixed with version-specific magic bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, CryptoError> {
-        let body =
-            postcard::to_allocvec(self).map_err(|e| CryptoError::Serialization(e.to_string()))?;
-        let mut out = Vec::with_capacity(HEADER_MAGIC.len() + body.len());
-        out.extend_from_slice(HEADER_MAGIC);
+        let (magic, body) = match self.version {
+            HEADER_VERSION_V1 => {
+                if !self.extra_slots.is_empty() {
+                    return Err(CryptoError::InvalidHeader(
+                        "v1 header cannot contain extra key slots".into(),
+                    ));
+                }
+                let wire = VaultHeaderV1Wire {
+                    version: self.version,
+                    vault_id: self.vault_id,
+                    kdf_salt: self.kdf_salt,
+                    argon2: self.argon2,
+                    password_slot: self.password_slot.clone(),
+                    recovery_slot: self.recovery_slot.clone(),
+                };
+                let body = postcard::to_allocvec(&wire)
+                    .map_err(|e| CryptoError::Serialization(e.to_string()))?;
+                (HEADER_MAGIC_V1, body)
+            }
+            HEADER_VERSION_V2 => {
+                if self.extra_slots.len() > MAX_EXTRA_SLOTS {
+                    return Err(CryptoError::InvalidHeader(
+                        "header exceeds maximum allowed extra key slots".into(),
+                    ));
+                }
+                let wire = VaultHeaderV2Wire {
+                    version: self.version,
+                    vault_id: self.vault_id,
+                    kdf_salt: self.kdf_salt,
+                    argon2: self.argon2,
+                    password_slot: self.password_slot.clone(),
+                    recovery_slot: self.recovery_slot.clone(),
+                    extra_slots: self.extra_slots.clone(),
+                };
+                let body = postcard::to_allocvec(&wire)
+                    .map_err(|e| CryptoError::Serialization(e.to_string()))?;
+                (HEADER_MAGIC_V2, body)
+            }
+            v => {
+                return Err(CryptoError::InvalidHeader(format!(
+                    "unsupported vault header version: {v}"
+                )));
+            }
+        };
+
+        let total_len = magic.len() + body.len();
+        if total_len > MAX_HEADER_BYTES {
+            return Err(CryptoError::InvalidHeader(
+                "serialized header exceeds maximum allowed size".into(),
+            ));
+        }
+
+        let mut out = Vec::with_capacity(total_len);
+        out.extend_from_slice(magic);
         out.extend_from_slice(&body);
         Ok(out)
     }
 
-    /// Deserialize and validate magic bytes and version.
+    /// Deserialize and validate magic bytes and version (supports both v1 and v2 headers).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         if bytes.len() > MAX_HEADER_BYTES {
             return Err(CryptoError::InvalidHeader(
                 "header exceeds maximum allowed size".into(),
             ));
         }
-        if bytes.len() < HEADER_MAGIC.len() || &bytes[..HEADER_MAGIC.len()] != HEADER_MAGIC {
+        if bytes.len() < HEADER_MAGIC_V1.len() {
             return Err(CryptoError::InvalidHeader(
                 "missing or invalid magic bytes".into(),
             ));
         }
-        let header: Self = postcard::from_bytes(&bytes[HEADER_MAGIC.len()..])
-            .map_err(|e| CryptoError::InvalidHeader(e.to_string()))?;
-        if header.version != HEADER_VERSION {
-            return Err(CryptoError::InvalidHeader(format!(
-                "unsupported vault header version: {}",
-                header.version
-            )));
+
+        let magic = &bytes[..HEADER_MAGIC_V1.len()];
+        let body = &bytes[HEADER_MAGIC_V1.len()..];
+
+        if magic == HEADER_MAGIC_V1 {
+            let wire: VaultHeaderV1Wire = postcard::from_bytes(body)
+                .map_err(|e| CryptoError::InvalidHeader(e.to_string()))?;
+            if wire.version != HEADER_VERSION_V1 {
+                return Err(CryptoError::InvalidHeader(format!(
+                    "header version mismatch for v1 magic: {}",
+                    wire.version
+                )));
+            }
+            return Ok(Self {
+                version: wire.version,
+                vault_id: wire.vault_id,
+                kdf_salt: wire.kdf_salt,
+                argon2: wire.argon2,
+                password_slot: wire.password_slot,
+                recovery_slot: wire.recovery_slot,
+                extra_slots: Vec::new(),
+            });
         }
-        Ok(header)
+
+        if magic == HEADER_MAGIC_V2 {
+            let wire: VaultHeaderV2Wire = postcard::from_bytes(body)
+                .map_err(|e| CryptoError::InvalidHeader(e.to_string()))?;
+            if wire.version != HEADER_VERSION_V2 {
+                return Err(CryptoError::InvalidHeader(format!(
+                    "header version mismatch for v2 magic: {}",
+                    wire.version
+                )));
+            }
+            if wire.extra_slots.len() > MAX_EXTRA_SLOTS {
+                return Err(CryptoError::InvalidHeader(
+                    "header exceeds maximum allowed extra key slots".into(),
+                ));
+            }
+            return Ok(Self {
+                version: wire.version,
+                vault_id: wire.vault_id,
+                kdf_salt: wire.kdf_salt,
+                argon2: wire.argon2,
+                password_slot: wire.password_slot,
+                recovery_slot: wire.recovery_slot,
+                extra_slots: wire.extra_slots,
+            });
+        }
+
+        Err(CryptoError::InvalidHeader(
+            "missing or invalid magic bytes".into(),
+        ))
     }
-}
-
-fn slot_aad(vault_id: &[u8; 16], slot_type: u8) -> [u8; 25] {
-    let mut aad = [0u8; 25];
-    aad[0..6].copy_from_slice(HEADER_MAGIC);
-    aad[6..8].copy_from_slice(&HEADER_VERSION.to_be_bytes());
-    aad[8..24].copy_from_slice(vault_id);
-    aad[24] = slot_type;
-    aad
-}
-
-fn wrap_vmk(
-    kek: &KeyEncryptionKey,
-    vmk: &VaultMasterKey,
-    vault_id: &[u8; 16],
-    slot_type: u8,
-) -> Result<KeySlot, CryptoError> {
-    let cipher = XChaCha20Poly1305::new(kek.as_bytes().into());
-    let nonce = random_nonce_24();
-    let aad = slot_aad(vault_id, slot_type);
-    let ciphertext = cipher
-        .encrypt(
-            XNonce::from_slice(&nonce),
-            Payload {
-                msg: vmk.as_bytes(),
-                aad: &aad,
-            },
-        )
-        .map_err(|_| CryptoError::AuthenticationFailed)?;
-    Ok(KeySlot { nonce, ciphertext })
-}
-
-fn unwrap_vmk(
-    kek: &KeyEncryptionKey,
-    slot: &KeySlot,
-    vault_id: &[u8; 16],
-    slot_type: u8,
-) -> Result<VaultMasterKey, CryptoError> {
-    let cipher = XChaCha20Poly1305::new(kek.as_bytes().into());
-    let aad = slot_aad(vault_id, slot_type);
-    let mut plain = Zeroizing::new(
-        cipher
-            .decrypt(
-                XNonce::from_slice(&slot.nonce),
-                Payload {
-                    msg: &slot.ciphertext,
-                    aad: &aad,
-                },
-            )
-            .map_err(|_| CryptoError::AuthenticationFailed)?,
-    );
-    let bytes: [u8; 32] = plain
-        .as_slice()
-        .try_into()
-        .map_err(|_| CryptoError::InvalidHeader("wrapped VMK has invalid length".into()))?;
-    plain.clear();
-    Ok(VaultMasterKey::from_bytes(bytes))
 }

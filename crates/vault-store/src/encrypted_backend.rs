@@ -1,13 +1,10 @@
 use core::fmt;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::RwLock;
 
-use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::{Aead, Payload},
-};
+use chacha20poly1305::{KeyInit, Tag, XChaCha20Poly1305, XNonce, aead::AeadInPlace};
 use redb::StorageBackend;
 use vault_crypto::{LocalDbKey, random_bytes_32, random_nonce_24};
 use zeroize::Zeroizing;
@@ -21,23 +18,21 @@ pub const PAGE_SIZE: usize = 4096;
 const NONCE_SIZE: usize = 24;
 const TAG_SIZE: usize = 16;
 pub const SLOT_SIZE: usize = NONCE_SIZE + PAGE_SIZE + TAG_SIZE; // 4136 bytes
-
-struct Inner {
-    file: File,
-    db_salt: [u8; 32],
-    logical_len: u64,
-}
+const IO_BATCH_PAGES: usize = 64;
 
 /// Pure-Rust page-level AEAD-encrypted `redb::StorageBackend`.
 ///
 /// Every logical 4 KiB page is stored on disk as an independent 4136-byte slot:
 /// `random_nonce(24B) || XChaCha20-Poly1305(page_plain, AAD = "PVDB1" || db_salt || page_index)`.
 ///
-/// The 80-byte file header is authenticated with keyed BLAKE3 so tampering with either
-/// the header (`db_salt`, `logical_len`) or any page fails authentication immediately.
+/// Uses a cached cipher with in-place AEAD (zero heap allocation per page), positional
+/// `pread`/`pwrite` I/O, batched multi-page transfers, and `RwLock` for concurrent readers.
 pub struct EncryptedPageBackend {
     key: LocalDbKey,
-    inner: Mutex<Inner>,
+    cipher: XChaCha20Poly1305,
+    db_salt: [u8; 32],
+    file: File,
+    logical_len: RwLock<u64>,
 }
 
 impl fmt::Debug for EncryptedPageBackend {
@@ -51,7 +46,7 @@ impl fmt::Debug for EncryptedPageBackend {
 impl EncryptedPageBackend {
     /// Open an existing encrypted database file or initialize a new one if empty/missing.
     pub fn open_or_create(path: impl AsRef<Path>, key: LocalDbKey) -> io::Result<Self> {
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
@@ -59,18 +54,13 @@ impl EncryptedPageBackend {
             .open(path)?;
 
         let phys_len = file.metadata()?.len();
-        let inner = if phys_len == 0 {
+        let (db_salt, logical_len) = if phys_len == 0 {
             let db_salt = random_bytes_32();
-            let logical_len = 0u64;
-            write_header(&mut file, &key, &db_salt, logical_len)?;
+            write_header(&file, &key, &db_salt, 0)?;
             file.sync_all()?;
-            Inner {
-                file,
-                db_salt,
-                logical_len,
-            }
+            (db_salt, 0u64)
         } else {
-            let (db_salt, logical_len) = read_and_verify_header(&mut file, &key)?;
+            let (db_salt, logical_len) = read_and_verify_header(&file, &key)?;
             let expected_pages = logical_len.div_ceil(PAGE_SIZE as u64);
             let expected_phys = HEADER_SIZE + expected_pages * (SLOT_SIZE as u64);
             if phys_len != expected_phys {
@@ -81,102 +71,116 @@ impl EncryptedPageBackend {
                     ),
                 ));
             }
-            Inner {
-                file,
-                db_salt,
-                logical_len,
-            }
+            (db_salt, logical_len)
         };
 
+        let cipher = XChaCha20Poly1305::new(key.as_bytes().into());
         Ok(Self {
             key,
-            inner: Mutex::new(inner),
+            cipher,
+            db_salt,
+            file,
+            logical_len: RwLock::new(logical_len),
         })
     }
 
-    fn page_aad(db_salt: &[u8; 32], page_index: u64) -> [u8; 45] {
+    fn page_aad(&self, page_index: u64) -> [u8; 45] {
         let mut aad = [0u8; 45];
         aad[0..5].copy_from_slice(b"PVDB1");
-        aad[5..37].copy_from_slice(db_salt);
+        aad[5..37].copy_from_slice(&self.db_salt);
         aad[37..45].copy_from_slice(&page_index.to_be_bytes());
         aad
     }
 
-    fn read_page_locked(
-        &self,
-        inner: &mut Inner,
-        page_index: u64,
-    ) -> io::Result<Zeroizing<[u8; PAGE_SIZE]>> {
-        let phys_offset = HEADER_SIZE + page_index * (SLOT_SIZE as u64);
-        inner.file.seek(SeekFrom::Start(phys_offset))?;
-        let mut slot = [0u8; SLOT_SIZE];
-        inner.file.read_exact(&mut slot)?;
+    fn decrypt_slot_in_place(&self, page_index: u64, slot: &mut [u8]) -> io::Result<()> {
+        debug_assert_eq!(slot.len(), SLOT_SIZE);
+        let mut nonce = [0u8; NONCE_SIZE];
+        nonce.copy_from_slice(&slot[..NONCE_SIZE]);
+        let mut tag = [0u8; TAG_SIZE];
+        tag.copy_from_slice(&slot[NONCE_SIZE + PAGE_SIZE..SLOT_SIZE]);
 
-        let nonce = &slot[..NONCE_SIZE];
-        let ciphertext = &slot[NONCE_SIZE..];
-        let aad = Self::page_aad(&inner.db_salt, page_index);
-        let cipher = XChaCha20Poly1305::new(self.key.as_bytes().into());
-        let decrypted = Zeroizing::new(
-            cipher
-                .decrypt(
-                    XNonce::from_slice(nonce),
-                    Payload {
-                        msg: ciphertext,
-                        aad: &aad,
-                    },
+        let aad = self.page_aad(page_index);
+        let body = &mut slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE];
+        self.cipher
+            .decrypt_in_place_detached(
+                XNonce::from_slice(&nonce),
+                &aad,
+                body,
+                Tag::from_slice(&tag),
+            )
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("encrypted DB page {page_index} failed AEAD authentication"),
                 )
-                .map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("encrypted DB page {page_index} failed AEAD authentication"),
-                    )
-                })?,
-        );
-
-        let mut page = Zeroizing::new([0u8; PAGE_SIZE]);
-        if decrypted.len() != PAGE_SIZE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "decrypted DB page had unexpected length",
-            ));
-        }
-        page.copy_from_slice(&decrypted);
-        Ok(page)
+            })
     }
 
-    fn write_page_locked(
+    fn encrypt_into_slot(
         &self,
-        inner: &mut Inner,
         page_index: u64,
         plain: &[u8; PAGE_SIZE],
+        slot: &mut [u8],
     ) -> io::Result<()> {
+        debug_assert_eq!(slot.len(), SLOT_SIZE);
         let nonce = random_nonce_24();
-        let aad = Self::page_aad(&inner.db_salt, page_index);
-        let cipher = XChaCha20Poly1305::new(self.key.as_bytes().into());
-        let ciphertext = cipher
-            .encrypt(
+        slot[..NONCE_SIZE].copy_from_slice(&nonce);
+        slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE].copy_from_slice(plain);
+
+        let aad = self.page_aad(page_index);
+        let tag = self
+            .cipher
+            .encrypt_in_place_detached(
                 XNonce::from_slice(&nonce),
-                Payload {
-                    msg: plain,
-                    aad: &aad,
-                },
+                &aad,
+                &mut slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE],
             )
             .map_err(|_| io::Error::other("AEAD encryption failed"))?;
-
-        debug_assert_eq!(ciphertext.len(), PAGE_SIZE + TAG_SIZE);
-
-        let mut slot = [0u8; SLOT_SIZE];
-        slot[..NONCE_SIZE].copy_from_slice(&nonce);
-        slot[NONCE_SIZE..].copy_from_slice(&ciphertext);
-
-        let phys_offset = HEADER_SIZE + page_index * (SLOT_SIZE as u64);
-        inner.file.seek(SeekFrom::Start(phys_offset))?;
-        inner.file.write_all(&slot)?;
+        slot[NONCE_SIZE + PAGE_SIZE..SLOT_SIZE].copy_from_slice(&tag);
         Ok(())
     }
 
-    fn set_len_locked(&self, inner: &mut Inner, new_len: u64) -> io::Result<()> {
-        let old_len = inner.logical_len;
+    fn read_single_page(&self, page_index: u64) -> io::Result<Zeroizing<[u8; PAGE_SIZE]>> {
+        let phys_offset = HEADER_SIZE + page_index * (SLOT_SIZE as u64);
+        let mut slot = Zeroizing::new([0u8; SLOT_SIZE]);
+        read_exact_at(&self.file, &mut *slot, phys_offset)?;
+        self.decrypt_slot_in_place(page_index, &mut *slot)?;
+
+        let mut page = Zeroizing::new([0u8; PAGE_SIZE]);
+        page.copy_from_slice(&slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE]);
+        Ok(page)
+    }
+
+    fn write_single_page(&self, page_index: u64, plain: &[u8; PAGE_SIZE]) -> io::Result<()> {
+        let mut slot = [0u8; SLOT_SIZE];
+        self.encrypt_into_slot(page_index, plain, &mut slot)?;
+        let phys_offset = HEADER_SIZE + page_index * (SLOT_SIZE as u64);
+        write_all_at(&self.file, &slot, phys_offset)
+    }
+
+    fn write_zero_pages(&self, start_page: u64, end_page: u64) -> io::Result<()> {
+        let zeros = [0u8; PAGE_SIZE];
+        let total = (end_page - start_page) as usize;
+        let batch_pages = total.min(IO_BATCH_PAGES);
+        let mut batch_buf = vec![0u8; batch_pages * SLOT_SIZE];
+
+        let mut cur = start_page;
+        while cur < end_page {
+            let count = ((end_page - cur) as usize).min(batch_pages);
+            let slice = &mut batch_buf[..count * SLOT_SIZE];
+            for i in 0..count {
+                let slot = &mut slice[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
+                self.encrypt_into_slot(cur + i as u64, &zeros, slot)?;
+            }
+            let phys_offset = HEADER_SIZE + cur * (SLOT_SIZE as u64);
+            write_all_at(&self.file, slice, phys_offset)?;
+            cur += count as u64;
+        }
+        Ok(())
+    }
+
+    fn set_len_locked(&self, logical_len: &mut u64, new_len: u64) -> io::Result<()> {
+        let old_len = *logical_len;
         if new_len == old_len {
             return Ok(());
         }
@@ -185,137 +189,254 @@ impl EncryptedPageBackend {
         let new_pages = new_len.div_ceil(PAGE_SIZE as u64);
 
         if new_len > old_len {
-            // Initialize every newly added logical page with authenticated ciphertext of zeros.
-            let zeros = [0u8; PAGE_SIZE];
-            for page_idx in old_pages..new_pages {
-                self.write_page_locked(inner, page_idx, &zeros)?;
+            if new_pages > old_pages {
+                self.write_zero_pages(old_pages, new_pages)?;
             }
         } else {
-            // If shrinking into the middle of a page, zero out the tail bytes so they
-            // are guaranteed zero if the file later grows again.
             let rem = (new_len % (PAGE_SIZE as u64)) as usize;
             if rem != 0 {
                 let last_page_idx = new_pages - 1;
-                let mut page = self.read_page_locked(inner, last_page_idx)?;
+                let mut page = self.read_single_page(last_page_idx)?;
                 page[rem..].fill(0);
-                self.write_page_locked(inner, last_page_idx, &page)?;
+                self.write_single_page(last_page_idx, &page)?;
             }
             let new_phys_len = HEADER_SIZE + new_pages * (SLOT_SIZE as u64);
-            inner.file.set_len(new_phys_len)?;
+            self.file.set_len(new_phys_len)?;
         }
 
-        inner.logical_len = new_len;
-        write_header(&mut inner.file, &self.key, &inner.db_salt, new_len)?;
+        *logical_len = new_len;
+        write_header(&self.file, &self.key, &self.db_salt, new_len)?;
+        Ok(())
+    }
+
+    fn read_page_range(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
+        let len = out.len();
+        let first_page = offset / (PAGE_SIZE as u64);
+        let last_page = (offset + len as u64 - 1) / (PAGE_SIZE as u64);
+        let total_pages = (last_page - first_page + 1) as usize;
+
+        if total_pages == 1 {
+            let page = self.read_single_page(first_page)?;
+            let page_off = (offset % (PAGE_SIZE as u64)) as usize;
+            out.copy_from_slice(&page[page_off..page_off + len]);
+            return Ok(());
+        }
+
+        let batch_cap = total_pages.min(IO_BATCH_PAGES);
+        let mut raw = Zeroizing::new(vec![0u8; batch_cap * SLOT_SIZE]);
+        let mut cursor = 0usize;
+        let mut cur_offset = offset;
+
+        while cursor < len {
+            let start_page = cur_offset / (PAGE_SIZE as u64);
+            let remaining_pages = (last_page - start_page + 1) as usize;
+            let count = remaining_pages.min(batch_cap);
+            let buf = &mut raw[..count * SLOT_SIZE];
+
+            let phys_offset = HEADER_SIZE + start_page * (SLOT_SIZE as u64);
+            read_exact_at(&self.file, buf, phys_offset)?;
+
+            for i in 0..count {
+                let page_idx = start_page + i as u64;
+                let slot = &mut buf[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
+                self.decrypt_slot_in_place(page_idx, slot)?;
+
+                let page_off = (cur_offset % (PAGE_SIZE as u64)) as usize;
+                let chunk_len = (PAGE_SIZE - page_off).min(len - cursor);
+                let plain = &slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE];
+                out[cursor..cursor + chunk_len]
+                    .copy_from_slice(&plain[page_off..page_off + chunk_len]);
+                cursor += chunk_len;
+                cur_offset += chunk_len as u64;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_aligned_full_pages(&self, start_page: u64, data: &[u8]) -> io::Result<()> {
+        let total_pages = data.len() / PAGE_SIZE;
+        let batch_cap = total_pages.min(IO_BATCH_PAGES);
+        let mut raw = vec![0u8; batch_cap * SLOT_SIZE];
+        let mut written_pages = 0usize;
+
+        while written_pages < total_pages {
+            let count = (total_pages - written_pages).min(batch_cap);
+            let slice = &mut raw[..count * SLOT_SIZE];
+            for i in 0..count {
+                let p_off = (written_pages + i) * PAGE_SIZE;
+                let plain: &[u8; PAGE_SIZE] = data[p_off..p_off + PAGE_SIZE]
+                    .try_into()
+                    .expect("exact page slice");
+                let slot = &mut slice[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
+                self.encrypt_into_slot(start_page + (written_pages + i) as u64, plain, slot)?;
+            }
+            let phys_offset =
+                HEADER_SIZE + (start_page + written_pages as u64) * (SLOT_SIZE as u64);
+            write_all_at(&self.file, slice, phys_offset)?;
+            written_pages += count;
+        }
         Ok(())
     }
 }
 
 impl StorageBackend for EncryptedPageBackend {
     fn len(&self) -> Result<u64, io::Error> {
-        let inner = self
-            .inner
-            .lock()
-            .map_err(|_| io::Error::other("encrypted backend mutex poisoned"))?;
-        Ok(inner.logical_len)
+        let len = self
+            .logical_len
+            .read()
+            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
+        Ok(*len)
     }
 
     fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>, io::Error> {
         if len == 0 {
             return Ok(Vec::new());
         }
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| io::Error::other("encrypted backend mutex poisoned"))?;
+        let logical_len = self
+            .logical_len
+            .read()
+            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
         let end = offset
             .checked_add(len as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "read offset overflow"))?;
-        if end > inner.logical_len {
+        if end > *logical_len {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 format!(
                     "read [{offset}..{end}) exceeds logical length {}",
-                    inner.logical_len
+                    *logical_len
                 ),
             ));
         }
 
         let mut out = vec![0u8; len];
-        let mut cursor = 0usize;
-        let mut cur_offset = offset;
-
-        while cursor < len {
-            let page_idx = cur_offset / (PAGE_SIZE as u64);
-            let page_off = (cur_offset % (PAGE_SIZE as u64)) as usize;
-            let chunk_len = (PAGE_SIZE - page_off).min(len - cursor);
-
-            let page = self.read_page_locked(&mut inner, page_idx)?;
-            out[cursor..cursor + chunk_len].copy_from_slice(&page[page_off..page_off + chunk_len]);
-
-            cursor += chunk_len;
-            cur_offset += chunk_len as u64;
-        }
+        self.read_page_range(offset, &mut out)?;
         Ok(out)
     }
 
     fn set_len(&self, len: u64) -> Result<(), io::Error> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| io::Error::other("encrypted backend mutex poisoned"))?;
-        self.set_len_locked(&mut inner, len)
+        let mut logical_len = self
+            .logical_len
+            .write()
+            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
+        self.set_len_locked(&mut logical_len, len)
     }
 
     fn sync_data(&self, _eventual: bool) -> Result<(), io::Error> {
-        let inner = self
-            .inner
-            .lock()
-            .map_err(|_| io::Error::other("encrypted backend mutex poisoned"))?;
-        inner.file.sync_data()
+        let _guard = self
+            .logical_len
+            .read()
+            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
+        self.file.sync_data()
     }
 
     fn write(&self, offset: u64, data: &[u8]) -> Result<(), io::Error> {
         if data.is_empty() {
             return Ok(());
         }
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| io::Error::other("encrypted backend mutex poisoned"))?;
+        let mut logical_len = self
+            .logical_len
+            .write()
+            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
 
         let end = offset
             .checked_add(data.len() as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write offset overflow"))?;
-        if end > inner.logical_len {
-            self.set_len_locked(&mut inner, end)?;
+        if end > *logical_len {
+            self.set_len_locked(&mut logical_len, end)?;
         }
 
         let mut cursor = 0usize;
         let mut cur_offset = offset;
 
-        while cursor < data.len() {
+        // Leading unaligned partial page
+        let head_off = (cur_offset % (PAGE_SIZE as u64)) as usize;
+        if head_off != 0 {
             let page_idx = cur_offset / (PAGE_SIZE as u64);
-            let page_off = (cur_offset % (PAGE_SIZE as u64)) as usize;
-            let chunk_len = (PAGE_SIZE - page_off).min(data.len() - cursor);
-
-            if page_off == 0 && chunk_len == PAGE_SIZE {
-                // Full aligned page write: no need to decrypt previous content.
-                let mut page = Zeroizing::new([0u8; PAGE_SIZE]);
-                page.copy_from_slice(&data[cursor..cursor + PAGE_SIZE]);
-                self.write_page_locked(&mut inner, page_idx, &page)?;
-            } else {
-                // Partial page write: authenticated Read-Modify-Write.
-                let mut page = self.read_page_locked(&mut inner, page_idx)?;
-                page[page_off..page_off + chunk_len]
-                    .copy_from_slice(&data[cursor..cursor + chunk_len]);
-                self.write_page_locked(&mut inner, page_idx, &page)?;
-            }
-
+            let chunk_len = (PAGE_SIZE - head_off).min(data.len());
+            let mut page = self.read_single_page(page_idx)?;
+            page[head_off..head_off + chunk_len].copy_from_slice(&data[..chunk_len]);
+            self.write_single_page(page_idx, &page)?;
             cursor += chunk_len;
             cur_offset += chunk_len as u64;
         }
+
+        // Middle aligned full pages (batched write)
+        let full_pages = (data.len() - cursor) / PAGE_SIZE;
+        if full_pages > 0 {
+            let start_page = cur_offset / (PAGE_SIZE as u64);
+            let full_bytes = full_pages * PAGE_SIZE;
+            self.write_aligned_full_pages(start_page, &data[cursor..cursor + full_bytes])?;
+            cursor += full_bytes;
+            cur_offset += full_bytes as u64;
+        }
+
+        // Trailing partial page
+        if cursor < data.len() {
+            let page_idx = cur_offset / (PAGE_SIZE as u64);
+            let tail_len = data.len() - cursor;
+            let mut page = self.read_single_page(page_idx)?;
+            page[..tail_len].copy_from_slice(&data[cursor..]);
+            self.write_single_page(page_idx, &page)?;
+        }
         Ok(())
     }
+}
+
+#[cfg(unix)]
+fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.read_exact_at(buf, offset)
+}
+
+#[cfg(unix)]
+fn write_all_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.write_all_at(buf, offset)
+}
+
+#[cfg(windows)]
+fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !buf.is_empty() {
+        match file.seek_read(buf, offset) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "failed to fill whole buffer",
+                ));
+            }
+            Ok(n) => {
+                buf = &mut buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn write_all_at(file: &File, mut buf: &[u8], mut offset: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !buf.is_empty() {
+        match file.seek_write(buf, offset) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "failed to write whole buffer",
+                ));
+            }
+            Ok(n) => {
+                buf = &buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 fn header_mac(key: &LocalDbKey, body: &[u8; HEADER_BODY_LEN]) -> blake3::Hash {
@@ -323,7 +444,7 @@ fn header_mac(key: &LocalDbKey, body: &[u8; HEADER_BODY_LEN]) -> blake3::Hash {
 }
 
 fn write_header(
-    file: &mut File,
+    file: &File,
     key: &LocalDbKey,
     db_salt: &[u8; 32],
     logical_len: u64,
@@ -338,15 +459,12 @@ fn write_header(
     buf[..HEADER_BODY_LEN].copy_from_slice(&body);
     buf[HEADER_BODY_LEN..].copy_from_slice(mac.as_bytes());
 
-    file.seek(SeekFrom::Start(0))?;
-    file.write_all(&buf)?;
-    Ok(())
+    write_all_at(file, &buf, 0)
 }
 
-fn read_and_verify_header(file: &mut File, key: &LocalDbKey) -> io::Result<([u8; 32], u64)> {
-    file.seek(SeekFrom::Start(0))?;
+fn read_and_verify_header(file: &File, key: &LocalDbKey) -> io::Result<([u8; 32], u64)> {
     let mut buf = [0u8; HEADER_BODY_LEN + HEADER_MAC_LEN];
-    file.read_exact(&mut buf)?;
+    read_exact_at(file, &mut buf, 0)?;
 
     let body: &[u8; HEADER_BODY_LEN] = buf[..HEADER_BODY_LEN]
         .try_into()

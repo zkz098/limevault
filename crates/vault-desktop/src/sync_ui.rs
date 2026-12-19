@@ -9,6 +9,7 @@ use crate::{
     MainWindow,
     i18n::{tr, tr_fmt},
     state::trigger_refresh_on_ui,
+    workers,
 };
 
 pub fn wire_sync_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
@@ -66,8 +67,8 @@ fn wire_submit_sync(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>)
         ui.set_status_text(tr_fmt("Syncing with {}...", &[&summary_name]).into());
         let ui_weak_inner = ui.as_weak();
 
-        rayon::spawn(move || {
-            let result = run_sync_blocking(vault, cfg);
+        workers::spawn_async(async move {
+            let result = run_sync_async(vault, cfg).await;
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak_inner.upgrade() else {
                     return;
@@ -89,11 +90,10 @@ fn wire_submit_sync(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>)
     });
 }
 
-fn run_sync_blocking(vault: Arc<Vault>, cfg: RemoteConfig) -> Result<String, String> {
+async fn run_sync_async(vault: Arc<Vault>, cfg: RemoteConfig) -> Result<String, String> {
     save_remote_config(&vault, &cfg).map_err(|e| e.to_string())?;
     let engine = SyncEngine::from_config(vault, &cfg).map_err(|e| e.to_string())?;
-    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-    let report = rt.block_on(engine.sync()).map_err(|e| e.to_string())?;
+    let report = engine.sync().await.map_err(|e| e.to_string())?;
 
     if report.is_noop() {
         let s = cfg.display_summary();

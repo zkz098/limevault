@@ -1,0 +1,355 @@
+import { Theme } from "theme.slint";
+import {
+    CustomTextInput,
+    DangerButton,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+} from "controls.slint";
+import { AlbumEntry } from "types.slint";
+
+export global VaultExtras {
+    // Trash state
+    in-out property <bool> trash-view: false;
+    in-out property <int> trash-count: 0;
+
+    // Active album banner / editor state
+    in-out property <bool> has-active-album: false;
+    in-out property <string> active-album-id: "";
+    in-out property <string> active-album-name: "";
+    in-out property <string> active-album-desc: "";
+    in-out property <image> active-album-cover;
+    in-out property <bool> active-album-has-cover: false;
+    in-out property <bool> editing-album: false;
+    in-out property <string> edit-album-name: "";
+    in-out property <string> edit-album-desc: "";
+
+    // Lightbox note, rename, album cover & trash state
+    in-out property <string> lightbox-note-input: "";
+    in-out property <string> lightbox-rename-input: "";
+    in-out property <bool> lightbox-renaming: false;
+    in-out property <bool> lightbox-in-trash: false;
+
+    // Clone Remote modal state
+    in-out property <bool> clone-modal-open: false;
+    in-out property <string> clone-dest-dir: "";
+    in-out property <string> clone-password: "";
+    in-out property <int> clone-backend-mode: 0;
+    in-out property <string> clone-fs-root: "";
+    in-out property <string> clone-webdav-endpoint: "";
+    in-out property <string> clone-webdav-user: "";
+    in-out property <string> clone-webdav-password: "";
+    in-out property <string> clone-s3-endpoint: "";
+    in-out property <string> clone-s3-region: "auto";
+    in-out property <string> clone-s3-bucket: "";
+    in-out property <string> clone-s3-access-key: "";
+    in-out property <string> clone-s3-secret-key: "";
+    in-out property <string> clone-remote-root: "/";
+    in-out property <bool> clone-busy: false;
+    in-out property <string> clone-error: "";
+
+    // Callbacks
+    callback select-trash-view();
+    callback empty-trash();
+    callback batch-trash();
+    callback batch-restore();
+    callback batch-purge();
+    callback batch-export();
+    callback save-album-details();
+    callback clear-album-cover();
+    callback lightbox-save-note();
+    callback lightbox-submit-rename();
+    callback lightbox-set-as-album-cover(string);
+    callback lightbox-restore-file();
+    callback lightbox-purge-file();
+    callback browse-clone-dest();
+    callback browse-clone-fs-root();
+    callback submit-clone-remote();
+}
+
+export component AlbumHeaderBar inherits Rectangle {
+    visible: VaultExtras.has-active-album && !VaultExtras.trash-view;
+    height: self.visible ? content.preferred-height : 0px;
+    clip: true;
+    background: Theme.bg_sidebar;
+    border-width: self.visible ? 1px : 0px;
+    border-color: Theme.border_subtle;
+
+    content := VerticalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        if !VaultExtras.editing-album : HorizontalLayout {
+            spacing: 14px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 12px;
+                horizontal-stretch: 1;
+
+                if VaultExtras.active-album-has-cover : Rectangle {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 8px;
+                    clip: true;
+                    border-width: 1px;
+                    border-color: Theme.border_card;
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: VaultExtras.active-album-cover;
+                        image-fit: cover;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: VaultExtras.active-album-name;
+                        color: Theme.text_primary;
+                        font-size: 14px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: VaultExtras.active-album-desc != ""
+                            ? VaultExtras.active-album-desc
+                            : @tr("No description yet — click Edit Album to customize.");
+                        color: Theme.text_muted;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                if VaultExtras.active-album-has-cover : SecondaryButton {
+                    button-height: 30px;
+                    text: @tr("Clear Cover");
+                    clicked => { VaultExtras.clear-album-cover(); }
+                }
+                SecondaryButton {
+                    button-height: 30px;
+                    text: @tr("Edit Album");
+                    clicked => {
+                        VaultExtras.edit-album-name = VaultExtras.active-album-name;
+                        VaultExtras.edit-album-desc = VaultExtras.active-album-desc;
+                        VaultExtras.editing-album = true;
+                    }
+                }
+            }
+        }
+
+        if VaultExtras.editing-album : HorizontalLayout {
+            spacing: 10px;
+            CustomTextInput {
+                horizontal-stretch: 1;
+                input-height: 32px;
+                placeholder: @tr("Album name...");
+                text <=> VaultExtras.edit-album-name;
+                accepted => { VaultExtras.save-album-details(); }
+            }
+            CustomTextInput {
+                horizontal-stretch: 2;
+                input-height: 32px;
+                placeholder: @tr("Album description...");
+                text <=> VaultExtras.edit-album-desc;
+                accepted => { VaultExtras.save-album-details(); }
+            }
+            PrimaryButton {
+                button-height: 32px;
+                text: @tr("Save");
+                clicked => { VaultExtras.save-album-details(); }
+            }
+            SecondaryButton {
+                button-height: 32px;
+                text: @tr("Cancel");
+                clicked => { VaultExtras.editing-album = false; }
+            }
+        }
+    }
+}
+
+export component TrashBannerBar inherits Rectangle {
+    visible: VaultExtras.trash-view;
+    height: self.visible ? 50px : 0px;
+    clip: true;
+    background: Theme.status_danger_surface;
+    border-width: self.visible ? 1px : 0px;
+    border-color: Theme.status_danger;
+
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 12px;
+        alignment: space-between;
+
+        Text {
+            text: @tr("Trash ({} item(s)) — files here keep encrypted chunks until permanently deleted.", VaultExtras.trash-count);
+            color: Theme.status_danger_text;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if VaultExtras.trash-count > 0 : DangerButton {
+            button-height: 32px;
+            icon: @image-url("assets/icons/trash.svg");
+            text: @tr("Empty Trash");
+            clicked => { VaultExtras.empty-trash(); }
+        }
+    }
+}
+
+export component BatchActionBar inherits Rectangle {
+    in property <int> selected-count: 0;
+    in property <[AlbumEntry]> sidebar-albums: [];
+    in-out property <string> batch-tag-input: "";
+
+    callback batch-favorite();
+    callback batch-add-tag(string);
+    callback batch-add-to-album(string);
+    callback batch-clear-selection();
+
+    height: root.selected-count > 0 ? 52px : 0px;
+    opacity: root.selected-count > 0 ? 1.0 : 0.0;
+    visible: root.selected-count > 0 || self.height > 0.5px;
+    animate height, opacity { duration: Theme.anim_normal; easing: ease-out; }
+    clip: true;
+    background: Theme.accent_tint;
+    border-width: root.selected-count > 0 ? 1px : 0px;
+    border-color: Theme.accent_primary;
+
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 8px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: @tr("{} selected", root.selected-count);
+                color: Theme.accent_primary;
+                font-size: 12px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            if !VaultExtras.trash-view : SecondaryButton {
+                button-height: 32px;
+                icon: @image-url("assets/icons/star.svg");
+                text: @tr("Star");
+                clicked => { root.batch-favorite(); }
+            }
+            if !VaultExtras.trash-view : SecondaryButton {
+                button-height: 32px;
+                icon: @image-url("assets/icons/download.svg");
+                text: @tr("Export");
+                clicked => { VaultExtras.batch-export(); }
+            }
+            if !VaultExtras.trash-view : CustomTextInput {
+                horizontal-stretch: 0;
+                width: 140px;
+                input-height: 32px;
+                placeholder: @tr("Batch tag...");
+                text <=> root.batch-tag-input;
+                accepted => {
+                    if (root.batch-tag-input != "") {
+                        root.batch-add-tag(root.batch-tag-input);
+                        root.batch-tag-input = "";
+                    }
+                }
+            }
+            if !VaultExtras.trash-view : HorizontalLayout {
+                spacing: 6px;
+                for alb in root.sidebar-albums : VerticalLayout {
+                    alignment: center;
+                    FilterPill {
+                        label: "+ " + alb.name;
+                        active: false;
+                        clicked => { root.batch-add-to-album(alb.album-id); }
+                    }
+                }
+            }
+            if !VaultExtras.trash-view : DangerButton {
+                button-height: 32px;
+                icon: @image-url("assets/icons/trash.svg");
+                text: @tr("Trash");
+                clicked => { VaultExtras.batch-trash(); }
+            }
+
+            if VaultExtras.trash-view : PrimaryButton {
+                button-height: 32px;
+                text: @tr("Restore");
+                clicked => { VaultExtras.batch-restore(); }
+            }
+            if VaultExtras.trash-view : DangerButton {
+                button-height: 32px;
+                icon: @image-url("assets/icons/trash.svg");
+                text: @tr("Delete Forever");
+                clicked => { VaultExtras.batch-purge(); }
+            }
+        }
+
+        SecondaryButton {
+            button-height: 32px;
+            text: @tr("Clear");
+            clicked => { root.batch-clear-selection(); }
+        }
+    }
+}
+
+export component PostImportCleanupSection inherits VerticalLayout {
+    in-out property <int> mode: 0; // 0 = Keep, 1 = Delete, 2 = Shred & Delete
+    in property <bool> running: false;
+
+    spacing: 8px;
+    Text { text: @tr("Original Plaintext Source Files"); color: Theme.text_label; font-size: 12px; font-weight: 600; }
+    FlexboxLayout {
+        spacing: 8px;
+        alignment: start;
+        FilterPill {
+            label: @tr("Keep Originals");
+            active: root.mode == 0;
+            clicked => { if (!root.running) { root.mode = 0; } }
+        }
+        FilterPill {
+            label: @tr("Delete After Commit");
+            active: root.mode == 1;
+            clicked => { if (!root.running) { root.mode = 1; } }
+        }
+        FilterPill {
+            label: @tr("Shred & Delete");
+            active: root.mode == 2;
+            clicked => { if (!root.running) { root.mode = 2; } }
+        }
+    }
+    if root.mode != 0 : Rectangle {
+        background: Theme.status_danger_surface;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.status_danger;
+        HorizontalLayout {
+            padding: 8px;
+            Text {
+                text: root.mode == 2
+                    ? @tr("Warning: Committed source files will be overwritten with zeros and permanently removed. Skipped duplicates are kept.")
+                    : @tr("Warning: Committed source files will be removed from disk after encryption. Skipped duplicates are kept.");
+                color: Theme.status_danger_text;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

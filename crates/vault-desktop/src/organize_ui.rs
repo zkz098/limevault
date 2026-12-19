@@ -4,9 +4,10 @@ use slint::ComponentHandle;
 use uuid::Uuid;
 
 use crate::{
-    MainWindow,
+    MainWindow, VaultExtras,
     i18n::{tr, tr_fmt},
-    state::AppState,
+    state::{AppState, trigger_refresh_on_ui},
+    workers,
 };
 
 pub fn wire_organize_callbacks(ui: &MainWindow, state: Rc<AppState>) {
@@ -21,11 +22,20 @@ fn wire_sidebar_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         let st = Rc::clone(&state);
         ui.on_select_library_filter(move |media_filter, favorites_only| {
             let Some(ui) = ui_weak.upgrade() else { return };
+            let was_trash = *st.trash_view.borrow();
+            *st.trash_view.borrow_mut() = false;
+            ui.global::<VaultExtras>().set_trash_view(false);
             *st.selected_album.borrow_mut() = None;
             *st.favorites_only.borrow_mut() = favorites_only;
             ui.set_media_filter(media_filter);
             ui.set_favorites_only(favorites_only);
-            st.refresh_from_vault(&ui);
+            if was_trash {
+                st.selected_files.borrow_mut().clear();
+                ui.set_selected_count(0);
+                st.refresh_from_vault(&ui);
+            } else {
+                st.refresh_filter_view(&ui);
+            }
         });
     }
 
@@ -34,12 +44,21 @@ fn wire_sidebar_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         let st = Rc::clone(&state);
         ui.on_select_album(move |album_id_str| {
             let Some(ui) = ui_weak.upgrade() else { return };
+            let was_trash = *st.trash_view.borrow();
+            *st.trash_view.borrow_mut() = false;
+            ui.global::<VaultExtras>().set_trash_view(false);
             let parsed = Uuid::parse_str(&album_id_str).ok();
             let cur = *st.selected_album.borrow();
             *st.selected_album.borrow_mut() = if cur == parsed { None } else { parsed };
             *st.favorites_only.borrow_mut() = false;
             ui.set_favorites_only(false);
-            st.refresh_from_vault(&ui);
+            if was_trash {
+                st.selected_files.borrow_mut().clear();
+                ui.set_selected_count(0);
+                st.refresh_from_vault(&ui);
+            } else {
+                st.refresh_filter_view(&ui);
+            }
         });
     }
 
@@ -97,7 +116,7 @@ fn wire_sidebar_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                     set.insert(key);
                 }
             }
-            st.refresh_from_vault(&ui);
+            st.refresh_filter_view(&ui);
         });
     }
 
@@ -106,12 +125,17 @@ fn wire_sidebar_callbacks(ui: &MainWindow, state: Rc<AppState>) {
         ui.on_clear_tag_filters(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             state.selected_tags.borrow_mut().clear();
-            state.refresh_from_vault(&ui);
+            state.refresh_filter_view(&ui);
         });
     }
 }
 
 fn wire_batch_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    wire_batch_selection_callbacks(ui, Rc::clone(&state));
+    wire_batch_mutation_callbacks(ui, state);
+}
+
+fn wire_batch_selection_callbacks(ui: &MainWindow, state: Rc<AppState>) {
     {
         let ui_weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -120,29 +144,33 @@ fn wire_batch_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             let Ok(fid) = Uuid::parse_str(&file_id_str) else {
                 return;
             };
-            let snapshot = {
+            let (now_selected, total_selected) = {
                 let mut set = st.selected_files.borrow_mut();
-                if !set.remove(&fid) {
+                let inserted = if set.remove(&fid) {
+                    false
+                } else {
                     set.insert(fid);
-                }
-                set.clone()
+                    true
+                };
+                (inserted, set.len())
             };
-            ui.set_selected_count(snapshot.len() as i32);
-            st.gallery_model.set_selected(snapshot);
+            ui.set_selected_count(total_selected as i32);
+            st.gallery_model.set_item_selected(fid, now_selected);
         });
     }
 
     {
         let ui_weak = ui.as_weak();
-        let st = Rc::clone(&state);
         ui.on_batch_clear_selection(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            st.selected_files.borrow_mut().clear();
+            state.selected_files.borrow_mut().clear();
             ui.set_selected_count(0);
-            st.gallery_model.set_selected(Default::default());
+            state.gallery_model.set_selected(Default::default());
         });
     }
+}
 
+fn wire_batch_mutation_callbacks(ui: &MainWindow, state: Rc<AppState>) {
     {
         let ui_weak = ui.as_weak();
         let st = Rc::clone(&state);
@@ -152,12 +180,20 @@ fn wire_batch_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                 return;
             };
             let ids: Vec<Uuid> = st.selected_files.borrow().iter().copied().collect();
-            for fid in &ids {
-                let _ = vault.set_favorite(*fid, true);
-            }
             let count = ids.len();
-            ui.set_status_text(tr_fmt("Starred {} selected file(s)", &[&count]).into());
-            st.refresh_from_vault(&ui);
+            if count == 0 {
+                return;
+            }
+            let ui_inner = ui.as_weak();
+            workers::spawn_io(move || {
+                let _ = vault.batch_set_favorite(&ids, true);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_inner.upgrade() {
+                        ui.set_status_text(tr_fmt("Starred {} selected file(s)", &[&count]).into());
+                        trigger_refresh_on_ui(&ui);
+                    }
+                });
+            });
         });
     }
 
@@ -170,12 +206,23 @@ fn wire_batch_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                 return;
             };
             let ids: Vec<Uuid> = st.selected_files.borrow().iter().copied().collect();
-            for fid in &ids {
-                let _ = vault.add_tag(*fid, &tag);
-            }
             let count = ids.len();
-            ui.set_status_text(tr_fmt("Added tag '#{}' to {} file(s)", &[&tag, &count]).into());
-            st.refresh_from_vault(&ui);
+            if count == 0 {
+                return;
+            }
+            let tag_str = tag.to_string();
+            let ui_inner = ui.as_weak();
+            workers::spawn_io(move || {
+                let _ = vault.batch_add_tag(&ids, &tag_str);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_inner.upgrade() {
+                        ui.set_status_text(
+                            tr_fmt("Added tag '#{}' to {} file(s)", &[&tag_str, &count]).into(),
+                        );
+                        trigger_refresh_on_ui(&ui);
+                    }
+                });
+            });
         });
     }
 
@@ -190,12 +237,20 @@ fn wire_batch_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                 return;
             };
             let ids: Vec<Uuid> = state.selected_files.borrow().iter().copied().collect();
-            for fid in &ids {
-                let _ = vault.add_file_to_album(aid, *fid);
-            }
             let count = ids.len();
-            ui.set_status_text(tr_fmt("Added {} file(s) to album", &[&count]).into());
-            state.refresh_from_vault(&ui);
+            if count == 0 {
+                return;
+            }
+            let ui_inner = ui.as_weak();
+            workers::spawn_io(move || {
+                let _ = vault.batch_add_files_to_album(aid, &ids);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_inner.upgrade() {
+                        ui.set_status_text(tr_fmt("Added {} file(s) to album", &[&count]).into());
+                        trigger_refresh_on_ui(&ui);
+                    }
+                });
+            });
         });
     }
 }

@@ -1,6 +1,10 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use vault_crypto::{ChunkSource, CryptoError, VaultKeys, random_bytes_16};
 
@@ -12,19 +16,32 @@ use crate::error::StoreError;
 #[derive(Debug, Clone)]
 pub struct ChunkStore {
     root: PathBuf,
+    bucket_ready: Arc<[AtomicBool; 256]>,
 }
 
 impl ChunkStore {
     pub fn new(chunks_dir: impl AsRef<Path>) -> Result<Self, StoreError> {
         let root = chunks_dir.as_ref().to_path_buf();
         fs::create_dir_all(&root)?;
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            bucket_ready: Arc::new(std::array::from_fn(|_| AtomicBool::new(false))),
+        })
     }
 
     pub fn chunk_path(&self, chunk_id: &[u8; 32]) -> PathBuf {
         let hex = encode_hex(chunk_id);
         let bucket = &hex[0..2];
         self.root.join(bucket).join(hex)
+    }
+
+    fn ensure_bucket(&self, bucket_byte: u8, parent: &Path) -> Result<(), StoreError> {
+        let flag = &self.bucket_ready[bucket_byte as usize];
+        if !flag.load(Ordering::Relaxed) {
+            fs::create_dir_all(parent)?;
+            flag.store(true, Ordering::Relaxed);
+        }
+        Ok(())
     }
 
     /// Atomically write an encrypted chunk with `sync_all`. Returns `true` if newly stored.
@@ -45,13 +62,22 @@ impl ChunkStore {
             return Ok(false);
         }
         if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)?;
+            self.ensure_bucket(chunk_id[0], parent)?;
         }
 
         let tmp_suffix = encode_hex(&random_bytes_16());
         let tmp_path = dst.with_extension(format!("tmp.{tmp_suffix}"));
         {
-            let mut file = File::create(&tmp_path)?;
+            let mut file = match File::create(&tmp_path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    if let Some(parent) = dst.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    File::create(&tmp_path)?
+                }
+                Err(e) => return Err(e.into()),
+            };
             file.write_all(ciphertext)?;
             if sync_file {
                 file.sync_all()?;

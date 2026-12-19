@@ -1,13 +1,13 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, ColorModePref, ThemeAccent, OpacityPreset } from "theme.slint";
 import {
-    CustomTextInput,
     FilterPill,
     PrimaryButton,
     SecondaryButton,
     TabButton,
     ToggleSwitch,
 } from "controls.slint";
+import { SettingsSecurityTab } from "settings_security_tab.slint";
 
 export component SettingsDialog inherits Rectangle {
     in property <bool> open: false;
@@ -231,137 +231,21 @@ export component SettingsDialog inherits Rectangle {
                     }
 
                     // ==================== TAB 1: SECURITY ====================
-                    if root.active-tab == 1 : VerticalLayout {
-                        alignment: start;
-                        spacing: 16px;
-
-                        Text { text: @tr("Vault Cryptography"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
-
-                        Rectangle {
-                            background: Theme.bg_card;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: Theme.border_card;
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 6px;
-                                Text { text: @tr("Cipher Suite: Argon2id + XChaCha20-Poly1305 (256 KiB Chunked AEAD)"); color: Theme.text_primary; font-size: 12px; font-weight: 600; wrap: word-wrap; }
-                                Text { text: @tr("Local Index: Pure-Rust redb with 4 KiB Page-Level AEAD Encryption"); color: Theme.text_secondary; font-size: 11px; wrap: word-wrap; }
-                                Text { text: @tr("Vault ID: {}", root.vault-id-hex); color: Theme.text_dim; font-size: 11px; wrap: word-wrap; }
-                            }
-                        }
-
-                        Rectangle { height: 1px; background: Theme.border_subtle; }
-
-                        // Windows Hello (PIN / Fingerprint / Face) section
-                        Text { text: @tr("Windows Hello (PIN / Fingerprint / Face)"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
-
-                        Rectangle {
-                            background: Theme.bg_card;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: Theme.border_card;
-
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 10px;
-
-                                HorizontalLayout {
-                                    spacing: 14px;
-                                    alignment: space-between;
-
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 3px;
-                                        Text {
-                                            text: @tr("Quick Unlock with Windows Hello");
-                                            color: Theme.text_primary;
-                                            font-size: 13px;
-                                            font-weight: 600;
-                                        }
-                                        Text {
-                                            text: root.hello-available
-                                                ? @tr("Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification.")
-                                                : @tr("Windows Hello is not available or not configured on this device.");
-                                            color: Theme.text_muted;
-                                            font-size: 11px;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-
-                                    if root.hello-available : VerticalLayout {
-                                        alignment: center;
-                                        ToggleSwitch {
-                                            checked: root.hello-enabled;
-                                            toggled => {
-                                                if (!root.hello-busy) {
-                                                    root.toggle-windows-hello();
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if root.hello-feedback != "" : Rectangle {
-                                    background: root.hello-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
-                                    border-radius: 6px;
-                                    border-width: 1px;
-                                    border-color: root.hello-feedback-error ? Theme.status_danger : Theme.accent_primary;
-                                    HorizontalLayout {
-                                        padding: 8px;
-                                        Text {
-                                            text: root.hello-feedback;
-                                            color: root.hello-feedback-error ? Theme.status_danger_text : Theme.accent_primary;
-                                            font-size: 11px;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle { height: 1px; background: Theme.border_subtle; }
-
-                        Text { text: @tr("Change Master Password"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
-                        Text {
-                            text: @tr("Re-wraps the Vault Master Key with a new Argon2id salt without re-encrypting stored files.");
-                            color: Theme.text_muted;
-                            font-size: 11px;
-                            wrap: word-wrap;
-                        }
-
-                        VerticalLayout {
-                            spacing: 8px;
-                            CustomTextInput { password: true; text <=> root.current-pw-input; placeholder: @tr("Current master password"); enabled: !root.pw-busy; }
-                            CustomTextInput { password: true; text <=> root.new-pw-input; placeholder: @tr("New master password (at least 8 characters)"); enabled: !root.pw-busy; }
-                            CustomTextInput { password: true; text <=> root.confirm-pw-input; placeholder: @tr("Confirm new master password"); enabled: !root.pw-busy; accepted => { root.submit-change-password(); } }
-                        }
-
-                        if root.pw-feedback != "" : Rectangle {
-                            background: root.pw-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
-                            border-radius: 6px;
-                            border-width: 1px;
-                            border-color: root.pw-feedback-error ? Theme.status_danger : Theme.accent_primary;
-                            HorizontalLayout {
-                                padding: 10px;
-                                Text {
-                                    text: root.pw-feedback;
-                                    color: root.pw-feedback-error ? Theme.status_danger_text : Theme.accent_primary;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        HorizontalLayout {
-                            alignment: start;
-                            PrimaryButton {
-                                icon: @image-url("assets/icons/lock.svg");
-                                text: root.pw-busy ? @tr("Updating password...") : @tr("Update Master Password");
-                                enabled: !root.pw-busy;
-                                clicked => { root.submit-change-password(); }
-                            }
-                        }
+                    if root.active-tab == 1 : SettingsSecurityTab {
+                        vault-id-hex: root.vault-id-hex;
+                        hello-available: root.hello-available;
+                        hello-enabled: root.hello-enabled;
+                        hello-busy: root.hello-busy;
+                        hello-feedback: root.hello-feedback;
+                        hello-feedback-error: root.hello-feedback-error;
+                        current-pw-input <=> root.current-pw-input;
+                        new-pw-input <=> root.new-pw-input;
+                        confirm-pw-input <=> root.confirm-pw-input;
+                        pw-busy: root.pw-busy;
+                        pw-feedback: root.pw-feedback;
+                        pw-feedback-error: root.pw-feedback-error;
+                        toggle-windows-hello => { root.toggle-windows-hello(); }
+                        submit-change-password => { root.submit-change-password(); }
                     }
 
                     // ==================== TAB 2: MEDIA & CACHE ====================

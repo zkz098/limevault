@@ -7,7 +7,8 @@ use vault_store::{AlbumRecord, FileAnnotation, FileRecord};
 
 use crate::{
     crdt_organize::{
-        extract_album_members, extract_albums, extract_annotations, reconcile_organization,
+        extract_album_members, extract_albums, extract_annotations, extract_trashed,
+        reconcile_organization,
     },
     error::SyncError,
 };
@@ -20,6 +21,7 @@ pub struct LocalVaultState {
     pub albums: Vec<AlbumRecord>,
     pub album_members: Vec<(Uuid, Uuid)>,
     pub annotations: BTreeMap<Uuid, FileAnnotation>,
+    pub trashed: BTreeMap<Uuid, i64>,
 }
 
 /// Converged CRDT state projected back into the local encrypted `redb` database.
@@ -28,6 +30,15 @@ pub struct ConvergedVaultState {
     pub albums: HashMap<Uuid, AlbumRecord>,
     pub album_members: HashSet<(Uuid, Uuid)>,
     pub annotations: BTreeMap<Uuid, FileAnnotation>,
+    pub trashed: BTreeMap<Uuid, i64>,
+}
+
+/// Result of reconciling local vault state into Loro CRDT.
+pub struct LocalSyncDelta {
+    /// Incremental CRDT update bytes to encrypt and append to remote log.
+    pub delta_bytes: Vec<u8>,
+    /// Chunk IDs belonging to newly added or modified `FileRecord`s in this delta.
+    pub changed_chunks: Vec<[u8; 32]>,
 }
 
 /// Wrapper around `loro::LoroDoc` modeling files, albums, memberships, and per-file
@@ -67,16 +78,28 @@ impl VaultCrdt {
         &self,
         local: &LocalVaultState,
     ) -> Result<Option<Vec<u8>>, SyncError> {
+        Ok(self
+            .reconcile_local_and_export_delta_with_chunks(local)?
+            .map(|d| d.delta_bytes))
+    }
+
+    /// Reconcile local state into Loro CRDT, returning both the incremental delta and the
+    /// exact set of chunk IDs referenced by newly added or modified `FileRecord`s.
+    pub fn reconcile_local_and_export_delta_with_chunks(
+        &self,
+        local: &LocalVaultState,
+    ) -> Result<Option<LocalSyncDelta>, SyncError> {
         let vv_before = self.doc.oplog_vv();
-        let mut mutated = self.reconcile_files(&local.files)?;
-        mutated |= reconcile_organization(
+        let (files_mutated, changed_chunks) = self.reconcile_files(&local.files)?;
+        let org_mutated = reconcile_organization(
             &self.doc,
             &local.albums,
             &local.album_members,
             &local.annotations,
+            &local.trashed,
         )?;
 
-        if !mutated {
+        if !files_mutated && !org_mutated {
             return Ok(None);
         }
 
@@ -88,14 +111,21 @@ impl VaultCrdt {
         if delta.is_empty() {
             Ok(None)
         } else {
-            Ok(Some(delta))
+            Ok(Some(LocalSyncDelta {
+                delta_bytes: delta,
+                changed_chunks,
+            }))
         }
     }
 
-    fn reconcile_files(&self, local_records: &[FileRecord]) -> Result<bool, SyncError> {
+    fn reconcile_files(
+        &self,
+        local_records: &[FileRecord],
+    ) -> Result<(bool, Vec<[u8; 32]>), SyncError> {
         let map = self.doc.get_map(FILES_MAP_NAME);
         let existing_state = self.extract_file_records()?;
         let mut local_ids = HashSet::with_capacity(local_records.len());
+        let mut changed_chunks = Vec::new();
         let mut mutated = false;
 
         for rec in local_records {
@@ -107,6 +137,7 @@ impl VaultCrdt {
                     .map_err(|e| SyncError::Serialization(e.to_string()))?;
                 map.insert(&key, encoded)
                     .map_err(|e| SyncError::Crdt(e.to_string()))?;
+                changed_chunks.extend(rec.all_chunk_ids());
                 mutated = true;
             }
         }
@@ -119,7 +150,7 @@ impl VaultCrdt {
                 mutated = true;
             }
         }
-        Ok(mutated)
+        Ok((mutated, changed_chunks))
     }
 
     pub fn import_delta(&self, delta: &[u8]) -> Result<(), SyncError> {
@@ -141,6 +172,7 @@ impl VaultCrdt {
             albums: extract_albums(&self.doc)?,
             album_members: extract_album_members(&self.doc)?,
             annotations: extract_annotations(&self.doc)?,
+            trashed: extract_trashed(&self.doc)?,
         })
     }
 

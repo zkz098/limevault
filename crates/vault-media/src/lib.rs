@@ -5,14 +5,19 @@
 //! - Videos: `ffprobe` metadata + poster keyframe thumbnail extraction on import, and
 //!   memory-only `EncryptedRangeServer` + seeking `EncryptedVideoSession` playback.
 
+pub mod animation;
 pub mod audio;
 #[cfg(feature = "audio-cpal")]
 pub mod audio_cpal;
+pub mod audio_file;
 pub mod audio_player;
 pub mod batch;
 pub mod batch_scan;
+pub mod exif_meta;
 pub mod image_pipe;
+pub mod pdf_pipe;
 pub mod range_server;
+pub mod subtitles;
 pub mod video;
 
 use std::fs;
@@ -21,21 +26,39 @@ use std::path::Path;
 use thiserror::Error;
 use vault_store::{FileRecord, ImportOptions, StoreError, Vault, guess_mime};
 
+pub use animation::{
+    AnimatedFrame, decode_animation_frames, encode_rgba_as_png, flip_rgba_horizontal,
+    rotate_rgba_cw,
+};
 pub use audio::{
     AUDIO_CHANNELS, AUDIO_SAMPLE_RATE, AudioGainState, AudioMasterClock, FrameSyncAction,
     PcmAudioFeeder,
 };
+pub use audio_file::{
+    AudioFileProbe, EncryptedAudioSession, extract_audio_cover_path, is_supported_audio_mime,
+    probe_audio_path,
+};
 pub use audio_player::AudioPlaybackHandle;
 pub use batch::{
-    BatchAlbumMode, BatchImportOptions, BatchImportSummary, BatchProgress, ScanOptions, ScanResult,
-    ScannedImportItem, compute_file_blake3, default_batch_concurrency, is_media_path,
-    parse_tag_list, run_batch_import, scan_import_sources,
+    BatchAlbumMode, BatchImportOptions, BatchImportSummary, BatchProgress, PostImportAction,
+    ScanOptions, ScanResult, ScannedImportItem, SourceScanSummary, cleanup_source_file,
+    compute_file_blake3, default_batch_concurrency, is_media_path, parse_tag_list,
+    run_batch_import, scan_import_sources,
 };
+pub use exif_meta::{ExifDetails, extract_exif_details};
 pub use image_pipe::{
     PREVIEW_MAX_EDGE, ProcessedImage, RgbaImageBuf, THUMBNAIL_MAX_EDGE, decode_rgba_for_display,
-    decode_thumbhash_rgba, fit_dimensions, is_supported_image_mime, process_image_bytes,
+    decode_rgba_no_exif, decode_thumbhash_rgba, fit_dimensions, is_supported_image_mime,
+    process_image_bytes,
+};
+pub use pdf_pipe::{
+    PdfInfo, extract_pdf_preview_text, has_pdftoppm, inspect_pdf_bytes, render_pdf_page_rgba,
 };
 pub use range_server::EncryptedRangeServer;
+pub use subtitles::{
+    SubtitleCue, SubtitleTrackInfo, extract_subtitle_cues_from_url, find_active_cue, parse_srt,
+    probe_subtitle_tracks_from_url,
+};
 pub use video::{
     EncryptedVideoSession, VideoFrame, VideoFrameReader, VideoProbe, VideoStreamConfig,
     extract_video_poster_path, format_duration_ms, is_supported_video_mime, probe_video_path,
@@ -98,17 +121,7 @@ pub fn prepare_media_file(
 
     if is_supported_image_mime(&mime) {
         let bytes = fs::read(src)?;
-        let options = process_image_bytes(&bytes)
-            .map(ProcessedImage::into_import_options)
-            .unwrap_or_default();
-        return prepare_with_default_vpath(
-            vault,
-            src,
-            virtual_path,
-            mime,
-            bytes.as_slice(),
-            options,
-        );
+        return prepare_image_from_bytes(vault, src, virtual_path, mime, &bytes);
     }
 
     if is_supported_video_mime(&mime) {
@@ -117,8 +130,48 @@ pub fn prepare_media_file(
         return Ok(rec);
     }
 
+    if is_supported_audio_mime(&mime) {
+        let options = build_audio_import_options(src);
+        let rec = vault.prepare_file_with_options(src, virtual_path, options)?;
+        return Ok(rec);
+    }
+
     let rec = vault.prepare_file_with_options(src, virtual_path, ImportOptions::default())?;
     Ok(rec)
+}
+
+/// Encode an in-memory RGBA8 video frame as PNG, generate encrypted thumbnails/ThumbHash,
+/// and commit it directly into `vault` with zero plaintext written to disk.
+pub fn import_rgba_frame_to_vault(
+    vault: &Vault,
+    virtual_path: &str,
+    frame: &RgbaImageBuf,
+) -> Result<FileRecord, MediaError> {
+    let png = encode_rgba_as_png(frame)?;
+    let options = process_image_bytes(&png)
+        .map(ProcessedImage::into_import_options)
+        .unwrap_or_default();
+    let rec = vault.prepare_reader_with_options(
+        virtual_path.to_string(),
+        "image/png".to_string(),
+        png.as_slice(),
+        options,
+    )?;
+    vault.commit_file_records(std::slice::from_ref(&rec))?;
+    Ok(rec)
+}
+
+pub(crate) fn prepare_image_from_bytes(
+    vault: &Vault,
+    src: &Path,
+    virtual_path: Option<&str>,
+    mime: String,
+    bytes: &[u8],
+) -> Result<FileRecord, MediaError> {
+    let options = process_image_bytes(bytes)
+        .map(ProcessedImage::into_import_options)
+        .unwrap_or_default();
+    prepare_with_default_vpath(vault, src, virtual_path, mime, bytes, options)
 }
 
 fn prepare_with_default_vpath(
@@ -154,6 +207,23 @@ fn build_video_import_options(src: &Path) -> ImportOptions {
         .unwrap_or_default();
     opts.media_dimensions = Some((probe.width, probe.height));
     opts.duration_ms = Some(probe.duration_ms);
+    opts
+}
+
+fn build_audio_import_options(src: &Path) -> ImportOptions {
+    let probe = probe_audio_path(src).ok();
+    let cover_opts = extract_audio_cover_path(src)
+        .ok()
+        .and_then(|png| process_image_bytes(&png).ok());
+
+    let mut opts = cover_opts
+        .map(ProcessedImage::into_import_options)
+        .unwrap_or_default();
+    if let Some(p) = probe
+        && p.duration_ms > 0
+    {
+        opts.duration_ms = Some(p.duration_ms);
+    }
     opts
 }
 

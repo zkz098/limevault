@@ -1,0 +1,544 @@
+import { ScrollView, TextEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import {
+    CustomTextInput,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+} from "controls.slint";
+import { MediaViewerState } from "media_viewer_state.slint";
+import { VaultExtras } from "vault_extras.slint";
+
+component ExifRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 2px;
+    Text { text: root.label; color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+    Text { text: root.value; color: Theme.text_primary; font-size: 12px; wrap: word-wrap; }
+}
+
+export component ExifInfoDrawer inherits Rectangle {
+    width: MediaViewerState.exif-panel-open ? 290px : 0px;
+    visible: MediaViewerState.exif-panel-open;
+    clip: true;
+    background: Theme.bg_sidebar;
+    border-width: 1px;
+    border-color: Theme.border_subtle;
+
+    sv := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            width: sv.visible-width;
+            padding: 16px;
+            spacing: 12px;
+            alignment: start;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: @tr("EXIF & File Info"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                SecondaryButton {
+                    button-height: 26px;
+                    icon: @image-url("assets/icons/close.svg");
+                    clicked => { MediaViewerState.toggle-exif-panel(); }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            if MediaViewerState.exif-camera != "" : ExifRow { label: @tr("CAMERA"); value: MediaViewerState.exif-camera; }
+            if MediaViewerState.exif-lens != "" : ExifRow { label: @tr("LENS"); value: MediaViewerState.exif-lens; }
+            if MediaViewerState.exif-exposure != "" : ExifRow { label: @tr("EXPOSURE"); value: MediaViewerState.exif-exposure; }
+            if MediaViewerState.exif-captured != "" : ExifRow { label: @tr("CAPTURED"); value: MediaViewerState.exif-captured; }
+            if MediaViewerState.exif-software != "" : ExifRow { label: @tr("SOFTWARE"); value: MediaViewerState.exif-software; }
+
+            if MediaViewerState.exif-gps != "" : VerticalLayout {
+                spacing: 4px;
+                Text { text: @tr("GPS LOCATION"); color: Theme.text_dim; font-size: 10px; font-weight: 700; }
+                Text {
+                    text: MediaViewerState.exif-gps-revealed
+                        ? MediaViewerState.exif-gps
+                        : @tr("Hidden for privacy");
+                    color: Theme.text_primary;
+                    font-size: 12px;
+                }
+                SecondaryButton {
+                    button-height: 26px;
+                    text: MediaViewerState.exif-gps-revealed ? @tr("Mask GPS") : @tr("Reveal GPS");
+                    clicked => { MediaViewerState.exif-gps-revealed = !MediaViewerState.exif-gps-revealed; }
+                }
+            }
+
+            if MediaViewerState.exif-camera == "" && MediaViewerState.exif-exposure == "" && MediaViewerState.exif-captured == "" : Text {
+                text: @tr("No camera EXIF tags embedded in this file.");
+                color: Theme.text_muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            ExifRow { label: @tr("FILE & ENCRYPTION"); value: MediaViewerState.exif-file-info; }
+        }
+    }
+}
+
+export component AudioViewerStage inherits Rectangle {
+    in property <image> cover-image;
+    in property <bool> playing: false;
+    callback toggle-play();
+
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    Rectangle {
+        width: Math.min(parent.width - 96px, 460px);
+        height: audio-card.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.bg_modal;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.border_modal;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: Theme.shadow_modal;
+
+        audio-card := VerticalLayout {
+            padding: 28px;
+            spacing: 14px;
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 180px;
+                    height: 180px;
+                    border-radius: 14px;
+                    clip: true;
+                    background: Theme.accent_tint;
+                    border-width: 1px;
+                    border-color: Theme.accent_primary;
+
+                    if MediaViewerState.audio-has-cover : Image {
+                        width: 100%;
+                        height: 100%;
+                        source: root.cover-image;
+                        image-fit: cover;
+                    }
+                    if !MediaViewerState.audio-has-cover : Image {
+                        source: @image-url("assets/icons/volume.svg");
+                        colorize: Theme.accent_primary;
+                        width: 56px;
+                        height: 56px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+            }
+
+            Text {
+                text: MediaViewerState.audio-title;
+                color: Theme.text_primary;
+                font-size: 17px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if MediaViewerState.audio-artist != "" : Text {
+                text: MediaViewerState.audio-album != ""
+                    ? (MediaViewerState.audio-artist + " · " + MediaViewerState.audio-album)
+                    : MediaViewerState.audio-artist;
+                color: Theme.text_secondary;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if MediaViewerState.audio-tech-meta != "" : Text {
+                text: MediaViewerState.audio-tech-meta;
+                color: Theme.accent_primary;
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: @tr("Zero-disk-plaintext encrypted audio stream");
+                color: Theme.text_dim;
+                font-size: 11px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+export component TextViewerStage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    Rectangle {
+        width: Math.min(parent.width - 120px, 860px);
+        height: Math.max(240px, parent.height - 48px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.bg_modal;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border_modal;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 10px;
+                Text {
+                    text: MediaViewerState.text-truncated
+                        ? @tr("Encrypted Text Viewer (Preview truncated — export for full file)")
+                        : @tr("Encrypted Text / Markdown Viewer (RAM-only)");
+                    color: Theme.accent_hover;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    if !MediaViewerState.text-editing && !MediaViewerState.text-truncated && !VaultExtras.lightbox-in-trash : SecondaryButton {
+                        button-height: 30px;
+                        text: @tr("Edit Encrypted Text");
+                        clicked => {
+                            MediaViewerState.text-edit-buffer = MediaViewerState.text-content;
+                            MediaViewerState.text-editing = true;
+                        }
+                    }
+                    if MediaViewerState.text-editing : PrimaryButton {
+                        button-height: 30px;
+                        text: @tr("Save Encrypted");
+                        clicked => { MediaViewerState.save-text-content(); }
+                    }
+                    if MediaViewerState.text-editing : SecondaryButton {
+                        button-height: 30px;
+                        text: @tr("Cancel");
+                        clicked => { MediaViewerState.text-editing = false; }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+
+            if !MediaViewerState.text-editing : text-sv := ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+                VerticalLayout {
+                    width: text-sv.visible-width - 16px;
+                    padding: 8px;
+                    Text {
+                        text: MediaViewerState.text-content;
+                        color: Theme.text_primary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if MediaViewerState.text-editing : TextEdit {
+                vertical-stretch: 1;
+                width: 100%;
+                text <=> MediaViewerState.text-edit-buffer;
+            }
+        }
+    }
+}
+
+export component PdfViewerStage inherits Rectangle {
+    in property <image> page-image;
+    in property <float> zoom: 1.0;
+
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        padding: 12px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            Text {
+                text: MediaViewerState.pdf-info-label;
+                color: Theme.text_secondary;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if MediaViewerState.pdf-has-render && MediaViewerState.pdf-page-count > 1 : SecondaryButton {
+                button-height: 28px;
+                text: @tr("Prev Page");
+                enabled: MediaViewerState.pdf-page > 1;
+                clicked => { MediaViewerState.pdf-prev-page(); }
+            }
+            if MediaViewerState.pdf-has-render : FilterPill {
+                label: MediaViewerState.pdf-page + " / " + MediaViewerState.pdf-page-count;
+                active: true;
+            }
+            if MediaViewerState.pdf-has-render && MediaViewerState.pdf-page-count > 1 : SecondaryButton {
+                button-height: 28px;
+                text: @tr("Next Page");
+                enabled: MediaViewerState.pdf-page < MediaViewerState.pdf-page-count;
+                clicked => { MediaViewerState.pdf-next-page(); }
+            }
+        }
+
+        if MediaViewerState.pdf-has-render : Flickable {
+            vertical-stretch: 1;
+            width: 100%;
+            content-width: Math.max(self.width, self.width * root.zoom);
+            content-height: Math.max(self.height, self.height * root.zoom);
+            Image {
+                width: parent.content-width;
+                height: parent.content-height;
+                source: root.page-image;
+                image-fit: contain;
+            }
+        }
+
+        if !MediaViewerState.pdf-has-render : Rectangle {
+            vertical-stretch: 1;
+            width: Math.min(parent.width - 120px, 780px);
+            x: (parent.width - self.width) / 2;
+            background: Theme.bg_modal;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border_modal;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                Text {
+                    text: @tr("Encrypted PDF Text Preview (Install pdftoppm for graphical page rendering)");
+                    color: Theme.accent_hover;
+                    font-size: 12px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                pdf-sv := ScrollView {
+                    vertical-stretch: 1;
+                    width: 100%;
+                    VerticalLayout {
+                        width: pdf-sv.visible-width - 16px;
+                        Text {
+                            text: MediaViewerState.pdf-fallback-text != ""
+                                ? MediaViewerState.pdf-fallback-text
+                                : @tr("This PDF uses compressed/scanned streams. Click Export to save a verified copy, or install poppler (pdftoppm) for in-memory page rendering.");
+                            color: Theme.text_secondary;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component NewNoteModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    visible: MediaViewerState.new-note-modal-open || self.opacity > 0.01;
+    opacity: MediaViewerState.new-note-modal-open ? 1.0 : 0.0;
+    animate opacity { duration: Theme.anim_normal; easing: ease-out; }
+    background: Theme.bg_scrim;
+    backdrop-blur: Theme.blur_scrim;
+
+    TouchArea { enabled: MediaViewerState.new-note-modal-open; }
+
+    Rectangle {
+        width: Math.min(parent.width - 48px, 600px);
+        height: Math.min(parent.height - 48px, 500px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.bg_modal;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.border_modal;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: Theme.shadow_modal;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: @tr("New Encrypted Markdown Note"); color: Theme.text_primary; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                SecondaryButton {
+                    icon: @image-url("assets/icons/close.svg");
+                    clicked => { MediaViewerState.new-note-modal-open = false; }
+                }
+            }
+
+            CustomTextInput {
+                text <=> MediaViewerState.new-note-name;
+                placeholder: @tr("Note title (e.g. secret-ideas.md)...");
+            }
+
+            TextEdit {
+                vertical-stretch: 1;
+                width: 100%;
+                text <=> MediaViewerState.new-note-body;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                SecondaryButton {
+                    text: @tr("Cancel");
+                    clicked => { MediaViewerState.new-note-modal-open = false; }
+                }
+                PrimaryButton {
+                    icon: @image-url("assets/icons/lock.svg");
+                    text: @tr("Encrypt & Save to Vault");
+                    clicked => { MediaViewerState.create-encrypted-note(); }
+                }
+            }
+        }
+    }
+}
+
+export component MediaTransportBar inherits Rectangle {
+    in property <bool> is-video: false;
+    in property <bool> playing: false;
+    in property <bool> muted: false;
+    in property <float> volume: 0.85;
+    in property <int> position-ms: 0;
+    in property <int> duration-ms: 0;
+    in property <string> time-label: "00:00 / 00:00";
+
+    callback toggle-play();
+    callback seek-ratio(float);
+    callback skip-ms(int);
+    callback toggle-mute();
+    callback set-volume(float);
+
+    height: 60px;
+    background: Theme.bg_toolbar;
+    border-width: 1px;
+    border-color: Theme.border_subtle;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
+        alignment: center;
+
+        PrimaryButton {
+            icon: root.playing ? @image-url("assets/icons/pause.svg") : @image-url("assets/icons/play.svg");
+            text: root.playing ? @tr("Pause") : @tr("Play");
+            clicked => { root.toggle-play(); }
+        }
+        if root.is-video : SecondaryButton { text: "-1f"; clicked => { MediaViewerState.video-step-frame(-1); } }
+        if root.is-video : SecondaryButton { text: "+1f"; clicked => { MediaViewerState.video-step-frame(1); } }
+        SecondaryButton { text: "-5s"; clicked => { root.skip-ms(-5000); } }
+        SecondaryButton { text: "+5s"; clicked => { root.skip-ms(5000); } }
+
+        seek-track := Rectangle {
+            horizontal-stretch: 1;
+            height: 36px;
+            background: transparent;
+
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 100%;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.border_strong;
+                clip: true;
+
+                Rectangle {
+                    height: 100%;
+                    width: root.duration-ms > 0
+                        ? parent.width * Math.clamp(root.position-ms / root.duration-ms, 0.0, 1.0)
+                        : 0px;
+                    animate width { duration: Theme.reduced_motion ? 0ms : 80ms; easing: linear; }
+                    background: Theme.accent_primary;
+                }
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (seek-track.width > 0px) {
+                        root.seek-ratio(Math.clamp(self.mouse-x / seek-track.width, 0.0, 1.0));
+                    }
+                }
+            }
+        }
+
+        Text { text: root.time-label; color: Theme.text_secondary; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+
+        SecondaryButton {
+            text: MediaViewerState.playback-speed-label;
+            active: MediaViewerState.playback-speed-label != "1.0x";
+            clicked => { MediaViewerState.cycle-playback-speed(); }
+        }
+        if root.is-video && MediaViewerState.subtitle-count > 0 : SecondaryButton {
+            text: MediaViewerState.subtitle-label != "" ? MediaViewerState.subtitle-label : @tr("CC Off");
+            active: MediaViewerState.subtitle-label != "";
+            clicked => { MediaViewerState.cycle-subtitle-track(); }
+        }
+        if root.is-video : SecondaryButton {
+            icon: @image-url("assets/icons/image.svg");
+            text: @tr("Capture");
+            clicked => { MediaViewerState.video-capture-frame(); }
+        }
+        SecondaryButton {
+            text: @tr("Auto-Next");
+            active: MediaViewerState.auto-next;
+            clicked => { MediaViewerState.toggle-auto-next(); }
+        }
+
+        SecondaryButton {
+            icon: root.muted ? @image-url("assets/icons/mute.svg") : @image-url("assets/icons/volume.svg");
+            active: !root.muted;
+            clicked => { root.toggle-mute(); }
+        }
+
+        vol-track := Rectangle {
+            width: 72px;
+            height: 36px;
+            background: transparent;
+
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 100%;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.border_strong;
+                clip: true;
+
+                Rectangle {
+                    height: 100%;
+                    width: root.muted ? 0px : parent.width * Math.clamp(root.volume, 0.0, 1.0);
+                    animate width { duration: Theme.anim_fast; easing: ease-out; }
+                    background: Theme.accent_hover;
+                }
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (vol-track.width > 0px) {
+                        root.set-volume(Math.clamp(self.mouse-x / vol-track.width, 0.0, 1.0));
+                    }
+                }
+            }
+        }
+    }
+}

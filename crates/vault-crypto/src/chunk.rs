@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom};
 
 use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::{Aead, Payload},
+    KeyInit, Tag, XChaCha20Poly1305, XNonce,
+    aead::{Aead, AeadInPlace, Payload},
 };
 use zeroize::Zeroizing;
 
@@ -66,6 +66,88 @@ impl FileCryptoContext {
         aad[32..40].copy_from_slice(&chunk_index.to_be_bytes());
         aad[40] = u8::from(is_final);
         aad
+    }
+}
+
+/// Reusable AEAD cipher bound to a single [`FileCryptoContext`].
+///
+/// Avoids re-expanding key state on every chunk and supports in-place encryption/decryption
+/// to eliminate redundant 256 KiB heap allocations during streaming import/playback/verify.
+pub struct FileChunkCipher {
+    ctx: FileCryptoContext,
+    cipher: XChaCha20Poly1305,
+}
+
+impl FileChunkCipher {
+    pub fn new(ctx: FileCryptoContext) -> Self {
+        let cipher = XChaCha20Poly1305::new(ctx.dek.as_bytes().into());
+        Self { ctx, cipher }
+    }
+
+    pub fn context(&self) -> &FileCryptoContext {
+        &self.ctx
+    }
+
+    /// Encrypt `plaintext` into reusable `out` buffer (`plaintext.len() + AEAD_TAG_LEN`).
+    pub fn encrypt_into(
+        &self,
+        chunk_index: u64,
+        is_final: bool,
+        plaintext: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), CryptoError> {
+        if self.ctx.chunk_size == 0 {
+            return Err(CryptoError::InvalidChunk("chunk_size must be > 0".into()));
+        }
+        if plaintext.len() > self.ctx.chunk_size as usize {
+            return Err(CryptoError::InvalidChunk(format!(
+                "plaintext chunk len {} exceeds chunk_size {}",
+                plaintext.len(),
+                self.ctx.chunk_size
+            )));
+        }
+        out.clear();
+        out.reserve(plaintext.len() + AEAD_TAG_LEN);
+        out.extend_from_slice(plaintext);
+
+        let nonce = self.ctx.chunk_nonce(chunk_index);
+        let aad = self.ctx.chunk_aad(chunk_index, is_final);
+        let tag = self
+            .cipher
+            .encrypt_in_place_detached(XNonce::from_slice(&nonce), &aad, out)
+            .map_err(|_| CryptoError::AuthenticationFailed)?;
+        out.extend_from_slice(&tag);
+        Ok(())
+    }
+
+    /// Authenticate and decrypt an owned ciphertext buffer in place, returning zeroizing plaintext.
+    pub fn decrypt_in_place(
+        &self,
+        chunk_index: u64,
+        is_final: bool,
+        ciphertext: Vec<u8>,
+    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        if ciphertext.len() < AEAD_TAG_LEN {
+            return Err(CryptoError::AuthenticationFailed);
+        }
+        let plain_len = ciphertext.len() - AEAD_TAG_LEN;
+        let mut tag_bytes = [0u8; AEAD_TAG_LEN];
+        tag_bytes.copy_from_slice(&ciphertext[plain_len..]);
+
+        let mut buf = Zeroizing::new(ciphertext);
+        buf.truncate(plain_len);
+
+        let nonce = self.ctx.chunk_nonce(chunk_index);
+        let aad = self.ctx.chunk_aad(chunk_index, is_final);
+        self.cipher
+            .decrypt_in_place_detached(
+                XNonce::from_slice(&nonce),
+                &aad,
+                &mut buf[..],
+                Tag::from_slice(&tag_bytes),
+            )
+            .map_err(|_| CryptoError::AuthenticationFailed)?;
+        Ok(buf)
     }
 }
 
@@ -140,7 +222,7 @@ struct CachedChunk {
 /// Decrypted chunks are kept in a small bounded LRU cache and wiped with `zeroize`
 /// upon eviction or drop. No plaintext ever touches disk.
 pub struct EncryptedChunkStream<S: ChunkSource> {
-    ctx: FileCryptoContext,
+    cipher: FileChunkCipher,
     source: S,
     pos: u64,
     chunk_count: u64,
@@ -160,7 +242,7 @@ impl<S: ChunkSource> EncryptedChunkStream<S> {
     ) -> Result<Self, CryptoError> {
         let chunk_count = ctx.chunk_count()?;
         Ok(Self {
-            ctx,
+            cipher: FileChunkCipher::new(ctx),
             source,
             pos: 0,
             chunk_count,
@@ -170,7 +252,7 @@ impl<S: ChunkSource> EncryptedChunkStream<S> {
     }
 
     pub fn plain_size(&self) -> u64 {
-        self.ctx.plain_size
+        self.cipher.context().plain_size
     }
 
     pub fn position(&self) -> u64 {
@@ -190,9 +272,14 @@ impl<S: ChunkSource> EncryptedChunkStream<S> {
 
         let ciphertext = self.source.read_ciphertext_chunk(chunk_index)?;
         let is_final = chunk_index + 1 == self.chunk_count;
-        let plaintext = decrypt_chunk(&self.ctx, chunk_index, is_final, &ciphertext)?;
+        let plaintext = self
+            .cipher
+            .decrypt_in_place(chunk_index, is_final, ciphertext)?;
 
-        let expected_len = self.ctx.expected_chunk_plain_len(chunk_index)?;
+        let expected_len = self
+            .cipher
+            .context()
+            .expected_chunk_plain_len(chunk_index)?;
         if plaintext.len() != expected_len {
             return Err(CryptoError::AuthenticationFailed);
         }
@@ -211,11 +298,11 @@ impl<S: ChunkSource> EncryptedChunkStream<S> {
 
 impl<S: ChunkSource> Read for EncryptedChunkStream<S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() || self.pos >= self.ctx.plain_size {
+        if buf.is_empty() || self.pos >= self.cipher.context().plain_size {
             return Ok(0);
         }
 
-        let chunk_size = self.ctx.chunk_size as u64;
+        let chunk_size = self.cipher.context().chunk_size as u64;
         let chunk_index = self.pos / chunk_size;
         let offset_in_chunk = (self.pos % chunk_size) as usize;
 
@@ -236,7 +323,7 @@ impl<S: ChunkSource> Seek for EncryptedChunkStream<S> {
         let target: i128 = match style {
             SeekFrom::Start(offset) => offset as i128,
             SeekFrom::Current(delta) => (self.pos as i128) + (delta as i128),
-            SeekFrom::End(delta) => (self.ctx.plain_size as i128) + (delta as i128),
+            SeekFrom::End(delta) => (self.cipher.context().plain_size as i128) + (delta as i128),
         };
 
         if target < 0 {

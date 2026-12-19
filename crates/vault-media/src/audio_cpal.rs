@@ -24,6 +24,7 @@ impl CpalAudioBackend {
     pub fn start(
         stream_url: &str,
         start_ms: u64,
+        speed: f64,
         gain: Arc<AudioGainState>,
         clock: AudioMasterClock,
     ) -> Result<Self, MediaError> {
@@ -32,7 +33,7 @@ impl CpalAudioBackend {
             .default_output_device()
             .ok_or_else(|| MediaError::Video("no default audio output device found".into()))?;
 
-        let (feeder, mut cons) = PcmAudioFeeder::spawn(stream_url, start_ms)?;
+        let (feeder, mut cons) = PcmAudioFeeder::spawn_with_speed(stream_url, start_ms, speed)?;
         let config = StreamConfig {
             channels: AUDIO_CHANNELS,
             sample_rate: cpal::SampleRate(AUDIO_SAMPLE_RATE),
@@ -82,7 +83,7 @@ impl CpalAudioBackend {
                 .map_err(|e| MediaError::Video(format!("cpal f32 stream error: {e}")))?,
         };
 
-        clock.reset(start_ms, true);
+        clock.reset_with_speed(start_ms, speed, true);
         stream
             .play()
             .map_err(|e| MediaError::Video(format!("cpal play error: {e}")))?;

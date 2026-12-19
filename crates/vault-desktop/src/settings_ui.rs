@@ -12,7 +12,7 @@ use crate::{
     i18n::{Language, apply_translation, tr, tr_fmt},
     recent::{RecentVault, load_recent_vaults},
     state::{AppState, trigger_refresh_on_ui},
-    win_hello,
+    win_hello, workers,
 };
 use slint::{ModelRc, VecModel};
 use std::path::Path;
@@ -66,6 +66,7 @@ pub fn refresh_hello_ready_for_current_path(ui: &MainWindow) {
     let ready = !path_str.trim().is_empty()
         && win_hello::is_ready_for_vault_path(Path::new(path_str.trim()));
     ui.set_hello_ready_for_path(ready);
+    crate::security_ui::refresh_keyfile_ready_for_current_path(ui);
 }
 
 pub fn load_and_apply_vault_settings(ui: &MainWindow, state: &AppState, vault: &Vault) {
@@ -77,6 +78,7 @@ pub fn load_and_apply_vault_settings(ui: &MainWindow, state: &AppState, vault: &
         .unwrap_or_default();
 
     apply_settings_to_ui(ui, state, &settings);
+    crate::security_ui::load_security_settings(ui, vault);
     ui.set_settings_vault_id(encode_hex(&vault.vault_id()).into());
     refresh_settings_runtime_info(ui, state);
 }
@@ -136,6 +138,7 @@ pub fn wire_settings_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                 ui.set_settings_vault_id(encode_hex(&vid).into());
                 ui.set_settings_hello_available(win_hello::is_available());
                 ui.set_settings_hello_enabled(win_hello::has_enrolled_credential(&vid));
+                crate::security_ui::refresh_key_slots_ui(&ui, &vault);
             } else {
                 ui.set_settings_hello_available(win_hello::is_available());
                 ui.set_settings_hello_enabled(false);
@@ -238,7 +241,7 @@ fn wire_windows_hello_toggle(ui: &MainWindow, state: Rc<AppState>) {
         ui.set_settings_hello_feedback("".into());
         let ui_weak_inner = ui.as_weak();
 
-        rayon::spawn(move || {
+        workers::spawn_io(move || {
             let res = win_hello::enroll(&vid, &vmk, &prompt);
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak_inner.upgrade() else {
@@ -305,7 +308,7 @@ fn wire_change_password_callback(ui: &MainWindow, state: Rc<AppState>) {
         ui.set_settings_pw_feedback("".into());
         let ui_weak_inner = ui.as_weak();
 
-        rayon::spawn(move || {
+        workers::spawn_io(move || {
             let res = vault.change_password_verified(
                 cur_pw.as_bytes(),
                 new_pw.as_bytes(),

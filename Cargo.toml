@@ -64,3 +64,7 @@ windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI
 clap = { version = "4.5", features = ["derive", "env"] }
 proptest = "1.6"
 tempfile = "3.19"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
