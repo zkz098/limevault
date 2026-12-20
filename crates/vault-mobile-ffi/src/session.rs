@@ -10,9 +10,13 @@ use vault_store::{FileAnnotation, FileRecord, Vault};
 use crate::error::MobileError;
 use crate::import::{ImportStreamWriter, import_bytes_into_vault};
 use crate::stream_io::FileStreamReader;
-use crate::sync_ops::{get_saved_remote, run_sync, save_remote};
+use crate::sync_ops::{
+    get_saved_remote, hydrate_file_from_remote, load_sync_prefs, push_file_to_lan_drop, run_sync,
+    save_remote, save_sync_prefs,
+};
 use crate::types::{
-    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, RemoteSyncConfig, SyncResult, VaultSummary,
+    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, RemoteSyncConfig, SyncPrefsDto,
+    SyncResult, TagSummaryItem, VaultSummary,
 };
 
 /// Active loopback Range HTTP stream handle for zero-disk-plaintext video/audio playback.
@@ -33,7 +37,7 @@ impl RangeStreamHandle {
 /// Unlocked vault handle exposed to Android / Kotlin via UniFFI.
 #[derive(uniffi::Object)]
 pub struct VaultSession {
-    vault: Arc<Vault>,
+    pub(crate) vault: Arc<Vault>,
     runtime: Runtime,
 }
 
@@ -292,6 +296,10 @@ impl VaultSession {
         Ok(AlbumItem::from_record(&rec, 0))
     }
 
+    pub fn delete_album(&self, album_id: String) -> Result<bool, MobileError> {
+        Ok(self.vault.delete_album(parse_uuid(&album_id)?)?)
+    }
+
     pub fn add_file_to_album(&self, album_id: String, file_id: String) -> Result<(), MobileError> {
         self.vault
             .add_file_to_album(parse_uuid(&album_id)?, parse_uuid(&file_id)?)?;
@@ -306,6 +314,77 @@ impl VaultSession {
         self.vault
             .remove_file_from_album(parse_uuid(&album_id)?, parse_uuid(&file_id)?)?;
         Ok(())
+    }
+
+    pub fn list_tags(&self) -> Result<Vec<TagSummaryItem>, MobileError> {
+        Ok(self
+            .vault
+            .list_tags()?
+            .into_iter()
+            .map(|t| TagSummaryItem {
+                normalized: t.normalized,
+                display_name: t.display_name,
+                file_count: t.file_count,
+            })
+            .collect())
+    }
+
+    pub fn add_tag(&self, file_id: String, tag: String) -> Result<(), MobileError> {
+        self.vault.add_tag(parse_uuid(&file_id)?, &tag)?;
+        Ok(())
+    }
+
+    pub fn remove_tag(&self, file_id: String, tag: String) -> Result<(), MobileError> {
+        self.vault.remove_tag(parse_uuid(&file_id)?, &tag)?;
+        Ok(())
+    }
+
+    pub fn list_files_for_tag(&self, tag: String) -> Result<Vec<FileItem>, MobileError> {
+        let ids: HashSet<Uuid> = self
+            .vault
+            .list_file_ids_with_all_tags(&[tag])?
+            .into_iter()
+            .collect();
+        let anns = self.vault.all_annotations()?;
+        let mut items: Vec<FileItem> = self
+            .vault
+            .list_files()?
+            .into_iter()
+            .filter(|rec| ids.contains(&rec.uuid()))
+            .map(|rec| {
+                let ann = anns.get(&rec.uuid()).cloned().unwrap_or_default();
+                FileItem::from_record(&rec, &ann)
+            })
+            .collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.sort_timestamp));
+        Ok(items)
+    }
+
+    pub fn get_sync_preferences(&self) -> Result<SyncPrefsDto, MobileError> {
+        load_sync_prefs(&self.vault)
+    }
+
+    pub fn set_sync_preferences(&self, prefs: SyncPrefsDto) -> Result<(), MobileError> {
+        save_sync_prefs(&self.vault, prefs)
+    }
+
+    pub fn hydrate_file(&self, file_id: String) -> Result<u64, MobileError> {
+        let uuid = parse_uuid(&file_id)?;
+        let vault = Arc::clone(&self.vault);
+        self.runtime.block_on(hydrate_file_from_remote(vault, uuid))
+    }
+
+    pub fn send_to_lan_drop(&self, file_id: String, drop_url: String) -> Result<(), MobileError> {
+        let uuid = parse_uuid(&file_id)?;
+        push_file_to_lan_drop(&self.vault, uuid, &drop_url)
+    }
+
+    pub fn is_file_hydrated(&self, file_id: String) -> Result<bool, MobileError> {
+        let uuid = parse_uuid(&file_id)?;
+        let Some(rec) = self.vault.get_file(uuid)? else {
+            return Ok(false);
+        };
+        Ok(self.vault.is_record_hydrated(&rec))
     }
 
     pub fn change_password(

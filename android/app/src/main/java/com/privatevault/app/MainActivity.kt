@@ -16,12 +16,16 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.privatevault.app.ui.GalleryScreen
 import com.privatevault.app.ui.LockScreen
+import com.privatevault.app.ui.SecuritySettingsSheet
 import com.privatevault.app.ui.SyncDialog
 import com.privatevault.app.ui.VaultViewModel
 import com.privatevault.app.ui.ViewerScreen
@@ -39,8 +43,9 @@ class MainActivity : FragmentActivity() {
 
         override fun onStart(owner: LifecycleOwner) {
             if (backgroundedAtMs > 0L) {
+                val timeoutSecs = viewModel.uiState.value.autoLockSeconds
                 val elapsed = System.currentTimeMillis() - backgroundedAtMs
-                if (elapsed >= AUTO_LOCK_TIMEOUT_MS && viewModel.uiState.value.isUnlocked) {
+                if (timeoutSecs > 0 && elapsed >= timeoutSecs * 1000L && viewModel.uiState.value.isUnlocked) {
                     viewModel.lockVault()
                 }
                 backgroundedAtMs = 0L
@@ -65,11 +70,31 @@ class MainActivity : FragmentActivity() {
             MaterialTheme(colorScheme = colors) {
                 Surface {
                     val state by viewModel.uiState.collectAsState()
+                    var pendingKeyfileLabel by remember { mutableStateOf("Android Keyfile") }
+
                     val importLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.OpenMultipleDocuments(),
-                    ) { uris ->
-                        viewModel.importUris(uris)
+                    ) { uris -> viewModel.importUris(uris) }
+
+                    val cameraLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.TakePicturePreview(),
+                    ) { bmp ->
+                        if (bmp != null) {
+                            viewModel.importCameraBitmap(bmp)
+                        }
                     }
+
+                    val unlockKeyfileLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.OpenDocument(),
+                    ) { uri -> if (uri != null) viewModel.unlockWithKeyfileUri(uri) }
+
+                    val createKeyfileLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+                    ) { uri -> if (uri != null) viewModel.enrollGeneratedKeyfile(pendingKeyfileLabel, uri) }
+
+                    val attachKeyfileLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.OpenDocument(),
+                    ) { uri -> if (uri != null) viewModel.enrollExistingKeyfile(pendingKeyfileLabel, uri) }
 
                     val activeSession = viewModel.currentSession()
                     val selected = state.selectedFile
@@ -81,6 +106,7 @@ class MainActivity : FragmentActivity() {
                                 onCreateVault = viewModel::createNewVault,
                                 onUnlockPassword = viewModel::unlockWithPassword,
                                 onUnlockRecovery = viewModel::unlockWithRecoveryKey,
+                                onPickKeyfileUnlock = { unlockKeyfileLauncher.launch(arrayOf("*/*")) },
                                 onUnlockBiometric = { viewModel.unlockWithBiometrics(this) },
                                 onCloneRemote = viewModel::cloneFromRemote,
                             )
@@ -89,12 +115,19 @@ class MainActivity : FragmentActivity() {
                         selected != null -> {
                             ViewerScreen(
                                 item = selected,
+                                albums = state.albums,
                                 isInTrash = state.filter == GalleryFilter.TRASH,
                                 session = activeSession,
                                 imageLoader = viewModel.imageLoader,
                                 onBack = { viewModel.openFile(null) },
                                 onToggleFavorite = { viewModel.toggleFavorite(selected) },
                                 onSaveNote = { note -> viewModel.updateNote(selected.id, note) },
+                                onRename = { name -> viewModel.renameFile(selected.id, name) },
+                                onAddTag = { tag -> viewModel.addTag(selected.id, tag) },
+                                onRemoveTag = { tag -> viewModel.removeTag(selected.id, tag) },
+                                onAddToAlbum = { aid -> viewModel.addFileToAlbum(aid, selected.id) },
+                                onHydrate = { viewModel.hydrateFile(selected.id) },
+                                onSendLanDrop = { url -> viewModel.sendToLanDrop(selected.id, url) },
                                 onTrash = { viewModel.trashFile(selected.id) },
                                 onRestore = { viewModel.restoreFile(selected.id) },
                                 onDeletePermanently = { viewModel.deletePermanently(selected.id) },
@@ -106,11 +139,17 @@ class MainActivity : FragmentActivity() {
                                 state = state,
                                 imageLoader = viewModel.imageLoader,
                                 onFilterSelected = viewModel::setFilter,
+                                onAlbumSelected = viewModel::selectAlbum,
+                                onTagSelected = viewModel::selectTag,
+                                onCreateAlbum = viewModel::createAlbum,
+                                onDeleteAlbum = viewModel::deleteAlbum,
+                                onEmptyTrash = viewModel::emptyTrash,
                                 onSearchChange = viewModel::setSearchQuery,
                                 onFileClick = viewModel::openFile,
                                 onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                                onCameraClick = { cameraLauncher.launch(null) },
                                 onSyncClick = { viewModel.openSyncDialog(true) },
-                                onEnrollBiometric = { viewModel.enrollBiometrics(this) },
+                                onSecurityClick = { viewModel.openSecuritySheet(true) },
                                 onLockClick = viewModel::lockVault,
                                 onDismissRecoveryKey = viewModel::dismissRecoveryKey,
                                 onClearBanner = viewModel::clearBanner,
@@ -121,12 +160,38 @@ class MainActivity : FragmentActivity() {
                     if (state.showSyncDialog) {
                         SyncDialog(
                             initialConfig = state.savedRemoteConfig,
+                            initialPrefs = state.syncPrefs,
                             onDismiss = { viewModel.openSyncDialog(false) },
                             onSaveAndSync = viewModel::saveRemoteAndSync,
                             onQuickSync = {
                                 viewModel.openSyncDialog(false)
                                 viewModel.syncNow()
                             },
+                        )
+                    }
+
+                    if (state.showSecuritySheet) {
+                        SecuritySettingsSheet(
+                            state = state,
+                            onDismiss = { viewModel.openSecuritySheet(false) },
+                            onEnrollBiometric = { viewModel.enrollBiometrics(this) },
+                            onAutoLockChange = viewModel::setAutoLockSeconds,
+                            onChangePassword = viewModel::changePassword,
+                            onRotateRecovery = viewModel::rotateRecoveryKey,
+                            onSplitShamir = viewModel::splitShamirShares,
+                            onGenerateKeyfile = { label ->
+                                pendingKeyfileLabel = label
+                                createKeyfileLauncher.launch("vault.keyfile")
+                            },
+                            onAttachKeyfile = { label ->
+                                pendingKeyfileLabel = label
+                                attachKeyfileLauncher.launch(arrayOf("*/*"))
+                            },
+                            onRevokeSlot = viewModel::removeKeySlot,
+                            onSetDuress = viewModel::setDuressPassword,
+                            onClearDuress = viewModel::clearDuressPassword,
+                            onUpdateBruteForce = viewModel::updateBruteForcePolicy,
+                            onClearAuditLogs = viewModel::clearAuditLogs,
                         )
                     }
                 }
@@ -165,7 +230,6 @@ class MainActivity : FragmentActivity() {
         }
         if (sharedUris.isNotEmpty()) {
             viewModel.enqueueSharedUris(sharedUris)
-            // Clear action so configuration changes don't re-import the same intent.
             intent.action = Intent.ACTION_MAIN
         }
     }
@@ -173,9 +237,5 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         ProcessLifecycleOwner.get().lifecycle.removeObserver(appLifecycleObserver)
         super.onDestroy()
-    }
-
-    companion object {
-        private const val AUTO_LOCK_TIMEOUT_MS = 60_000L
     }
 }

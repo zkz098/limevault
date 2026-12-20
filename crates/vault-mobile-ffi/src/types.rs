@@ -155,3 +155,55 @@ pub struct SyncResult {
     pub upserted_files: u64,
     pub deleted_files: u64,
 }
+
+/// Brute-force protection policy DTO.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BruteForcePolicyDto {
+    pub enabled: bool,
+    pub max_attempts: u32,
+    pub base_backoff_secs: u64,
+    pub max_backoff_secs: u64,
+}
+
+/// Pre-unlock brute-force lockout status snapshot.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LockoutStatusDto {
+    pub failed_attempts: u32,
+    pub locked_remaining_secs: u64,
+    pub total_lockouts: u32,
+    pub policy: BruteForcePolicyDto,
+}
+
+/// Encrypted security audit log entry DTO.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AuditLogItem {
+    pub seq: u64,
+    pub timestamp_unix: i64,
+    pub event: String,
+    pub actor: String,
+    pub detail: String,
+}
+
+/// Enrolled v2 key slot summary DTO.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeySlotInfo {
+    pub slot_id_hex: String,
+    pub label: String,
+    pub kind: String,
+}
+
+/// Tag summary DTO for filtering & tag management.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TagSummaryItem {
+    pub normalized: String,
+    pub display_name: String,
+    pub file_count: u64,
+}
+
+/// Sync preferences DTO (Full vs OnDemand sparse sync, auto-sync, local cache cap).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncPrefsDto {
+    pub on_demand: bool,
+    pub auto_sync_interval_secs: u32,
+    pub local_cache_limit_mb: u32,
+}

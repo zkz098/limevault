@@ -5,6 +5,7 @@
 
 pub mod error;
 pub mod import;
+pub mod security_ops;
 pub mod session;
 pub mod stream_io;
 pub mod sync_ops;
@@ -13,7 +14,10 @@ pub mod types;
 use std::path::Path;
 use std::sync::Arc;
 
-use vault_crypto::{Argon2Params, RecoveryKey, VaultMasterKey};
+use vault_crypto::{
+    Argon2Params, RecoveryKey, RecoveryShare, VaultMasterKey, combine_recovery_shares,
+    split_recovery_key,
+};
 use vault_store::Vault;
 
 pub use crate::error::MobileError;
@@ -22,7 +26,9 @@ pub use crate::session::{RangeStreamHandle, VaultSession};
 pub use crate::stream_io::FileStreamReader;
 pub use crate::sync_ops::clone_remote_vault;
 pub use crate::types::{
-    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, RemoteSyncConfig, SyncResult, VaultSummary,
+    AlbumItem, AuditLogItem, BruteForcePolicyDto, FileItem, GalleryFilter, KeySlotInfo,
+    LockoutStatusDto, MediaImportMeta, RemoteSyncConfig, SyncPrefsDto, SyncResult, TagSummaryItem,
+    VaultSummary,
 };
 
 /// Result returned when initializing a brand-new vault.
@@ -116,6 +122,51 @@ pub fn clone_vault_from_remote(
         })?;
     let (vault, _report) = rt.block_on(clone_remote_vault(&local_dir, &password, config))?;
     Ok(Arc::new(VaultSession::new(vault)?))
+}
+
+#[uniffi::export]
+pub fn peek_lockout_status(vault_dir: String) -> LockoutStatusDto {
+    security_ops::build_lockout_dto(&vault_dir)
+}
+
+#[uniffi::export]
+pub fn peek_has_keyfile_slots(vault_dir: String) -> bool {
+    Vault::peek_has_keyfile_slots(&vault_dir).unwrap_or(false)
+}
+
+#[uniffi::export]
+pub fn open_vault_with_keyfile_bytes(
+    vault_dir: String,
+    keyfile_bytes: Vec<u8>,
+) -> Result<Arc<VaultSession>, MobileError> {
+    let vault = Vault::open_with_keyfile_bytes(&vault_dir, &keyfile_bytes)?;
+    Ok(Arc::new(VaultSession::new(Arc::new(vault))?))
+}
+
+#[uniffi::export]
+pub fn generate_keyfile_bytes() -> Vec<u8> {
+    vault_crypto::generate_keyfile_bytes().to_vec()
+}
+
+#[uniffi::export]
+pub fn split_recovery_key_shares(
+    recovery_key: String,
+    threshold: u8,
+    total: u8,
+) -> Result<Vec<String>, MobileError> {
+    let parsed = RecoveryKey::from_display_string(&recovery_key)?;
+    let shares = split_recovery_key(&parsed, threshold, total)?;
+    Ok(shares.into_iter().map(|s| s.to_display_string()).collect())
+}
+
+#[uniffi::export]
+pub fn combine_shamir_shares(shares: Vec<String>) -> Result<String, MobileError> {
+    let parsed: Vec<RecoveryShare> = shares
+        .iter()
+        .map(|s| RecoveryShare::from_display_string(s))
+        .collect::<Result<_, _>>()?;
+    let key = combine_recovery_shares(&parsed)?;
+    Ok(key.to_display_string())
 }
 
 #[cfg(test)]
@@ -219,5 +270,83 @@ mod tests {
         aborted.write_chunk(vec![1, 2, 3, 4]).unwrap();
         aborted.abort();
         assert_eq!(created.session.summary().unwrap().file_count, 1);
+    }
+
+    #[test]
+    fn mobile_ffi_security_tags_shamir_and_sync_prefs_parity() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        let created = create_vault_with_params(
+            path.clone(),
+            "sec-pass".into(),
+            Argon2Params::fast_for_tests(),
+        )
+        .unwrap();
+
+        // Shamir split & combine roundtrip
+        let shares = split_recovery_key_shares(created.recovery_key.clone(), 2, 3).unwrap();
+        assert_eq!(shares.len(), 3);
+        let recombined = combine_shamir_shares(vec![shares[0].clone(), shares[2].clone()]).unwrap();
+        assert_eq!(recombined, created.recovery_key);
+
+        // Keyfile enroll + unlock
+        let kf = generate_keyfile_bytes();
+        let slot_hex = created
+            .session
+            .add_keyfile_slot("Android Key".into(), kf.clone())
+            .unwrap();
+        assert!(peek_has_keyfile_slots(path.clone()));
+        assert_eq!(created.session.list_extra_slots().len(), 1);
+
+        // Tags & albums & sync prefs
+        let item = created
+            .session
+            .import_bytes(
+                "pic.jpg".into(),
+                Some("image/jpeg".into()),
+                vec![1, 2, 3],
+                None,
+            )
+            .unwrap();
+        created
+            .session
+            .add_tag(item.id.clone(), "Travel".into())
+            .unwrap();
+        assert_eq!(created.session.list_tags().unwrap().len(), 1);
+        assert_eq!(
+            created
+                .session
+                .list_files_for_tag("travel".into())
+                .unwrap()
+                .len(),
+            1
+        );
+        created
+            .session
+            .set_sync_preferences(SyncPrefsDto {
+                on_demand: true,
+                auto_sync_interval_secs: 300,
+                local_cache_limit_mb: 512,
+            })
+            .unwrap();
+        assert!(created.session.get_sync_preferences().unwrap().on_demand);
+
+        // Brute-force policy & audit log
+        created
+            .session
+            .set_brute_force_policy(BruteForcePolicyDto {
+                enabled: true,
+                max_attempts: 3,
+                base_backoff_secs: 15,
+                max_backoff_secs: 300,
+            })
+            .unwrap();
+        assert!(!created.session.list_audit_logs(10).unwrap().is_empty());
+
+        // Keyfile unlock
+        drop(created.session);
+        let kf_session = open_vault_with_keyfile_bytes(path.clone(), kf).unwrap();
+        assert!(kf_session.remove_extra_slot(slot_hex).unwrap());
+        assert!(!peek_has_keyfile_slots(path));
     }
 }

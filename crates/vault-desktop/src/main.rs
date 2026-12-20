@@ -16,6 +16,7 @@ mod i18n;
 mod import_ui;
 mod lan_drop_server;
 mod lan_drop_ui;
+mod mount_ui;
 mod organize_ui;
 mod recent;
 mod scrub_ui;
@@ -59,6 +60,7 @@ use crate::{
     i18n::{Language, apply_translation, tr, tr_fmt},
     import_ui::{close_and_cancel_import_on_lock, wire_batch_import_callbacks},
     lan_drop_ui::{LanDropRuntime, stop_lan_drop_on_lock, wire_lan_drop_callbacks},
+    mount_ui::{MountRuntime, stop_mount_on_lock, wire_mount_callbacks},
     organize_ui::wire_organize_callbacks,
     recent::load_recent_vaults,
     scrub_ui::{ScrubRuntime, cancel_scrub_on_lock, wire_scrub_callbacks},
@@ -141,23 +143,32 @@ fn main() -> Result<(), slint::PlatformError> {
     let sync_runtime = Rc::new(wire_sync_callbacks(&ui, Arc::clone(&vault_slot)));
     let scrub_runtime = Rc::new(wire_scrub_callbacks(&ui, Arc::clone(&vault_slot)));
     let lan_drop_runtime = Rc::new(wire_lan_drop_callbacks(&ui, Arc::clone(&vault_slot)));
+    let mount_runtime = wire_mount_callbacks(&ui, Arc::clone(&vault_slot));
     wire_dedupe_callbacks(&ui, Arc::clone(&vault_slot));
     wire_storage_callbacks(&ui, vault_slot);
     wire_settings_callbacks(&ui, Rc::clone(&state));
     wire_organize_callbacks(&ui, Rc::clone(&state));
     wire_extras_callbacks(&ui, Rc::clone(&state));
     wire_media_viewer_callbacks(&ui, Rc::clone(&state));
-    wire_gallery_callbacks(
-        &ui,
-        Rc::clone(&state),
-        Rc::clone(&security_runtime),
-        Rc::clone(&sync_runtime),
-        Rc::clone(&scrub_runtime),
-        Rc::clone(&lan_drop_runtime),
-    );
+    let runtimes = LockRuntimes {
+        security: security_runtime,
+        sync: sync_runtime,
+        scrub: scrub_runtime,
+        lan_drop: lan_drop_runtime,
+        mount: mount_runtime,
+    };
+    wire_gallery_callbacks(&ui, Rc::clone(&state), runtimes);
     wire_lightbox_callbacks(&ui, state);
 
     ui.run()
+}
+
+struct LockRuntimes {
+    security: Rc<SecurityRuntime>,
+    sync: Rc<SyncRuntime>,
+    scrub: Rc<ScrubRuntime>,
+    lan_drop: Rc<LanDropRuntime>,
+    mount: Arc<MountRuntime>,
 }
 
 fn wire_language_callback(ui: &MainWindow, state: Rc<AppState>) {
@@ -178,14 +189,7 @@ fn wire_language_callback(ui: &MainWindow, state: Rc<AppState>) {
     });
 }
 
-fn wire_gallery_callbacks(
-    ui: &MainWindow,
-    state: Rc<AppState>,
-    security_runtime: Rc<SecurityRuntime>,
-    sync_runtime: Rc<SyncRuntime>,
-    scrub_runtime: Rc<ScrubRuntime>,
-    lan_drop_runtime: Rc<LanDropRuntime>,
-) {
+fn wire_gallery_callbacks(ui: &MainWindow, state: Rc<AppState>, runtimes: LockRuntimes) {
     {
         let ui_weak = ui.as_weak();
         let state_ref = Rc::clone(&state);
@@ -213,15 +217,7 @@ fn wire_gallery_callbacks(
     let import_handle = wire_batch_import_callbacks(ui, Arc::clone(&state.vault));
     wire_workflow_callbacks(ui, Arc::clone(&state.vault), import_handle.clone());
     wire_verify_callback(ui, Arc::clone(&state.vault));
-    wire_lock_callback(
-        ui,
-        state,
-        import_handle.cancel_flag,
-        security_runtime,
-        sync_runtime,
-        scrub_runtime,
-        lan_drop_runtime,
-    );
+    wire_lock_callback(ui, state, import_handle.cancel_flag, runtimes);
 }
 
 fn wire_verify_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
@@ -271,10 +267,7 @@ fn wire_lock_callback(
     ui: &MainWindow,
     state: Rc<AppState>,
     import_cancel: Arc<AtomicBool>,
-    security_runtime: Rc<SecurityRuntime>,
-    sync_runtime: Rc<SyncRuntime>,
-    scrub_runtime: Rc<ScrubRuntime>,
-    lan_drop_runtime: Rc<LanDropRuntime>,
+    runtimes: LockRuntimes,
 ) {
     let ui_weak = ui.as_weak();
     ui.on_lock_vault(move || {
@@ -300,10 +293,11 @@ fn wire_lock_callback(
 
         if let Some(ui) = ui_weak.upgrade() {
             state.media_viewer.reset_on_close_or_lock(&ui);
-            clear_clipboard_on_lock(&security_runtime, &ui);
-            cancel_sync_on_lock(&sync_runtime, &ui);
-            cancel_scrub_on_lock(&scrub_runtime, &ui);
-            stop_lan_drop_on_lock(&lan_drop_runtime, &ui);
+            clear_clipboard_on_lock(&runtimes.security, &ui);
+            cancel_sync_on_lock(&runtimes.sync, &ui);
+            cancel_scrub_on_lock(&runtimes.scrub, &ui);
+            stop_lan_drop_on_lock(&runtimes.lan_drop, &ui);
+            stop_mount_on_lock(&runtimes.mount, &ui);
             close_dedupe_on_lock(&ui);
             close_and_cancel_import_on_lock(&ui, &import_cancel);
             let ex = ui.global::<VaultExtras>();

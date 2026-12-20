@@ -8,6 +8,7 @@ import {
     ToggleSwitch,
 } from "controls.slint";
 import { SecurityState } from "security_state.slint";
+import { SettingsSecurityExtra } from "settings_security_extra.slint";
 
 export component SettingsSecurityTab inherits VerticalLayout {
     in property <string> vault-id-hex: "";
@@ -474,4 +475,6 @@ export component SettingsSecurityTab inherits VerticalLayout {
             clicked => { root.submit-change-password(); }
         }
     }
+
+    SettingsSecurityExtra {}
 }

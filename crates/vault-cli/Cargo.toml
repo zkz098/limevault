@@ -12,5 +12,6 @@ tokio.workspace = true
 uuid.workspace = true
 vault-crypto = { path = "../vault-crypto" }
 vault-media = { path = "../vault-media" }
+vault-mount = { path = "../vault-mount" }
 vault-store = { path = "../vault-store" }
 vault-sync = { path = "../vault-sync" }

@@ -1627,3 +1627,126 @@ msgstr "LAN Drop"
 
 msgid "Similar Photos"
 msgstr "Similar Photos"
+
+msgid "No FIDO2 hardware key detected."
+msgstr "No FIDO2 hardware key detected."
+
+msgid "Vault unlocked via Hardware Key"
+msgstr "Vault unlocked via Hardware Key"
+
+msgid "Virtual encrypted drive mounted over loopback WebDAV."
+msgstr "Virtual encrypted drive mounted over loopback WebDAV."
+
+msgid "Mount failed: {}"
+msgstr "Mount failed: {}"
+
+msgid "Virtual encrypted drive unmounted."
+msgstr "Virtual encrypted drive unmounted."
+
+msgid "FIDO2"
+msgstr "FIDO2"
+
+msgid "Brute-force lockout active: wait {}s ({} failed attempts)"
+msgstr "Brute-force lockout active: wait {}s ({} failed attempts)"
+
+msgid "Warning: {} failed unlock attempt(s) recorded"
+msgstr "Warning: {} failed unlock attempt(s) recorded"
+
+msgid "Detected {} FIDO2 device(s)."
+msgstr "Detected {} FIDO2 device(s)."
+
+msgid "FIDO2 scan failed: {}"
+msgstr "FIDO2 scan failed: {}"
+
+msgid "Click Detect Key first to select a FIDO2 device."
+msgstr "Click Detect Key first to select a FIDO2 device."
+
+msgid "Touch your FIDO2 security key to confirm..."
+msgstr "Touch your FIDO2 security key to confirm..."
+
+msgid "Hardware security key enrolled."
+msgstr "Hardware security key enrolled."
+
+msgid "Enroll failed: {}"
+msgstr "Enroll failed: {}"
+
+msgid "Brute-force protection policy updated."
+msgstr "Brute-force protection policy updated."
+
+msgid "Cleared {} audit entries."
+msgstr "Cleared {} audit entries."
+
+msgid "Hardware key PIN (optional if not set)"
+msgstr "Hardware key PIN (optional if not set)"
+
+msgid "Unlock with Hardware Security Key (FIDO2)"
+msgstr "Unlock with Hardware Security Key (FIDO2)"
+
+msgid "Virtual Encrypted Drive Mount (Loopback WebDAV)"
+msgstr "Virtual Encrypted Drive Mount (Loopback WebDAV)"
+
+msgid "Expose the unlocked vault over an authenticated 127.0.0.1 WebDAV server with zero plaintext written to disk. Automatically unmounts when locked."
+msgstr "Expose the unlocked vault over an authenticated 127.0.0.1 WebDAV server with zero plaintext written to disk. Automatically unmounts when locked."
+
+msgid "Read-Only Mount (Recommended)"
+msgstr "Read-Only Mount (Recommended)"
+
+msgid "Prevents external file managers from modifying or deleting vault items."
+msgstr "Prevents external file managers from modifying or deleting vault items."
+
+msgid "Mount Virtual Drive"
+msgstr "Mount Virtual Drive"
+
+msgid "Unmount Drive"
+msgstr "Unmount Drive"
+
+msgid "Copy User"
+msgstr "Copy User"
+
+msgid "Copy Pass"
+msgstr "Copy Pass"
+
+msgid "Hardware Security Keys (FIDO2 / YubiKey)"
+msgstr "Hardware Security Keys (FIDO2 / YubiKey)"
+
+msgid "Enroll a FIDO2 authenticator supporting hmac-secret (via libfido2 tools) to wrap the Vault Master Key."
+msgstr "Enroll a FIDO2 authenticator supporting hmac-secret (via libfido2 tools) to wrap the Vault Master Key."
+
+msgid "Detect Key"
+msgstr "Detect Key"
+
+msgid "No device scanned yet"
+msgstr "No device scanned yet"
+
+msgid "Key label (e.g. YubiKey 5C)"
+msgstr "Key label (e.g. YubiKey 5C)"
+
+msgid "FIDO2 PIN (optional)"
+msgstr "FIDO2 PIN (optional)"
+
+msgid "Touch Key..."
+msgstr "Touch Key..."
+
+msgid "Enroll Key"
+msgstr "Enroll Key"
+
+msgid "Brute-Force Protection & Security Audit Log"
+msgstr "Brute-Force Protection & Security Audit Log"
+
+msgid "Exponential Backoff Lockout"
+msgstr "Exponential Backoff Lockout"
+
+msgid "Temporarily locks out unlock attempts after consecutive wrong passwords."
+msgstr "Temporarily locks out unlock attempts after consecutive wrong passwords."
+
+msgid "Max Attempts:"
+msgstr "Max Attempts:"
+
+msgid "Base Lockout:"
+msgstr "Base Lockout:"
+
+msgid "Recent Encrypted Audit Events"
+msgstr "Recent Encrypted Audit Events"
+
+msgid "Clear Log"
+msgstr "Clear Log"

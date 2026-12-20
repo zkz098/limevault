@@ -5,8 +5,8 @@ use zeroize::Zeroizing;
 use crate::{
     error::CryptoError,
     header_aead::{
-        HEADER_MAGIC_V1, HEADER_MAGIC_V2, derive_keyfile_kek, sanitize_label, unwrap_extra_vmk,
-        unwrap_primary_vmk, wrap_extra_vmk, wrap_primary_vmk,
+        HEADER_MAGIC_V1, HEADER_MAGIC_V2, derive_fido2_kek, derive_keyfile_kek, sanitize_label,
+        unwrap_extra_vmk, unwrap_primary_vmk, wrap_extra_vmk, wrap_primary_vmk,
     },
     keys::{
         KeyEncryptionKey, RecoveryKey, VaultKeys, VaultMasterKey, random_bytes_16, random_bytes_32,
@@ -21,6 +21,7 @@ const SLOT_PASSWORD: u8 = 1;
 const SLOT_RECOVERY: u8 = 2;
 const SLOT_KEYFILE: u8 = 3;
 const SLOT_EXTRA_PASSWORD: u8 = 4;
+const SLOT_FIDO2_HMAC: u8 = 5;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_EXTRA_SLOTS: usize = 32;
@@ -82,6 +83,12 @@ pub enum ExtraSlotKind {
         salt: [u8; 32],
         argon2: Argon2Params,
     },
+    /// Hardware security key (FIDO2 / WebAuthn `hmac-secret` extension).
+    Fido2HmacSecret {
+        rp_id: String,
+        credential_id: Vec<u8>,
+        salt: [u8; 32],
+    },
 }
 
 /// A v2 dynamic key slot wrapping the same Vault Master Key (`VMK`).
@@ -96,6 +103,10 @@ pub struct ExtraKeySlot {
 impl ExtraKeySlot {
     pub fn is_keyfile(&self) -> bool {
         matches!(self.kind, ExtraSlotKind::Keyfile { .. })
+    }
+
+    pub fn is_fido2(&self) -> bool {
+        matches!(self.kind, ExtraSlotKind::Fido2HmacSecret { .. })
     }
 }
 
@@ -244,6 +255,38 @@ impl VaultHeader {
         Err(CryptoError::AuthenticationFailed)
     }
 
+    /// Unlock the vault using a 32-byte `hmac-secret` assertion output from a FIDO2 hardware key.
+    pub fn unlock_with_fido2_secret(
+        &self,
+        credential_id: &[u8],
+        hmac_secret: &[u8; 32],
+    ) -> Result<VaultKeys, CryptoError> {
+        if credential_id.is_empty() {
+            return Err(CryptoError::AuthenticationFailed);
+        }
+        for slot in &self.extra_slots {
+            if let ExtraSlotKind::Fido2HmacSecret {
+                credential_id: slot_cred,
+                salt,
+                ..
+            } = &slot.kind
+                && slot_cred.as_slice() == credential_id
+            {
+                let kek = derive_fido2_kek(salt, hmac_secret);
+                if let Ok(vmk) = unwrap_extra_vmk(
+                    &kek,
+                    &slot.wrapped,
+                    &self.vault_id,
+                    SLOT_FIDO2_HMAC,
+                    &slot.slot_id,
+                ) {
+                    return Ok(VaultKeys::derive_from_vmk(vmk));
+                }
+            }
+        }
+        Err(CryptoError::AuthenticationFailed)
+    }
+
     /// Change the primary master password by re-wrapping the existing VMK with a fresh salt and nonce.
     /// Does not require re-encrypting any stored files or database pages.
     pub fn rewrap_password(
@@ -330,6 +373,41 @@ impl VaultHeader {
         Ok(slot_id)
     }
 
+    /// Enroll a FIDO2 `hmac-secret` hardware security key slot (upgrades v1 header to v2).
+    pub fn add_fido2_slot(
+        &mut self,
+        vmk: &VaultMasterKey,
+        label: impl Into<String>,
+        rp_id: impl Into<String>,
+        credential_id: Vec<u8>,
+        salt: [u8; 32],
+        hmac_secret: &[u8; 32],
+    ) -> Result<[u8; 16], CryptoError> {
+        if credential_id.is_empty() {
+            return Err(CryptoError::InvalidHeader(
+                "FIDO2 credential_id cannot be empty".into(),
+            ));
+        }
+        let rp_id = sanitize_label(rp_id.into(), "private-vault.local");
+        self.ensure_slot_capacity()?;
+        let slot_id = random_bytes_16();
+        let kek = derive_fido2_kek(&salt, hmac_secret);
+        let wrapped = wrap_extra_vmk(&kek, vmk, &self.vault_id, SLOT_FIDO2_HMAC, &slot_id)?;
+
+        self.version = HEADER_VERSION_V2;
+        self.extra_slots.push(ExtraKeySlot {
+            slot_id,
+            label: sanitize_label(label.into(), "Hardware Key"),
+            kind: ExtraSlotKind::Fido2HmacSecret {
+                rp_id,
+                credential_id,
+                salt,
+            },
+            wrapped,
+        });
+        Ok(slot_id)
+    }
+
     /// Remove a dynamic key slot by `slot_id`. Returns `true` if a slot was removed.
     pub fn remove_extra_slot(&mut self, slot_id: &[u8; 16]) -> bool {
         let before = self.extra_slots.len();
@@ -340,6 +418,11 @@ impl VaultHeader {
     /// Returns `true` if at least one keyfile slot is enrolled.
     pub fn has_keyfile_slots(&self) -> bool {
         self.extra_slots.iter().any(ExtraKeySlot::is_keyfile)
+    }
+
+    /// Returns `true` if at least one FIDO2 hardware key slot is enrolled.
+    pub fn has_fido2_slots(&self) -> bool {
+        self.extra_slots.iter().any(ExtraKeySlot::is_fido2)
     }
 
     fn ensure_slot_capacity(&self) -> Result<(), CryptoError> {

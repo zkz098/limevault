@@ -5,6 +5,7 @@ members = [
     "crates/vault-store",
     "crates/vault-media",
     "crates/vault-sync",
+    "crates/vault-mount",
     "crates/vault-cli",
     "crates/vault-desktop",
     "crates/vault-mobile-ffi",

@@ -1,0 +1,221 @@
+import { Theme } from "theme.slint";
+import {
+    CustomTextInput,
+    DangerButton,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+    ToggleSwitch,
+} from "controls.slint";
+import { SecurityState } from "security_state.slint";
+
+export component SettingsSecurityExtra inherits VerticalLayout {
+    spacing: 16px;
+
+    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+    // Virtual Encrypted Drive Mount (Loopback WebDAV)
+    Text { text: @tr("Virtual Encrypted Drive Mount (Loopback WebDAV)"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+    Rectangle {
+        background: Theme.bg_card;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border_card;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Text {
+                text: @tr("Expose the unlocked vault over an authenticated 127.0.0.1 WebDAV server with zero plaintext written to disk. Automatically unmounts when locked.");
+                color: Theme.text_muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: space-between;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text { text: @tr("Read-Only Mount (Recommended)"); color: Theme.text_primary; font-size: 12px; font-weight: 600; }
+                    Text { text: @tr("Prevents external file managers from modifying or deleting vault items."); color: Theme.text_muted; font-size: 11px; wrap: word-wrap; }
+                }
+                ToggleSwitch {
+                    checked: SecurityState.mount-read-only;
+                    toggled => { SecurityState.toggle-mount-read-only(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if !SecurityState.mount-active : PrimaryButton {
+                    text: @tr("Mount Virtual Drive");
+                    clicked => { SecurityState.start-virtual-mount(); }
+                }
+                if SecurityState.mount-active : DangerButton {
+                    text: @tr("Unmount Drive");
+                    clicked => { SecurityState.stop-virtual-mount(); }
+                }
+            }
+            if SecurityState.mount-active : VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    CustomTextInput { text: SecurityState.mount-url; read-only: true; }
+                    SecondaryButton { button-height: 34px; text: @tr("Copy URL"); clicked => { SecurityState.copy-secret-to-clipboard(SecurityState.mount-url); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    CustomTextInput { text: SecurityState.mount-user; read-only: true; }
+                    SecondaryButton { button-height: 34px; text: @tr("Copy User"); clicked => { SecurityState.copy-secret-to-clipboard(SecurityState.mount-user); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    CustomTextInput { text: SecurityState.mount-pass; read-only: true; }
+                    SecondaryButton { button-height: 34px; text: @tr("Copy Pass"); clicked => { SecurityState.copy-secret-to-clipboard(SecurityState.mount-pass); } }
+                }
+                Text { text: SecurityState.mount-hint; color: Theme.text_dim; font-size: 10px; wrap: word-wrap; }
+            }
+            if SecurityState.mount-feedback != "" : Rectangle {
+                background: SecurityState.mount-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: SecurityState.mount-feedback-error ? Theme.status_danger : Theme.accent_primary;
+                HorizontalLayout {
+                    padding: 8px;
+                    Text { text: SecurityState.mount-feedback; color: SecurityState.mount-feedback-error ? Theme.status_danger_text : Theme.accent_primary; font-size: 11px; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+    // Hardware Security Keys (FIDO2 / YubiKey hmac-secret)
+    Text { text: @tr("Hardware Security Keys (FIDO2 / YubiKey)"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+    Rectangle {
+        background: Theme.bg_card;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border_card;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Text {
+                text: @tr("Enroll a FIDO2 authenticator supporting hmac-secret (via libfido2 tools) to wrap the Vault Master Key.");
+                color: Theme.text_muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                SecondaryButton {
+                    text: @tr("Detect Key");
+                    enabled: !SecurityState.fido2-busy;
+                    clicked => { SecurityState.detect-fido2-devices(); }
+                }
+                Text {
+                    vertical-alignment: center;
+                    text: SecurityState.fido2-device-label == "" ? @tr("No device scanned yet") : SecurityState.fido2-device-label;
+                    color: Theme.text_secondary;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                CustomTextInput {
+                    text <=> SecurityState.fido2-label-input;
+                    placeholder: @tr("Key label (e.g. YubiKey 5C)");
+                    enabled: !SecurityState.fido2-busy;
+                }
+                CustomTextInput {
+                    password: true;
+                    text <=> SecurityState.fido2-pin-input;
+                    placeholder: @tr("FIDO2 PIN (optional)");
+                    enabled: !SecurityState.fido2-busy;
+                }
+                PrimaryButton {
+                    text: SecurityState.fido2-busy ? @tr("Touch Key...") : @tr("Enroll Key");
+                    enabled: !SecurityState.fido2-busy;
+                    clicked => { SecurityState.enroll-fido2-key(); }
+                }
+            }
+            if SecurityState.fido2-feedback != "" : Rectangle {
+                background: SecurityState.fido2-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: SecurityState.fido2-feedback-error ? Theme.status_danger : Theme.accent_primary;
+                HorizontalLayout {
+                    padding: 8px;
+                    Text { text: SecurityState.fido2-feedback; color: SecurityState.fido2-feedback-error ? Theme.status_danger_text : Theme.accent_primary; font-size: 11px; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+    // Brute-Force Protection & Encrypted Audit Log
+    Text { text: @tr("Brute-Force Protection & Security Audit Log"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+    Rectangle {
+        background: Theme.bg_card;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border_card;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: space-between;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text { text: @tr("Exponential Backoff Lockout"); color: Theme.text_primary; font-size: 12px; font-weight: 600; }
+                    Text { text: @tr("Temporarily locks out unlock attempts after consecutive wrong passwords."); color: Theme.text_muted; font-size: 11px; wrap: word-wrap; }
+                }
+                ToggleSwitch {
+                    checked: SecurityState.bf-enabled;
+                    toggled => { SecurityState.update-bruteforce-policy(!SecurityState.bf-enabled, SecurityState.bf-max-attempts, SecurityState.bf-base-backoff); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text { vertical-alignment: center; text: @tr("Max Attempts:"); color: Theme.text_label; font-size: 11px; }
+                FilterPill { label: "3"; active: SecurityState.bf-max-attempts == 3; clicked => { SecurityState.update-bruteforce-policy(SecurityState.bf-enabled, 3, SecurityState.bf-base-backoff); } }
+                FilterPill { label: "5"; active: SecurityState.bf-max-attempts == 5; clicked => { SecurityState.update-bruteforce-policy(SecurityState.bf-enabled, 5, SecurityState.bf-base-backoff); } }
+                FilterPill { label: "10"; active: SecurityState.bf-max-attempts == 10; clicked => { SecurityState.update-bruteforce-policy(SecurityState.bf-enabled, 10, SecurityState.bf-base-backoff); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text { vertical-alignment: center; text: @tr("Base Lockout:"); color: Theme.text_label; font-size: 11px; }
+                FilterPill { label: "15s"; active: SecurityState.bf-base-backoff == 15; clicked => { SecurityState.update-bruteforce-policy(SecurityState.bf-enabled, SecurityState.bf-max-attempts, 15); } }
+                FilterPill { label: "30s"; active: SecurityState.bf-base-backoff == 30; clicked => { SecurityState.update-bruteforce-policy(SecurityState.bf-enabled, SecurityState.bf-max-attempts, 30); } }
+                FilterPill { label: "60s"; active: SecurityState.bf-base-backoff == 60; clicked => { SecurityState.update-bruteforce-policy(SecurityState.bf-enabled, SecurityState.bf-max-attempts, 60); } }
+            }
+            Rectangle { height: 1px; background: Theme.border_subtle; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: space-between;
+                Text { vertical-alignment: center; text: @tr("Recent Encrypted Audit Events"); color: Theme.text_primary; font-size: 12px; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    SecondaryButton { button-height: 28px; text: @tr("Refresh"); clicked => { SecurityState.refresh-audit-logs(); } }
+                    DangerButton { button-height: 28px; text: @tr("Clear Log"); clicked => { SecurityState.clear-audit-logs(); } }
+                }
+            }
+            if SecurityState.audit-feedback != "" : Text {
+                text: SecurityState.audit-feedback;
+                color: Theme.accent_primary;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            for entry in SecurityState.audit-logs : HorizontalLayout {
+                spacing: 8px;
+                Text { text: entry.time-label; color: Theme.text_dim; font-size: 10px; width: 120px; }
+                Text { text: entry.event-label; color: Theme.accent_hover; font-size: 10px; font-weight: 600; width: 130px; overflow: elide; }
+                Text { text: entry.detail; color: Theme.text_secondary; font-size: 10px; horizontal-stretch: 1; overflow: elide; }
+            }
+        }
+    }
+}

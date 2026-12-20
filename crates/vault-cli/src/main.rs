@@ -2,6 +2,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod lifecycle_cmd;
+mod mount_cmd;
 mod organize_cmd;
 mod remote;
 mod security_cmd;
@@ -18,6 +19,9 @@ use vault_sync::{SyncEngine, clone_from_remote, save_remote_config};
 
 use crate::{
     lifecycle_cmd::{RemoteAction, StorageAction, run_remote, run_storage},
+    mount_cmd::{
+        AuditAction, BruteforceAction, Fido2Action, run_audit, run_bruteforce, run_fido2, run_mount,
+    },
     organize_cmd::{AlbumAction, TagAction, run_album, run_tag},
     remote::RemoteArgs,
     security_cmd::{
@@ -182,6 +186,31 @@ enum Command {
         #[command(subcommand)]
         action: RemoteAction,
     },
+    /// Mount the unlocked vault as a zero-disk-plaintext loopback WebDAV virtual drive
+    Mount {
+        vault_dir: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        #[arg(long, default_value_t = false)]
+        read_write: bool,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Manage FIDO2 hardware security keys (hmac-secret)
+    Fido2 {
+        #[command(subcommand)]
+        action: Fido2Action,
+    },
+    /// Inspect or clear encrypted security audit logs
+    Audit {
+        #[command(subcommand)]
+        action: AuditAction,
+    },
+    /// Inspect or configure brute-force lockout protection
+    Bruteforce {
+        #[command(subcommand)]
+        action: BruteforceAction,
+    },
 }
 
 fn main() -> ExitCode {
@@ -288,6 +317,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Shares { action } => run_shares(action),
         Command::Storage { action } => run_storage(action),
         Command::Remote { action } => run_remote(action),
+        Command::Mount {
+            vault_dir,
+            port,
+            read_write,
+            password,
+        } => run_mount(&vault_dir, &password, port, read_write),
+        Command::Fido2 { action } => run_fido2(action),
+        Command::Audit { action } => run_audit(action),
+        Command::Bruteforce { action } => run_bruteforce(action),
     }
 }
 

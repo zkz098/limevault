@@ -186,6 +186,17 @@ export component LockScreen inherits Rectangle {
                 }
             }
 
+            if SecurityState.lockout-banner != "" : Rectangle {
+                background: Theme.status_danger_surface;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.status_danger;
+                HorizontalLayout {
+                    padding: 10px;
+                    Text { text: SecurityState.lockout-banner; color: Theme.status_danger_text; font-size: 11px; wrap: word-wrap; }
+                }
+            }
+
             if root.auth-error != "" : Rectangle {
                 background: Theme.status_danger_surface;
                 border-radius: 6px;
@@ -229,6 +240,24 @@ export component LockScreen inherits Rectangle {
                 text: @tr("Keyfile Available — Switch to Keyfile Unlock");
                 enabled: !root.auth-busy;
                 clicked => { root.auth-mode = 3; root.auth-error = ""; }
+            }
+
+            if root.auth-mode == 0 && SecurityState.fido2-ready-for-path : VerticalLayout {
+                spacing: 6px;
+                CustomTextInput {
+                    password: true;
+                    text <=> SecurityState.fido2-pin-input;
+                    placeholder: @tr("Hardware key PIN (optional if not set)");
+                    enabled: !root.auth-busy;
+                    accepted => { SecurityState.submit-fido2-unlock(); }
+                }
+                SecondaryButton {
+                    icon: @image-url("assets/icons/shield.svg");
+                    text: @tr("Unlock with Hardware Security Key (FIDO2)");
+                    active: true;
+                    enabled: !root.auth-busy;
+                    clicked => { SecurityState.submit-fido2-unlock(); }
+                }
             }
 
             // Recently Opened Vaults list

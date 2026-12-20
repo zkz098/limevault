@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use vault_crypto::{Argon2Params, CryptoError, VaultKeys, VaultMasterKey};
 
 use crate::{
+    audit::AuditEvent,
     error::StoreError,
     tables::init_all_tables,
     vault::{Vault, derive_decoy_db_filename, load_header, open_encrypted_db},
@@ -119,6 +120,11 @@ impl Vault {
         let bytes =
             postcard::to_allocvec(&meta).map_err(|e| StoreError::Serialization(e.to_string()))?;
         self.save_sync_meta_blob(DURESS_META_KEY, &bytes)?;
+        let _ = self.record_audit(
+            AuditEvent::DuressConfigured,
+            "user",
+            "Configured duress password & isolated decoy space",
+        );
         Ok(())
     }
 
@@ -140,6 +146,11 @@ impl Vault {
             let _ = fs::remove_file(decoy_path);
         }
         self.delete_sync_meta_blob(DURESS_META_KEY)?;
+        let _ = self.record_audit(
+            AuditEvent::DuressCleared,
+            "user",
+            "Removed duress password & decoy space",
+        );
         Ok(true)
     }
 

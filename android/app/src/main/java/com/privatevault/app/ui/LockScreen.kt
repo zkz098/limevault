@@ -14,8 +14,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +40,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import uniffi.vault_mobile_ffi.RemoteSyncConfig
 
-private enum class LockTab { PASSWORD, RECOVERY, CLONE }
+private enum class LockTab { PASSWORD, RECOVERY, KEYFILE, CLONE }
 
 @Composable
 fun LockScreen(
@@ -45,6 +48,7 @@ fun LockScreen(
     onCreateVault: (String) -> Unit,
     onUnlockPassword: (String) -> Unit,
     onUnlockRecovery: (String) -> Unit,
+    onPickKeyfileUnlock: () -> Unit,
     onUnlockBiometric: () -> Unit,
     onCloneRemote: (String, RemoteSyncConfig) -> Unit,
 ) {
@@ -53,7 +57,6 @@ fun LockScreen(
     var confirmPassword by remember { mutableStateOf("") }
     var recoveryKey by remember { mutableStateOf("") }
 
-    // WebDAV clone fields
     var endpoint by remember { mutableStateOf("https://") }
     var username by remember { mutableStateOf("") }
     var remotePassword by remember { mutableStateOf("") }
@@ -74,12 +77,9 @@ fun LockScreen(
             tint = MaterialTheme.colorScheme.primary,
         )
         Spacer(Modifier.height(12.dp))
+        Text("Private Vault", style = MaterialTheme.typography.headlineMedium)
         Text(
-            text = "Private Vault",
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Text(
-            text = if (state.hasExistingVault) "输入主密码解锁加密保管库" else "创建本地加密保管库或从远端克隆",
+            text = if (state.hasExistingVault) "输入主密码、密钥文件或恢复密钥解锁" else "创建本地加密保管库或从远端克隆",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -91,20 +91,49 @@ fun LockScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        Spacer(Modifier.height(24.dp))
+        state.lockoutStatus?.let { st ->
+            if (st.lockedRemainingSecs > 0uL || st.failedAttempts > 0u) {
+                Spacer(Modifier.height(10.dp))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (st.lockedRemainingSecs > 0uL) {
+                            "防暴力破解锁定中：请等待 ${st.lockedRemainingSecs} 秒（已失败 ${st.failedAttempts} 次）"
+                        } else {
+                            "警告：已记录 ${st.failedAttempts} 次解锁失败"
+                        },
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
 
         if (state.hasExistingVault) {
+            val tabCount = if (state.hasKeyfileSlots) 3 else 2
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = activeTab == LockTab.PASSWORD,
                     onClick = { activeTab = LockTab.PASSWORD },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    shape = SegmentedButtonDefaults.itemShape(0, tabCount),
                 ) { Text("主密码") }
                 SegmentedButton(
                     selected = activeTab == LockTab.RECOVERY,
                     onClick = { activeTab = LockTab.RECOVERY },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    shape = SegmentedButtonDefaults.itemShape(1, tabCount),
                 ) { Text("恢复密钥") }
+                if (state.hasKeyfileSlots) {
+                    SegmentedButton(
+                        selected = activeTab == LockTab.KEYFILE,
+                        onClick = { activeTab = LockTab.KEYFILE },
+                        shape = SegmentedButtonDefaults.itemShape(2, tabCount),
+                    ) { Text("密钥文件") }
+                }
             }
         } else {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -188,17 +217,27 @@ fun LockScreen(
                 OutlinedTextField(
                     value = recoveryKey,
                     onValueChange = { recoveryKey = it },
-                    label = { Text("32 字节 Base32 恢复密钥") },
+                    label = { Text("恢复密钥或 M 个 Shamir 分片 (PVS1-...)") },
                     modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
+                    minLines = 3,
                 )
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = { onUnlockRecovery(recoveryKey) },
                     enabled = !state.isBusy && recoveryKey.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
+                ) { Text("使用恢复密钥 / 分片解锁") }
+            }
+
+            state.hasExistingVault && activeTab == LockTab.KEYFILE -> {
+                Button(
+                    onClick = onPickKeyfileUnlock,
+                    enabled = !state.isBusy,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("使用恢复密钥解锁")
+                    Icon(Icons.Default.Key, contentDescription = null)
+                    Spacer(Modifier.size(8.dp))
+                    Text("选择已注册的密钥文件并解锁")
                 }
             }
 
@@ -225,11 +264,8 @@ fun LockScreen(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = {
-                        if (state.hasExistingVault) {
-                            onUnlockPassword(password)
-                        } else if (password == confirmPassword && password.isNotEmpty()) {
-                            onCreateVault(password)
-                        }
+                        if (state.hasExistingVault) onUnlockPassword(password)
+                        else if (password == confirmPassword && password.isNotEmpty()) onCreateVault(password)
                     },
                     enabled = !state.isBusy && password.isNotEmpty() &&
                         (state.hasExistingVault || password == confirmPassword),
@@ -257,12 +293,10 @@ fun LockScreen(
             Spacer(Modifier.height(16.dp))
             CircularProgressIndicator()
         }
-
         state.errorMessage?.let { err ->
             Spacer(Modifier.height(12.dp))
             Text(text = err, color = MaterialTheme.colorScheme.error)
         }
-
         if (!state.hasExistingVault && password.isNotEmpty() && confirmPassword.isNotEmpty() && password != confirmPassword) {
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = {}) {

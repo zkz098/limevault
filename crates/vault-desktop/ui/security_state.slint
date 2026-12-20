@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { DangerButton, PrimaryButton } from "controls.slint";
-import { KeySlotEntry } from "types.slint";
+import { AuditLogEntry, KeySlotEntry } from "types.slint";
 
 export global SecurityState {
     // Persisted security preferences
@@ -43,9 +43,35 @@ export global SecurityState {
     in-out property <string> duress-feedback: "";
     in-out property <bool> duress-feedback-error: false;
 
-    // LockScreen keyfile unlock state
+    // LockScreen keyfile & FIDO2 & brute-force state
     in-out property <bool> keyfile-ready-for-path: false;
     in-out property <string> unlock-keyfile-path: "";
+    in-out property <string> lockout-banner: "";
+    in-out property <bool> fido2-ready-for-path: false;
+    in-out property <string> fido2-pin-input: "";
+    in-out property <string> fido2-label-input: "";
+    in-out property <string> fido2-device-path: "";
+    in-out property <string> fido2-device-label: "";
+    in-out property <string> fido2-feedback: "";
+    in-out property <bool> fido2-feedback-error: false;
+    in-out property <bool> fido2-busy: false;
+
+    // Brute-force policy & encrypted audit log
+    in-out property <bool> bf-enabled: true;
+    in-out property <int> bf-max-attempts: 5;
+    in-out property <int> bf-base-backoff: 30;
+    in-out property <[AuditLogEntry]> audit-logs: [];
+    in-out property <string> audit-feedback: "";
+
+    // Virtual encrypted drive mount (loopback WebDAV)
+    in-out property <bool> mount-active: false;
+    in-out property <bool> mount-read-only: true;
+    in-out property <string> mount-url: "";
+    in-out property <string> mount-user: "";
+    in-out property <string> mount-pass: "";
+    in-out property <string> mount-hint: "";
+    in-out property <string> mount-feedback: "";
+    in-out property <bool> mount-feedback-error: false;
 
     callback set-auto-lock-minutes(int);
     callback toggle-privacy-shield-pref();
@@ -67,6 +93,15 @@ export global SecurityState {
     callback clear-recovery-shares();
     callback submit-set-duress-password();
     callback clear-duress-password();
+    callback detect-fido2-devices();
+    callback enroll-fido2-key();
+    callback submit-fido2-unlock();
+    callback update-bruteforce-policy(bool, int, int);
+    callback refresh-audit-logs();
+    callback clear-audit-logs();
+    callback toggle-mount-read-only();
+    callback start-virtual-mount();
+    callback stop-virtual-mount();
     callback touch-activity();
 }
 

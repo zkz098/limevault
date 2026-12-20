@@ -26,6 +26,6 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo check -p vault-media -p vault-desktop --features audio-cpal
       - name: Test Core & Sync Crates
-        run: cargo test -p vault-crypto -p vault-store -p vault-media -p vault-sync
+        run: cargo test -p vault-crypto -p vault-store -p vault-media -p vault-sync -p vault-mount
       - name: Test CLI, Desktop & Mobile FFI Crates
         run: cargo test -p vault-cli -p vault-desktop -p vault-mobile-ffi

@@ -1627,3 +1627,126 @@ msgstr "局域网快传"
 
 msgid "Similar Photos"
 msgstr "相似照片"
+
+msgid "No FIDO2 hardware key detected."
+msgstr "未检测到 FIDO2 硬件安全密钥。"
+
+msgid "Vault unlocked via Hardware Key"
+msgstr "已通过硬件安全密钥解锁保管库"
+
+msgid "Virtual encrypted drive mounted over loopback WebDAV."
+msgstr "已通过本地回环 WebDAV 挂载虚拟加密盘。"
+
+msgid "Mount failed: {}"
+msgstr "挂载失败：{}"
+
+msgid "Virtual encrypted drive unmounted."
+msgstr "虚拟加密盘已卸载。"
+
+msgid "FIDO2"
+msgstr "FIDO2"
+
+msgid "Brute-force lockout active: wait {}s ({} failed attempts)"
+msgstr "防暴力破解锁定中：请等待 {} 秒（已连续失败 {} 次）"
+
+msgid "Warning: {} failed unlock attempt(s) recorded"
+msgstr "警告：已记录 {} 次解锁失败尝试"
+
+msgid "Detected {} FIDO2 device(s)."
+msgstr "检测到 {} 个 FIDO2 设备。"
+
+msgid "FIDO2 scan failed: {}"
+msgstr "FIDO2 扫描失败：{}"
+
+msgid "Click Detect Key first to select a FIDO2 device."
+msgstr "请先点击“检测密钥”以选择 FIDO2 设备。"
+
+msgid "Touch your FIDO2 security key to confirm..."
+msgstr "请轻触您的 FIDO2 安全密钥以确认..."
+
+msgid "Hardware security key enrolled."
+msgstr "硬件安全密钥注册成功。"
+
+msgid "Enroll failed: {}"
+msgstr "注册失败：{}"
+
+msgid "Brute-force protection policy updated."
+msgstr "防暴力破解策略已更新。"
+
+msgid "Cleared {} audit entries."
+msgstr "已清空 {} 条审计日志。"
+
+msgid "Hardware key PIN (optional if not set)"
+msgstr "硬件密钥 PIN（未设置可留空）"
+
+msgid "Unlock with Hardware Security Key (FIDO2)"
+msgstr "使用硬件安全密钥解锁 (FIDO2)"
+
+msgid "Virtual Encrypted Drive Mount (Loopback WebDAV)"
+msgstr "虚拟加密盘挂载（本地回环 WebDAV）"
+
+msgid "Expose the unlocked vault over an authenticated 127.0.0.1 WebDAV server with zero plaintext written to disk. Automatically unmounts when locked."
+msgstr "通过带身份验证的 127.0.0.1 WebDAV 服务挂载已解锁保管库，全程零明文落盘，锁定时自动卸载。"
+
+msgid "Read-Only Mount (Recommended)"
+msgstr "只读挂载（推荐）"
+
+msgid "Prevents external file managers from modifying or deleting vault items."
+msgstr "防止外部文件管理器修改或删除保管库内文件。"
+
+msgid "Mount Virtual Drive"
+msgstr "挂载虚拟加密盘"
+
+msgid "Unmount Drive"
+msgstr "卸载虚拟盘"
+
+msgid "Copy User"
+msgstr "复制用户名"
+
+msgid "Copy Pass"
+msgstr "复制密码"
+
+msgid "Hardware Security Keys (FIDO2 / YubiKey)"
+msgstr "硬件安全密钥 (FIDO2 / YubiKey)"
+
+msgid "Enroll a FIDO2 authenticator supporting hmac-secret (via libfido2 tools) to wrap the Vault Master Key."
+msgstr "注册支持 hmac-secret 的 FIDO2 安全密钥（通过 libfido2 工具）以封装保管库主密钥。"
+
+msgid "Detect Key"
+msgstr "检测密钥"
+
+msgid "No device scanned yet"
+msgstr "尚未扫描设备"
+
+msgid "Key label (e.g. YubiKey 5C)"
+msgstr "密钥标签（如 YubiKey 5C）"
+
+msgid "FIDO2 PIN (optional)"
+msgstr "FIDO2 PIN（可选）"
+
+msgid "Touch Key..."
+msgstr "请触碰密钥..."
+
+msgid "Enroll Key"
+msgstr "注册密钥"
+
+msgid "Brute-Force Protection & Security Audit Log"
+msgstr "防暴力破解与安全审计日志"
+
+msgid "Exponential Backoff Lockout"
+msgstr "指数退避锁定"
+
+msgid "Temporarily locks out unlock attempts after consecutive wrong passwords."
+msgstr "连续输错密码达到阈值后临时锁定解锁尝试。"
+
+msgid "Max Attempts:"
+msgstr "最大尝试次数："
+
+msgid "Base Lockout:"
+msgstr "基础锁定时长："
+
+msgid "Recent Encrypted Audit Events"
+msgstr "近期加密安全审计事件"
+
+msgid "Clear Log"
+msgstr "清空日志"

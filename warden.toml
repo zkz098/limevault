@@ -7,6 +7,7 @@ roots = [
     "crates/vault-desktop/src",
     "crates/vault-media/src",
     "crates/vault-mobile-ffi/src",
+    "crates/vault-mount/src",
     "crates/vault-store/src",
     "crates/vault-sync/src",
 ]
@@ -27,7 +28,7 @@ allow = ["crypto"]
 
 [[dag.workspace.layers]]
 name = "services"
-crates = ["vault-media", "vault-sync"]
+crates = ["vault-media", "vault-sync", "vault-mount"]
 allow = ["crypto", "store"]
 
 [[dag.workspace.layers]]
@@ -94,7 +95,7 @@ parallel = true
 
 [[gate.test_groups]]
 name = "core"
-packages = ["vault-crypto", "vault-store", "vault-media", "vault-sync"]
+packages = ["vault-crypto", "vault-store", "vault-media", "vault-sync", "vault-mount"]
 features = []
 
 [[gate.test_groups]]

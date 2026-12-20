@@ -1,13 +1,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use uuid::Uuid;
 use vault_store::Vault;
 use vault_sync::{
-    RemoteConfig, SyncEngine, SyncReport, clone_from_remote, load_remote_config, save_remote_config,
+    RemoteConfig, SyncEngine, SyncMode, SyncPreferences, SyncReport, clone_from_remote,
+    load_remote_config, load_sync_preferences, save_remote_config, save_sync_preferences,
 };
 
 use crate::error::MobileError;
-use crate::types::{RemoteSyncConfig, SyncResult};
+use crate::types::{RemoteSyncConfig, SyncPrefsDto, SyncResult};
 
 pub fn to_remote_config(cfg: RemoteSyncConfig) -> RemoteConfig {
     match cfg {
@@ -116,4 +118,191 @@ pub async fn clone_remote_vault(
     let (vault, report) = clone_from_remote(local_dir, password.as_bytes(), &remote).await?;
     save_remote_config(&vault, &remote)?;
     Ok((vault, to_sync_result(report)))
+}
+
+pub fn load_sync_prefs(vault: &Vault) -> Result<SyncPrefsDto, MobileError> {
+    let p = load_sync_preferences(vault)?;
+    Ok(SyncPrefsDto {
+        on_demand: matches!(p.mode, SyncMode::OnDemand),
+        auto_sync_interval_secs: p.auto_sync_interval_secs,
+        local_cache_limit_mb: p.local_cache_limit_mb,
+    })
+}
+
+pub fn save_sync_prefs(vault: &Vault, dto: SyncPrefsDto) -> Result<(), MobileError> {
+    let prefs = SyncPreferences {
+        mode: if dto.on_demand {
+            SyncMode::OnDemand
+        } else {
+            SyncMode::Full
+        },
+        auto_sync_interval_secs: dto.auto_sync_interval_secs,
+        local_cache_limit_mb: dto.local_cache_limit_mb,
+    };
+    save_sync_preferences(vault, &prefs)?;
+    Ok(())
+}
+
+pub async fn hydrate_file_from_remote(
+    vault: Arc<Vault>,
+    file_id: Uuid,
+) -> Result<u64, MobileError> {
+    let remote = load_remote_config(&vault)?.ok_or_else(|| MobileError::InvalidArgument {
+        reason: "remote sync is not configured".into(),
+    })?;
+    let engine = SyncEngine::from_config(vault, &remote)?;
+    Ok(engine.hydrate_file(file_id).await?)
+}
+
+pub fn push_file_to_lan_drop(
+    vault: &Vault,
+    file_id: Uuid,
+    drop_url: &str,
+) -> Result<(), MobileError> {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    use chacha20poly1305::{
+        KeyInit, XChaCha20Poly1305, XNonce,
+        aead::{Aead, Payload},
+    };
+    use vault_crypto::random_nonce_24;
+
+    let (host_port, sid_hex, key_b64) = parse_lan_drop_url(drop_url)?;
+    let sid = decode_hex_16(&sid_hex)?;
+    let key = decode_b64url_32(&key_b64)?;
+
+    let rec = vault
+        .get_file(file_id)?
+        .ok_or_else(|| MobileError::NotFound {
+            reason: format!("file not found: {file_id}"),
+        })?;
+    let payload = vault.read_file_bytes(file_id)?;
+
+    let name_bytes = rec.name.as_bytes();
+    let mime_bytes = rec.mime_type.as_bytes();
+    let mut plain = Vec::with_capacity(4 + name_bytes.len() + mime_bytes.len() + payload.len());
+    plain.extend_from_slice(&(name_bytes.len() as u16).to_be_bytes());
+    plain.extend_from_slice(name_bytes);
+    plain.extend_from_slice(&(mime_bytes.len() as u16).to_be_bytes());
+    plain.extend_from_slice(mime_bytes);
+    plain.extend_from_slice(&payload);
+
+    let mut aad = Vec::from(b"PVLT-LANDROP-V1".as_slice());
+    aad.extend_from_slice(&sid);
+    let nonce = random_nonce_24();
+    let cipher = XChaCha20Poly1305::new((&key).into());
+    let ct = cipher
+        .encrypt(
+            XNonce::from_slice(&nonce),
+            Payload {
+                msg: &plain,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| MobileError::Internal {
+            reason: "LAN Drop encryption failed".into(),
+        })?;
+
+    let mut envelope = Vec::with_capacity(24 + ct.len());
+    envelope.extend_from_slice(&nonce);
+    envelope.extend_from_slice(&ct);
+
+    let mut stream = TcpStream::connect(&host_port).map_err(|e| MobileError::Internal {
+        reason: format!("cannot connect to {host_port}: {e}"),
+    })?;
+    let head = format!(
+        "POST /api/upload?s={sid_hex} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        envelope.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&envelope)?;
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    if !resp.starts_with("HTTP/1.1 200") {
+        return Err(MobileError::Internal {
+            reason: format!(
+                "LAN Drop rejected upload: {}",
+                resp.lines().next().unwrap_or("no response")
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn parse_lan_drop_url(url: &str) -> Result<(String, String, String), MobileError> {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("http://")
+        .ok_or_else(|| MobileError::InvalidArgument {
+            reason: "LAN Drop URL must start with http://".into(),
+        })?;
+    let (before_frag, key_b64) =
+        rest.split_once('#')
+            .ok_or_else(|| MobileError::InvalidArgument {
+                reason: "LAN Drop URL missing #key fragment".into(),
+            })?;
+    let (host_port, path_q) =
+        before_frag
+            .split_once('/')
+            .ok_or_else(|| MobileError::InvalidArgument {
+                reason: "invalid LAN Drop URL".into(),
+            })?;
+    let query = path_q.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let sid_hex = query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == "s")
+        .map(|(_, v)| v.to_string())
+        .ok_or_else(|| MobileError::InvalidArgument {
+            reason: "LAN Drop URL missing ?s= session token".into(),
+        })?;
+    Ok((host_port.to_string(), sid_hex, key_b64.to_string()))
+}
+
+fn decode_hex_16(hex: &str) -> Result<[u8; 16], MobileError> {
+    if hex.len() != 32 {
+        return Err(MobileError::InvalidArgument {
+            reason: "invalid session token".into(),
+        });
+    }
+    let mut out = [0u8; 16];
+    for (i, c) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        let s = std::str::from_utf8(c).map_err(|_| MobileError::InvalidArgument {
+            reason: "invalid hex".into(),
+        })?;
+        out[i] = u8::from_str_radix(s, 16).map_err(|_| MobileError::InvalidArgument {
+            reason: "invalid hex".into(),
+        })?;
+    }
+    Ok(out)
+}
+
+fn decode_b64url_32(input: &str) -> Result<[u8; 32], MobileError> {
+    let mut bits = 0u32;
+    let mut bit_count = 0u8;
+    let mut out = Vec::with_capacity(32);
+    for b in input.bytes().filter(|b| *b != b'=') {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            _ => {
+                return Err(MobileError::InvalidArgument {
+                    reason: "invalid LAN Drop key fragment".into(),
+                });
+            }
+        };
+        bits = (bits << 6) | (v as u32);
+        bit_count += 6;
+        if bit_count >= 8 {
+            bit_count -= 8;
+            out.push(((bits >> bit_count) & 0xff) as u8);
+        }
+    }
+    out.try_into().map_err(|_| MobileError::InvalidArgument {
+        reason: "LAN Drop key must be 32 bytes".into(),
+    })
 }

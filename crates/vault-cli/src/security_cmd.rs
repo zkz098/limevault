@@ -173,6 +173,7 @@ pub fn run_keyfile(action: KeyfileAction) -> Result<(), Box<dyn std::error::Erro
                 let kind = match slot.kind {
                     ExtraSlotKind::Keyfile { .. } => "keyfile",
                     ExtraSlotKind::Password { .. } => "password",
+                    ExtraSlotKind::Fido2HmacSecret { .. } => "fido2",
                 };
                 println!(
                     "  {}  [{kind:<8}]  {}",

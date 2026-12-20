@@ -1,13 +1,17 @@
-//! Desktop UI wiring for Shamir M-of-N recovery key splitting and Duress / Decoy space.
+//! Desktop UI wiring for Shamir M-of-N recovery key splitting, Duress / Decoy space,
+//! FIDO2 hardware keys, brute-force policy, and encrypted audit log.
 
 use std::fs;
+use std::path::Path;
 use std::rc::Rc;
 
+use chrono::{DateTime, Local};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use vault_crypto::{Argon2Params, RecoveryKey, split_recovery_key};
+use vault_crypto::{Argon2Params, ExtraSlotKind, RecoveryKey, split_recovery_key};
+use vault_store::{BruteForcePolicy, Fido2Driver, Libfido2CliDriver, Vault, encode_hex};
 
 use crate::{
-    MainWindow, SecurityState,
+    AuditLogEntry, KeySlotEntry, MainWindow, SecurityState,
     i18n::{tr, tr_fmt},
     state::AppState,
     workers,
@@ -15,7 +19,100 @@ use crate::{
 
 pub fn wire_advanced_security_callbacks(ui: &MainWindow, state: Rc<AppState>) {
     wire_shamir_split_callbacks(ui);
-    wire_duress_callbacks(ui, state);
+    wire_duress_callbacks(ui, Rc::clone(&state));
+    wire_fido2_callbacks(ui, Rc::clone(&state));
+    wire_bruteforce_and_audit_callbacks(ui, state);
+}
+
+pub fn refresh_key_slots_ui(ui: &MainWindow, vault: &Vault) {
+    let sec = ui.global::<SecurityState>();
+    sec.set_header_version(vault.header_version() as i32);
+    let rows: Vec<KeySlotEntry> = vault
+        .list_extra_slots()
+        .into_iter()
+        .map(|slot| {
+            let kind = match slot.kind {
+                ExtraSlotKind::Keyfile { .. } => tr("Keyfile"),
+                ExtraSlotKind::Password { .. } => tr("Password"),
+                ExtraSlotKind::Fido2HmacSecret { .. } => tr("FIDO2"),
+            };
+            KeySlotEntry {
+                slot_id_hex: encode_hex(&slot.slot_id).into(),
+                label: slot.label.into(),
+                kind_label: kind.into(),
+            }
+        })
+        .collect();
+    sec.set_extra_slots(ModelRc::new(VecModel::from(rows)));
+}
+
+pub fn refresh_lock_path_security(ui: &MainWindow) {
+    let path_str = ui.get_vault_path().to_string();
+    let trimmed = path_str.trim();
+    let sec = ui.global::<SecurityState>();
+    if trimmed.is_empty() {
+        sec.set_keyfile_ready_for_path(false);
+        sec.set_fido2_ready_for_path(false);
+        sec.set_lockout_banner("".into());
+        return;
+    }
+    let path = Path::new(trimmed);
+    sec.set_keyfile_ready_for_path(Vault::peek_has_keyfile_slots(path).unwrap_or(false));
+    sec.set_fido2_ready_for_path(
+        Vault::peek_fido2_slots(path)
+            .map(|s| !s.is_empty())
+            .unwrap_or(false),
+    );
+    let st = Vault::peek_lockout_status(path);
+    if st.locked_remaining_secs > 0 {
+        sec.set_lockout_banner(
+            tr_fmt(
+                "Brute-force lockout active: wait {}s ({} failed attempts)",
+                &[&st.locked_remaining_secs, &st.failed_attempts],
+            )
+            .into(),
+        );
+    } else if st.failed_attempts > 0 {
+        sec.set_lockout_banner(
+            tr_fmt(
+                "Warning: {} failed unlock attempt(s) recorded",
+                &[&st.failed_attempts],
+            )
+            .into(),
+        );
+    } else {
+        sec.set_lockout_banner("".into());
+    }
+}
+
+pub fn load_advanced_security_into_ui(ui: &MainWindow, vault: &Vault) {
+    let sec = ui.global::<SecurityState>();
+    if let Ok(policy) = vault.brute_force_policy() {
+        sec.set_bf_enabled(policy.enabled);
+        sec.set_bf_max_attempts(policy.max_attempts as i32);
+        sec.set_bf_base_backoff(policy.base_backoff_secs as i32);
+    }
+    populate_audit_logs_ui(ui, vault);
+}
+
+fn populate_audit_logs_ui(ui: &MainWindow, vault: &Vault) {
+    let entries = vault.list_audit_logs(25).unwrap_or_default();
+    let rows: Vec<AuditLogEntry> = entries
+        .into_iter()
+        .map(|e| {
+            let dt = DateTime::from_timestamp(e.timestamp_unix, 0)
+                .map(|u| u.with_timezone(&Local).format("%m-%d %H:%M:%S").to_string())
+                .unwrap_or_else(|| "-".into());
+            AuditLogEntry {
+                seq: e.seq as i32,
+                time_label: dt.into(),
+                event_label: e.event.as_str().into(),
+                detail: e.detail.into(),
+            }
+        })
+        .collect();
+    ui.global::<SecurityState>()
+        .set_audit_logs(ModelRc::new(VecModel::from(rows)));
 }
 
 fn wire_shamir_split_callbacks(ui: &MainWindow) {
@@ -234,4 +331,155 @@ fn set_duress_feedback(ui: &MainWindow, msg: &str, is_err: bool) {
     let s = ui.global::<SecurityState>();
     s.set_duress_feedback(msg.into());
     s.set_duress_feedback_error(is_err);
+}
+
+fn wire_fido2_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    let sec = ui.global::<SecurityState>();
+    {
+        let ui_weak = ui.as_weak();
+        sec.on_detect_fido2_devices(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let s = ui.global::<SecurityState>();
+            s.set_fido2_busy(true);
+            s.set_fido2_feedback("".into());
+            let ui_inner = ui.as_weak();
+            workers::spawn_io(move || {
+                let res = Libfido2CliDriver.list_devices();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_inner.upgrade() else { return };
+                    let s = ui.global::<SecurityState>();
+                    s.set_fido2_busy(false);
+                    match res {
+                        Ok(devs) if devs.is_empty() => {
+                            s.set_fido2_device_path("".into());
+                            s.set_fido2_device_label("".into());
+                            s.set_fido2_feedback(tr("No FIDO2 hardware key detected.").into());
+                            s.set_fido2_feedback_error(true);
+                        }
+                        Ok(devs) => {
+                            let first = &devs[0];
+                            s.set_fido2_device_path(first.path.clone().into());
+                            s.set_fido2_device_label(
+                                format!("{} ({})", first.description, first.path).into(),
+                            );
+                            s.set_fido2_feedback(
+                                tr_fmt("Detected {} FIDO2 device(s).", &[&devs.len()]).into(),
+                            );
+                            s.set_fido2_feedback_error(false);
+                        }
+                        Err(e) => {
+                            s.set_fido2_feedback(tr_fmt("FIDO2 scan failed: {}", &[&e]).into());
+                            s.set_fido2_feedback_error(true);
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        sec.on_enroll_fido2_key(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) else {
+                return;
+            };
+            let s = ui.global::<SecurityState>();
+            let device = s.get_fido2_device_path().to_string();
+            if device.trim().is_empty() {
+                s.set_fido2_feedback(tr("Click Detect Key first to select a FIDO2 device.").into());
+                s.set_fido2_feedback_error(true);
+                return;
+            }
+            let raw_label = s.get_fido2_label_input().to_string();
+            let label = if raw_label.trim().is_empty() {
+                "Hardware Key".to_string()
+            } else {
+                raw_label.trim().to_string()
+            };
+            let pin = s.get_fido2_pin_input().to_string();
+            s.set_fido2_busy(true);
+            s.set_fido2_feedback(tr("Touch your FIDO2 security key to confirm...").into());
+            s.set_fido2_feedback_error(false);
+            let ui_inner = ui.as_weak();
+            workers::spawn_io(move || {
+                let pin_opt = if pin.is_empty() {
+                    None
+                } else {
+                    Some(pin.as_str())
+                };
+                let res =
+                    vault.enroll_fido2_with_driver(&Libfido2CliDriver, &device, &label, pin_opt);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_inner.upgrade() else { return };
+                    let s = ui.global::<SecurityState>();
+                    s.set_fido2_busy(false);
+                    s.set_fido2_pin_input("".into());
+                    match res {
+                        Ok(_) => {
+                            s.set_fido2_label_input("".into());
+                            s.set_fido2_feedback(tr("Hardware security key enrolled.").into());
+                            s.set_fido2_feedback_error(false);
+                            refresh_key_slots_ui(&ui, &vault);
+                            populate_audit_logs_ui(&ui, &vault);
+                        }
+                        Err(e) => {
+                            s.set_fido2_feedback(tr_fmt("Enroll failed: {}", &[&e]).into());
+                            s.set_fido2_feedback_error(true);
+                        }
+                    }
+                });
+            });
+        });
+    }
+}
+
+fn wire_bruteforce_and_audit_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    let sec = ui.global::<SecurityState>();
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        sec.on_update_bruteforce_policy(move |enabled, max_attempts, base_backoff| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some(vault) = st.vault.lock().ok().and_then(|g| g.clone()) else {
+                return;
+            };
+            let policy = BruteForcePolicy {
+                enabled,
+                max_attempts: max_attempts.max(2) as u32,
+                base_backoff_secs: base_backoff.max(5) as u64,
+                max_backoff_secs: 3600,
+            };
+            if vault.set_brute_force_policy(policy).is_ok() {
+                let s = ui.global::<SecurityState>();
+                s.set_bf_enabled(policy.enabled);
+                s.set_bf_max_attempts(policy.max_attempts as i32);
+                s.set_bf_base_backoff(policy.base_backoff_secs as i32);
+                s.set_audit_feedback(tr("Brute-force protection policy updated.").into());
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        sec.on_refresh_audit_logs(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if let Some(vault) = st.vault.lock().ok().and_then(|g| g.clone()) {
+                populate_audit_logs_ui(&ui, &vault);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        sec.on_clear_audit_logs(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone())
+                && let Ok(removed) = vault.clear_audit_logs()
+            {
+                populate_audit_logs_ui(&ui, &vault);
+                ui.global::<SecurityState>()
+                    .set_audit_feedback(tr_fmt("Cleared {} audit entries.", &[&removed]).into());
+            }
+        });
+    }
 }

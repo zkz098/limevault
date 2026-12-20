@@ -1,0 +1,17 @@
+[package]
+name = "vault-mount"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+vault-crypto = { path = "../vault-crypto" }
+vault-store = { path = "../vault-store" }
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

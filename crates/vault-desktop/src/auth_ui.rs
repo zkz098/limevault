@@ -3,12 +3,13 @@ use std::sync::{Arc, Mutex};
 
 use slint::ComponentHandle;
 use vault_crypto::{Argon2Params, RecoveryKey, RecoveryShare, combine_recovery_shares};
-use vault_store::Vault;
+use vault_store::{Fido2Driver, Libfido2CliDriver, Vault};
 
 use crate::{
     MainWindow, SecurityState,
     i18n::{tr, tr_fmt},
     recent::{record_recent_vault, remove_recent_vault},
+    security_advanced_ui,
     settings_ui::{
         apply_settings_and_refresh, refresh_hello_ready_for_current_path, refresh_recent_vaults_ui,
     },
@@ -21,6 +22,7 @@ pub fn wire_auth_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vau
     wire_submit_unlock(ui, Arc::clone(&vault_slot));
     wire_submit_windows_hello(ui, Arc::clone(&vault_slot));
     wire_keyfile_unlock_callbacks(ui, Arc::clone(&vault_slot));
+    wire_fido2_unlock_callback(ui, Arc::clone(&vault_slot));
     wire_submit_create(ui, Arc::clone(&vault_slot));
     wire_submit_recover(ui, vault_slot);
 
@@ -139,7 +141,10 @@ fn wire_submit_unlock(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>
                         &vault_path,
                         tr("Vault unlocked (zero-knowledge session active)"),
                     ),
-                    Err(e) => ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into()),
+                    Err(e) => {
+                        ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into());
+                        security_advanced_ui::refresh_lock_path_security(&ui);
+                    }
                 }
             });
         });
@@ -343,12 +348,72 @@ fn wire_keyfile_unlock_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<A
                                 tr("Vault unlocked via Keyfile"),
                             );
                         }
-                        Err(e) => ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into()),
+                        Err(e) => {
+                            ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into());
+                            security_advanced_ui::refresh_lock_path_security(&ui);
+                        }
                     }
                 });
             });
         });
     }
+}
+
+fn wire_fido2_unlock_callback(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
+    let ui_weak = ui.as_weak();
+    ui.global::<SecurityState>()
+        .on_submit_fido2_unlock(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let path = ui.get_vault_path().to_string();
+            if path.trim().is_empty() {
+                ui.set_auth_error(tr("Please select a directory for the new vault.").into());
+                return;
+            }
+            let pin = ui
+                .global::<SecurityState>()
+                .get_fido2_pin_input()
+                .to_string();
+            ui.set_auth_busy(true);
+            ui.set_auth_error("".into());
+            let slot = Arc::clone(&vault_slot);
+            let ui_inner = ui.as_weak();
+            let vault_path = PathBuf::from(path.trim());
+
+            workers::spawn_io(move || {
+                let res = (|| -> Result<Vault, String> {
+                    let driver = Libfido2CliDriver;
+                    let devs = driver.list_devices().map_err(|e| e.to_string())?;
+                    let first = devs
+                        .first()
+                        .ok_or_else(|| tr("No FIDO2 hardware key detected.").to_string())?;
+                    let pin_opt = if pin.is_empty() {
+                        None
+                    } else {
+                        Some(pin.as_str())
+                    };
+                    Vault::open_with_fido2_driver(&vault_path, &driver, &first.path, pin_opt)
+                        .map_err(|e| e.to_string())
+                })();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_inner.upgrade() else { return };
+                    ui.set_auth_busy(false);
+                    ui.global::<SecurityState>().set_fido2_pin_input("".into());
+                    match res {
+                        Ok(vault) => finish_unlock_on_ui(
+                            &ui,
+                            &slot,
+                            vault,
+                            &vault_path,
+                            tr("Vault unlocked via Hardware Key"),
+                        ),
+                        Err(e) => {
+                            ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into());
+                            security_advanced_ui::refresh_lock_path_security(&ui);
+                        }
+                    }
+                });
+            });
+        });
 }
 
 /// Accept either a standard Base32 Recovery Key or M Shamir shares (`PVS1-...`) separated by

@@ -6972,6 +6972,7 @@ dependencies = [
  "uuid",
  "vault-crypto",
  "vault-media",
+ "vault-mount",
  "vault-store",
  "vault-sync",
 ]
@@ -7020,6 +7021,7 @@ dependencies = [
  "uuid",
  "vault-crypto",
  "vault-media",
+ "vault-mount",
  "vault-store",
  "vault-sync",
  "windows 0.62.2",
@@ -7054,6 +7056,7 @@ dependencies = [
 name = "vault-mobile-ffi"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -7063,6 +7066,19 @@ dependencies = [
  "vault-media",
  "vault-store",
  "vault-sync",
+]
+
+[[package]]
+name = "vault-mount"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+ "vault-crypto",
+ "vault-store",
+ "zeroize",
 ]
 
 [[package]]

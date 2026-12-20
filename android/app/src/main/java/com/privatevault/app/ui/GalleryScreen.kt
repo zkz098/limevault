@@ -22,13 +22,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -39,6 +43,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -46,7 +51,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,16 +73,23 @@ fun GalleryScreen(
     state: VaultUiState,
     imageLoader: ImageLoader,
     onFilterSelected: (GalleryFilter) -> Unit,
+    onAlbumSelected: (String?) -> Unit,
+    onTagSelected: (String?) -> Unit,
+    onCreateAlbum: (String) -> Unit,
+    onDeleteAlbum: (String) -> Unit,
+    onEmptyTrash: () -> Unit,
     onSearchChange: (String) -> Unit,
     onFileClick: (FileItem) -> Unit,
     onImportClick: () -> Unit,
+    onCameraClick: () -> Unit,
     onSyncClick: () -> Unit,
-    onEnrollBiometric: () -> Unit,
+    onSecurityClick: () -> Unit,
     onLockClick: () -> Unit,
     onDismissRecoveryKey: () -> Unit,
     onClearBanner: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var showNewAlbumDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.statusMessage, state.errorMessage) {
         val msg = state.errorMessage ?: state.statusMessage
@@ -89,13 +104,12 @@ fun GalleryScreen(
             TopAppBar(
                 title = {
                     val count = state.summary?.fileCount ?: 0uL
-                    Text("Private Vault ($count)")
+                    val title = if (state.isDecoySession) "Private Vault · ($count)" else "Private Vault ($count)"
+                    Text(title)
                 },
                 actions = {
-                    if (state.canBiometricUnlock && !state.isBiometricEnrolled) {
-                        IconButton(onClick = onEnrollBiometric) {
-                            Icon(Icons.Default.Fingerprint, contentDescription = "启用生物识别")
-                        }
+                    IconButton(onClick = onSecurityClick) {
+                        Icon(Icons.Default.Security, contentDescription = "安全中心")
                     }
                     IconButton(onClick = onSyncClick) {
                         Icon(Icons.Default.CloudSync, contentDescription = "跨设备同步")
@@ -107,8 +121,16 @@ fun GalleryScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onImportClick) {
-                Icon(Icons.Default.Add, contentDescription = "导入文件")
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SmallFloatingActionButton(onClick = onCameraClick) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = "加密直拍")
+                }
+                FloatingActionButton(onClick = onImportClick) {
+                    Icon(Icons.Default.Add, contentDescription = "导入文件")
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -148,14 +170,71 @@ fun GalleryScreen(
             ) {
                 items(filters) { (filter, label) ->
                     FilterChip(
-                        selected = state.filter == filter && state.selectedAlbumId == null,
+                        selected = state.filter == filter && state.selectedAlbumId == null && state.selectedTag == null,
                         onClick = { onFilterSelected(filter) },
                         label = { Text(label) },
                     )
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            // Virtual albums & tags bar
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { showNewAlbumDialog = true },
+                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("新建相册") },
+                    )
+                }
+                items(state.albums, key = { it.id }) { album ->
+                    FilterChip(
+                        selected = state.selectedAlbumId == album.id,
+                        onClick = { onAlbumSelected(if (state.selectedAlbumId == album.id) null else album.id) },
+                        label = { Text("${album.name} (${album.itemCount})") },
+                    )
+                }
+                items(state.tags, key = { it.normalized }) { tag ->
+                    FilterChip(
+                        selected = state.selectedTag == tag.normalized,
+                        onClick = { onTagSelected(if (state.selectedTag == tag.normalized) null else tag.normalized) },
+                        label = { Text("#${tag.displayName} (${tag.fileCount})") },
+                    )
+                }
+            }
+
+            if (state.selectedAlbumId != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = { onDeleteAlbum(state.selectedAlbumId) }) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(" 删除当前相册")
+                    }
+                }
+            }
+
+            if (state.filter == GalleryFilter.TRASH && state.files.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onEmptyTrash) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(" 清空回收站")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
 
             if (state.files.isEmpty()) {
                 Box(
@@ -163,7 +242,7 @@ fun GalleryScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "暂无文件，点击右下角 + 加密导入",
+                        text = "暂无文件，点击右下角拍照直入或 + 加密导入",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -185,6 +264,33 @@ fun GalleryScreen(
                 }
             }
         }
+    }
+
+    if (showNewAlbumDialog) {
+        var albumName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewAlbumDialog = false },
+            title = { Text("新建虚拟相册") },
+            text = {
+                OutlinedTextField(
+                    value = albumName,
+                    onValueChange = { albumName = it },
+                    label = { Text("相册名称") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onCreateAlbum(albumName)
+                        showNewAlbumDialog = false
+                    },
+                ) { Text("创建") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewAlbumDialog = false }) { Text("取消") }
+            },
+        )
     }
 
     state.newRecoveryKey?.let { key ->
@@ -237,10 +343,7 @@ private fun GalleryTile(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val icon = when {
-                    item.isAudio -> Icons.Default.AudioFile
-                    else -> Icons.Default.Description
-                }
+                val icon = if (item.isAudio) Icons.Default.AudioFile else Icons.Default.Description
                 Icon(icon, contentDescription = null, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.height(4.dp))
                 Text(

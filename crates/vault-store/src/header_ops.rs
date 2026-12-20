@@ -6,6 +6,8 @@ use std::path::Path;
 use vault_crypto::{Argon2Params, ExtraKeySlot, RecoveryKey, VaultHeader};
 
 use crate::{
+    audit::{AuditEvent, record_audit_in_db},
+    bruteforce::{check_lockout, record_failed_attempt},
     error::StoreError,
     util::write_atomic,
     vault::{HEADER_FILENAME, Vault, load_header},
@@ -27,9 +29,18 @@ impl Vault {
         keyfile_bytes: &[u8],
     ) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
+        check_lockout(&root)?;
         let header = load_header(&root)?;
-        let keys = header.unlock_with_keyfile_bytes(keyfile_bytes)?;
-        Self::finish_open(root, header, keys)
+        let keys = match header.unlock_with_keyfile_bytes(keyfile_bytes) {
+            Ok(k) => k,
+            Err(err) => {
+                if matches!(err, vault_crypto::CryptoError::AuthenticationFailed) {
+                    let _ = record_failed_attempt(&root);
+                }
+                return Err(err.into());
+            }
+        };
+        Self::finish_open_with_audit(root, header, keys, AuditEvent::UnlockedKeyfile, "keyfile")
     }
 
     /// Inspect `vault.header` without unlocking to check if any keyfile slot is enrolled.
@@ -88,6 +99,7 @@ impl Vault {
         let mut header = self.current_header()?;
         let new_recovery = header.rotate_recovery_key(self.keys.vmk())?;
         self.persist_header(header)?;
+        let _ = self.record_audit(AuditEvent::RecoveryRotated, "user", "Recovery key rotated");
         Ok(new_recovery)
     }
 
@@ -105,6 +117,7 @@ impl Vault {
         let _ = header.unlock_with_password(current_password)?;
         let new_recovery = header.rotate_recovery_key(self.keys.vmk())?;
         self.persist_header(header)?;
+        let _ = self.record_audit(AuditEvent::RecoveryRotated, "user", "Recovery key rotated");
         Ok(new_recovery)
     }
 
@@ -119,9 +132,15 @@ impl Vault {
                 vault_crypto::CryptoError::AuthenticationFailed,
             ));
         }
+        let label = label.into();
         let mut header = self.current_header()?;
-        let slot_id = header.add_keyfile_slot(self.keys.vmk(), label, keyfile_bytes)?;
+        let slot_id = header.add_keyfile_slot(self.keys.vmk(), &label, keyfile_bytes)?;
         self.persist_header(header)?;
+        let _ = self.record_audit(
+            AuditEvent::KeySlotAdded,
+            "user",
+            format!("Enrolled keyfile slot: {label}"),
+        );
         Ok(slot_id)
     }
 
@@ -137,9 +156,15 @@ impl Vault {
                 vault_crypto::CryptoError::AuthenticationFailed,
             ));
         }
+        let label = label.into();
         let mut header = self.current_header()?;
-        let slot_id = header.add_password_slot(self.keys.vmk(), label, password, argon2)?;
+        let slot_id = header.add_password_slot(self.keys.vmk(), &label, password, argon2)?;
         self.persist_header(header)?;
+        let _ = self.record_audit(
+            AuditEvent::KeySlotAdded,
+            "user",
+            format!("Enrolled extra password slot: {label}"),
+        );
         Ok(slot_id)
     }
 
@@ -155,6 +180,61 @@ impl Vault {
             return Ok(false);
         }
         self.persist_header(header)?;
+        let _ = record_audit_in_db(
+            &self.db,
+            AuditEvent::KeySlotRemoved,
+            "user",
+            format!("Removed key slot {}", crate::cas::encode_hex(&slot_id[..4])),
+        );
         Ok(true)
+    }
+
+    /// Change the vault master password without re-encrypting stored files or the database.
+    pub fn change_password(
+        &mut self,
+        new_password: &[u8],
+        new_argon2: Argon2Params,
+    ) -> Result<(), StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
+        let mut updated = self.current_header()?;
+        updated.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
+        self.persist_header(updated)?;
+        let _ = record_audit_in_db(
+            &self.db,
+            AuditEvent::PasswordChanged,
+            "user",
+            "Master password rotated",
+        );
+        Ok(())
+    }
+
+    /// Verify `current_password` against the on-disk `vault.header`, then atomically
+    /// re-wrap the Vault Master Key with `new_password` (safe on `&self` / `Arc<Vault>`).
+    pub fn change_password_verified(
+        &self,
+        current_password: &[u8],
+        new_password: &[u8],
+        new_argon2: Argon2Params,
+    ) -> Result<(), StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
+        let mut header = load_header(&self.root)?;
+        let _ = header.unlock_with_password(current_password)?;
+        header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
+        self.persist_header(header)?;
+        let _ = record_audit_in_db(
+            &self.db,
+            AuditEvent::PasswordChanged,
+            "user",
+            "Master password rotated",
+        );
+        Ok(())
     }
 }

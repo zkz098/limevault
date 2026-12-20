@@ -25,6 +25,7 @@ pub struct KeySlot {
 
 const MAX_SLOT_LABEL_LEN: usize = 64;
 const CTX_KEYFILE_KEK: &str = "private-vault.v2.keyfile-kek";
+const CTX_FIDO2_KEK: &str = "private-vault.v2.fido2-hmac-kek";
 
 /// Generate 64 cryptographically random bytes suitable for saving as a new keyfile.
 pub fn generate_keyfile_bytes() -> [u8; 64] {
@@ -47,6 +48,13 @@ pub(crate) fn derive_keyfile_kek(salt: &[u8; 32], keyfile_digest: &[u8; 32]) -> 
     material[..32].copy_from_slice(salt);
     material[32..].copy_from_slice(keyfile_digest);
     KeyEncryptionKey::from_bytes(blake3::derive_key(CTX_KEYFILE_KEK, &*material))
+}
+
+pub(crate) fn derive_fido2_kek(salt: &[u8; 32], hmac_secret: &[u8; 32]) -> KeyEncryptionKey {
+    let mut material = Zeroizing::new([0u8; 64]);
+    material[..32].copy_from_slice(salt);
+    material[32..].copy_from_slice(hmac_secret);
+    KeyEncryptionKey::from_bytes(blake3::derive_key(CTX_FIDO2_KEK, &*material))
 }
 
 fn primary_slot_aad(vault_id: &[u8; 16], slot_type: u8) -> [u8; 25] {

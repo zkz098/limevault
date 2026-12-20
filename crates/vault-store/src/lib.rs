@@ -3,16 +3,20 @@
 //! Combines a page-level AEAD-encrypted `redb` database (`EncryptedPageBackend`)
 //! with an immutable content-addressed encrypted chunk store (`ChunkStore`).
 
+pub mod audit;
 pub mod batch_ops;
+pub mod bruteforce;
 pub mod cas;
 pub mod duress;
 pub mod encrypted_backend;
 pub mod error;
+pub mod fido2;
 pub mod header_ops;
 pub mod model;
 pub mod organize;
 pub mod perceptual;
 pub mod scrub;
+pub mod security_api;
 pub mod storage_analysis;
 pub mod stream_io;
 pub mod sync_support;
@@ -22,10 +26,16 @@ pub mod util;
 pub mod vault;
 pub mod verify;
 
+pub use audit::{AuditEntry, AuditEvent};
 pub use batch_ops::{SyncProjectionCounts, SyncedProjection};
+pub use bruteforce::{BruteForcePolicy, BruteForceStatus};
 pub use cas::{CasFileChunkSource, ChunkStore, encode_hex};
 pub use encrypted_backend::EncryptedPageBackend;
 pub use error::StoreError;
+pub use fido2::{
+    DEFAULT_FIDO2_RP_ID, Fido2DeviceInfo, Fido2Driver, Fido2SlotInfo, Libfido2CliDriver,
+    MockFido2Driver,
+};
 pub use model::{
     AlbumRecord, DerivativeInput, EncryptedAssetRef, FileAnnotation, FileRecord, ImportOptions,
     MediaMeta, TagSummary, VaultStats, VerifyFailure, VerifyReport,

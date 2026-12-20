@@ -2,7 +2,6 @@
 //! recovery key rotation, and v2 Keyfile slot enrollment/unlock.
 
 use std::fs;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
@@ -11,18 +10,20 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
-use vault_crypto::{ExtraSlotKind, generate_keyfile_bytes};
-use vault_store::{Vault, encode_hex};
+use slint::{ComponentHandle, Timer, TimerMode};
+use vault_crypto::generate_keyfile_bytes;
+use vault_store::Vault;
 
 use crate::{
-    KeySlotEntry, MainWindow, SecurityState, clipboard,
+    MainWindow, SecurityState, clipboard,
     i18n::{tr, tr_fmt},
     security_advanced_ui,
     state::AppState,
     window_protect::{self, OsLockMonitor},
     workers,
 };
+
+pub use crate::security_advanced_ui::refresh_key_slots_ui;
 
 const SECURITY_SETTINGS_KEY: &str = "security_settings_v1";
 
@@ -79,6 +80,7 @@ pub fn load_security_settings(ui: &MainWindow, vault: &Vault) {
     sec.set_duress_feedback("".into());
     sec.invoke_touch_activity();
     let _ = window_protect::apply_capture_protection(ui, settings.screen_capture_protection);
+    security_advanced_ui::load_advanced_security_into_ui(ui, vault);
     refresh_key_slots_ui(ui, vault);
 }
 
@@ -96,33 +98,8 @@ pub fn save_security_settings(ui: &MainWindow, vault: &Vault) {
     }
 }
 
-pub fn refresh_key_slots_ui(ui: &MainWindow, vault: &Vault) {
-    let sec = ui.global::<SecurityState>();
-    sec.set_header_version(vault.header_version() as i32);
-    let rows: Vec<KeySlotEntry> = vault
-        .list_extra_slots()
-        .into_iter()
-        .map(|slot| {
-            let kind = match slot.kind {
-                ExtraSlotKind::Keyfile { .. } => tr("Keyfile"),
-                ExtraSlotKind::Password { .. } => tr("Password"),
-            };
-            KeySlotEntry {
-                slot_id_hex: encode_hex(&slot.slot_id).into(),
-                label: slot.label.into(),
-                kind_label: kind.into(),
-            }
-        })
-        .collect();
-    sec.set_extra_slots(ModelRc::new(VecModel::from(rows)));
-}
-
 pub fn refresh_keyfile_ready_for_current_path(ui: &MainWindow) {
-    let path_str = ui.get_vault_path().to_string();
-    let ready = !path_str.trim().is_empty()
-        && Vault::peek_has_keyfile_slots(Path::new(path_str.trim())).unwrap_or(false);
-    ui.global::<SecurityState>()
-        .set_keyfile_ready_for_path(ready);
+    security_advanced_ui::refresh_lock_path_security(ui);
 }
 
 pub fn wire_security_callbacks(ui: &MainWindow, state: Rc<AppState>) -> SecurityRuntime {

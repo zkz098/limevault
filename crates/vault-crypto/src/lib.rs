@@ -313,4 +313,55 @@ mod tests {
         assert!(parsed_v2.unlock_with_password(b"backup-pass-123").is_err());
         assert!(parsed_v2.unlock_with_password(b"legacy-pass").is_ok());
     }
+
+    #[test]
+    fn fido2_hmac_secret_slot_enroll_unlock_and_revoke() {
+        let (mut header, keys, _) =
+            VaultHeader::create(b"master-pw", Argon2Params::fast_for_tests()).unwrap();
+        assert!(!header.has_fido2_slots());
+
+        let cred_id = vec![0xAA, 0xBB, 0xCC, 0xDD, 0x01, 0x02];
+        let salt = random_bytes_32();
+        let hmac_secret = random_bytes_32();
+
+        let slot_id = header
+            .add_fido2_slot(
+                keys.vmk(),
+                "YubiKey 5C",
+                "private-vault.local",
+                cred_id.clone(),
+                salt,
+                &hmac_secret,
+            )
+            .unwrap();
+        assert!(header.has_fido2_slots());
+
+        let raw = header.to_bytes().unwrap();
+        let mut parsed = VaultHeader::from_bytes(&raw).unwrap();
+        assert!(parsed.has_fido2_slots());
+
+        let unlocked = parsed
+            .unlock_with_fido2_secret(&cred_id, &hmac_secret)
+            .expect("unlock fido2");
+        assert_eq!(unlocked.vmk().as_bytes(), keys.vmk().as_bytes());
+
+        // Wrong secret or wrong credential_id must fail
+        let wrong_secret = [0x11u8; 32];
+        assert!(matches!(
+            parsed.unlock_with_fido2_secret(&cred_id, &wrong_secret),
+            Err(CryptoError::AuthenticationFailed)
+        ));
+        assert!(matches!(
+            parsed.unlock_with_fido2_secret(b"other-cred", &hmac_secret),
+            Err(CryptoError::AuthenticationFailed)
+        ));
+
+        assert!(parsed.remove_extra_slot(&slot_id));
+        assert!(!parsed.has_fido2_slots());
+        assert!(
+            parsed
+                .unlock_with_fido2_secret(&cred_id, &hmac_secret)
+                .is_err()
+        );
+    }
 }

@@ -12,6 +12,8 @@ use vault_crypto::{
 use zeroize::Zeroizing;
 
 use crate::{
+    audit::{AuditEvent, record_audit_in_db},
+    bruteforce::{check_lockout, clear_lockout_on_success, record_failed_attempt},
     cas::ChunkStore,
     encrypted_backend::EncryptedPageBackend,
     error::StoreError,
@@ -78,26 +80,39 @@ impl Vault {
         init_all_tables(&db)?;
 
         let vault_id = header.vault_id;
-        Ok((
-            Self {
-                root,
-                vault_id,
-                header: RwLock::new(header),
-                keys,
-                db,
-                chunks,
-                is_decoy: false,
-            },
-            recovery_key,
-        ))
+        let vault = Self {
+            root,
+            vault_id,
+            header: RwLock::new(header),
+            keys,
+            db,
+            chunks,
+            is_decoy: false,
+        };
+        let _ = record_audit_in_db(
+            &vault.db,
+            AuditEvent::VaultCreated,
+            "user",
+            "Initialized new vault",
+        );
+        Ok((vault, recovery_key))
     }
 
     /// Open and unlock an existing vault using the master password.
     pub fn open_with_password(root: impl AsRef<Path>, password: &[u8]) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
+        check_lockout(&root)?;
         let header = load_header(&root)?;
-        let keys = header.unlock_with_password(password)?;
-        Self::finish_open(root, header, keys)
+        let keys = match header.unlock_with_password(password) {
+            Ok(k) => k,
+            Err(err) => {
+                if matches!(err, vault_crypto::CryptoError::AuthenticationFailed) {
+                    let _ = record_failed_attempt(&root);
+                }
+                return Err(err.into());
+            }
+        };
+        Self::finish_open_with_audit(root, header, keys, AuditEvent::UnlockedPassword, "password")
     }
 
     /// Open and unlock an existing vault using the recovery key.
@@ -108,7 +123,7 @@ impl Vault {
         let root = root.as_ref().to_path_buf();
         let header = load_header(&root)?;
         let keys = header.unlock_with_recovery_key(recovery_key)?;
-        Self::finish_open(root, header, keys)
+        Self::finish_open_with_audit(root, header, keys, AuditEvent::UnlockedRecovery, "recovery")
     }
 
     /// Open and unlock an existing vault directly using a `VaultMasterKey` retrieved
@@ -119,13 +134,40 @@ impl Vault {
         let root = root.as_ref().to_path_buf();
         let header = load_header(&root)?;
         let keys = VaultKeys::derive_from_vmk(vmk);
-        Self::finish_open(root, header, keys)
+        Self::finish_open_with_audit(
+            root,
+            header,
+            keys,
+            AuditEvent::UnlockedBiometric,
+            "biometric",
+        )
     }
 
     /// Read only the vault's public `vault_id` from `vault.header` without unlocking.
     pub fn peek_vault_id(root: impl AsRef<Path>) -> Result<[u8; 16], StoreError> {
         let header = load_header(root.as_ref())?;
         Ok(header.vault_id)
+    }
+
+    pub(crate) fn finish_open_with_audit(
+        root: PathBuf,
+        header: VaultHeader,
+        keys: VaultKeys,
+        unlock_event: AuditEvent,
+        actor: &str,
+    ) -> Result<Self, StoreError> {
+        let vault = Self::finish_open(root, header, keys)?;
+        let prior_fails = clear_lockout_on_success(&vault.root);
+        if prior_fails > 0 {
+            let _ = record_audit_in_db(
+                &vault.db,
+                AuditEvent::UnlockFailed,
+                "auth",
+                format!("{prior_fails} failed unlock attempt(s) before unlock"),
+            );
+        }
+        let _ = record_audit_in_db(&vault.db, unlock_event, actor, "Vault session unlocked");
+        Ok(vault)
     }
 
     pub(crate) fn finish_open(
@@ -507,41 +549,6 @@ impl Vault {
             stats.total_plain_bytes += record.plain_size;
         }
         Ok(stats)
-    }
-
-    /// Change the vault master password without re-encrypting stored files or the database.
-    pub fn change_password(
-        &mut self,
-        new_password: &[u8],
-        new_argon2: Argon2Params,
-    ) -> Result<(), StoreError> {
-        if self.is_decoy {
-            return Err(StoreError::Crypto(
-                vault_crypto::CryptoError::AuthenticationFailed,
-            ));
-        }
-        let mut updated = self.current_header()?;
-        updated.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
-        self.persist_header(updated)
-    }
-
-    /// Verify `current_password` against the on-disk `vault.header`, then atomically
-    /// re-wrap the Vault Master Key with `new_password` (safe on `&self` / `Arc<Vault>`).
-    pub fn change_password_verified(
-        &self,
-        current_password: &[u8],
-        new_password: &[u8],
-        new_argon2: Argon2Params,
-    ) -> Result<(), StoreError> {
-        if self.is_decoy {
-            return Err(StoreError::Crypto(
-                vault_crypto::CryptoError::AuthenticationFailed,
-            ));
-        }
-        let mut header = load_header(&self.root)?;
-        let _ = header.unlock_with_password(current_password)?;
-        header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
-        self.persist_header(header)
     }
 }
 

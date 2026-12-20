@@ -39,6 +39,8 @@ pub(crate) const TRASH_TABLE: TableDefinition<&[u8; 16], i64> = TableDefinition:
 /// `file_id (16B) -> dhash_be(8B) || phash_be(8B)` for local perceptual-hash deduplication
 pub(crate) const PERCEPTUAL_HASH_TABLE: TableDefinition<&[u8; 16], &[u8; 16]> =
     TableDefinition::new("perceptual_hash");
+/// `seq (u64) -> postcard(AuditEntry)` for encrypted local security audit log
+pub(crate) const AUDIT_LOG_TABLE: TableDefinition<u64, &[u8]> = TableDefinition::new("audit_log");
 
 pub(crate) fn init_all_tables(db: &Database) -> Result<(), StoreError> {
     let write_txn = db.begin_write()?;
@@ -56,6 +58,7 @@ pub(crate) fn init_all_tables(db: &Database) -> Result<(), StoreError> {
         let _ = write_txn.open_table(FAVORITES_TABLE)?;
         let _ = write_txn.open_table(TRASH_TABLE)?;
         let _ = write_txn.open_table(PERCEPTUAL_HASH_TABLE)?;
+        let _ = write_txn.open_table(AUDIT_LOG_TABLE)?;
     }
     write_txn.commit()?;
     Ok(())

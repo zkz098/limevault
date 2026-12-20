@@ -9,6 +9,8 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,13 +21,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,24 +74,39 @@ import com.privatevault.app.media.VaultMediaDataSource
 import com.privatevault.app.media.VaultPdfProxy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.vault_mobile_ffi.AlbumItem
 import uniffi.vault_mobile_ffi.FileItem
 import uniffi.vault_mobile_ffi.VaultSession
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ViewerScreen(
     item: FileItem,
+    albums: List<AlbumItem>,
     isInTrash: Boolean,
     session: VaultSession,
     imageLoader: ImageLoader,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSaveNote: (String) -> Unit,
+    onRename: (String) -> Unit,
+    onAddTag: (String) -> Unit,
+    onRemoveTag: (String) -> Unit,
+    onAddToAlbum: (String) -> Unit,
+    onHydrate: () -> Unit,
+    onSendLanDrop: (String) -> Unit,
     onTrash: () -> Unit,
     onRestore: () -> Unit,
     onDeletePermanently: () -> Unit,
 ) {
     var showNoteDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var showTagDialog by remember { mutableStateOf(false) }
+    var showAlbumDialog by remember { mutableStateOf(false) }
+    var showLanDropDialog by remember { mutableStateOf(false) }
+    val isHydrated = remember(item.id, item.plainSize) {
+        runCatching { session.isFileHydrated(item.id) }.getOrDefault(true)
+    }
 
     Scaffold(
         topBar = {
@@ -95,6 +118,11 @@ fun ViewerScreen(
                     }
                 },
                 actions = {
+                    if (!isHydrated) {
+                        IconButton(onClick = onHydrate) {
+                            Icon(Icons.Default.CloudDownload, contentDescription = "拉取原件")
+                        }
+                    }
                     if (!isInTrash) {
                         IconButton(onClick = onToggleFavorite) {
                             Icon(
@@ -103,8 +131,20 @@ fun ViewerScreen(
                                 tint = if (item.favorite) Color(0xFFFF5252) else MaterialTheme.colorScheme.onSurface,
                             )
                         }
+                        IconButton(onClick = { showTagDialog = true }) {
+                            Icon(Icons.Default.Label, contentDescription = "标签")
+                        }
+                        IconButton(onClick = { showAlbumDialog = true }) {
+                            Icon(Icons.Default.FolderSpecial, contentDescription = "加入相册")
+                        }
                         IconButton(onClick = { showNoteDialog = true }) {
-                            Icon(Icons.Default.EditNote, contentDescription = "编辑备注")
+                            Icon(Icons.Default.EditNote, contentDescription = "备注")
+                        }
+                        IconButton(onClick = { showRenameDialog = true }) {
+                            Icon(Icons.Default.DriveFileRenameOutline, contentDescription = "重命名")
+                        }
+                        IconButton(onClick = { showLanDropDialog = true }) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送到桌面")
                         }
                         IconButton(onClick = onTrash) {
                             Icon(Icons.Default.Delete, contentDescription = "移入回收站")
@@ -152,32 +192,134 @@ fun ViewerScreen(
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSaveNote(noteDraft)
-                        showNoteDialog = false
-                    },
-                ) { Text("保存") }
+                TextButton(onClick = { onSaveNote(noteDraft); showNoteDialog = false }) { Text("保存") }
             },
             dismissButton = {
                 TextButton(onClick = { showNoteDialog = false }) { Text("取消") }
             },
         )
     }
+
+    if (showRenameDialog) {
+        var nameDraft by remember(item.name) { mutableStateOf(item.name) }
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("重命名文件") },
+            text = {
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onRename(nameDraft); showRenameDialog = false }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showTagDialog) {
+        var newTag by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showTagDialog = false },
+            title = { Text("管理标签") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item.tags.forEach { t ->
+                            AssistChip(
+                                onClick = { onRemoveTag(t) },
+                                label = { Text("#$t ×") },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newTag,
+                        onValueChange = { newTag = it },
+                        label = { Text("添加新标签") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (newTag.isNotBlank()) {
+                            onAddTag(newTag.trim())
+                            newTag = ""
+                        }
+                    },
+                ) { Text("添加") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTagDialog = false }) { Text("完成") }
+            },
+        )
+    }
+
+    if (showAlbumDialog) {
+        AlertDialog(
+            onDismissRequest = { showAlbumDialog = false },
+            title = { Text("添加到虚拟相册") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (albums.isEmpty()) {
+                        Text("暂无虚拟相册，请在图库页面先创建相册。")
+                    } else {
+                        albums.forEach { alb ->
+                            TextButton(
+                                onClick = { onAddToAlbum(alb.id); showAlbumDialog = false },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("${alb.name} (${alb.itemCount})") }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAlbumDialog = false }) { Text("关闭") }
+            },
+        )
+    }
+
+    if (showLanDropDialog) {
+        var dropUrl by remember { mutableStateOf("http://") }
+        AlertDialog(
+            onDismissRequest = { showLanDropDialog = false },
+            title = { Text("局域网加密发送到桌面端") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("粘贴桌面端 LAN Drop 显示的完整 URL（含 #密钥片段）：", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = dropUrl,
+                        onValueChange = { dropUrl = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onSendLanDrop(dropUrl); showLanDropDialog = false }) { Text("加密发送") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLanDropDialog = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun ZoomableEncryptedImage(
-    item: FileItem,
-    imageLoader: ImageLoader,
-) {
+private fun ZoomableEncryptedImage(item: FileItem, imageLoader: ImageLoader) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         scale = (scale * zoomChange).coerceIn(1f, 5f)
         offset = if (scale > 1f) offset + panChange else Offset.Zero
     }
-
     AsyncImage(
         model = VaultImageRequest(fileId = item.id, fullPreview = true),
         imageLoader = imageLoader,
@@ -197,10 +339,7 @@ private fun ZoomableEncryptedImage(
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun ZeroDiskMediaPlayer(
-    item: FileItem,
-    session: VaultSession,
-) {
+private fun ZeroDiskMediaPlayer(item: FileItem, session: VaultSession) {
     val context = LocalContext.current
     val exoPlayer = remember(item.id) {
         val dataSourceFactory = VaultMediaDataSource.Factory(session, item.id)
@@ -208,37 +347,19 @@ private fun ZeroDiskMediaPlayer(
             .setUri(VaultMediaDataSource.buildUri(item.id))
             .setMimeType(item.mimeType)
             .build()
-        val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-            .createMediaSource(mediaItem)
-
+        val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
         ExoPlayer.Builder(context).build().apply {
             setMediaSource(mediaSource)
             prepare()
             playWhenReady = true
         }
     }
-
-    DisposableEffect(item.id) {
-        onDispose {
-            exoPlayer.release()
-        }
-    }
-
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                player = exoPlayer
-            }
-        },
-        modifier = Modifier.fillMaxSize(),
-    )
+    DisposableEffect(item.id) { onDispose { exoPlayer.release() } }
+    AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = exoPlayer } }, modifier = Modifier.fillMaxSize())
 }
 
 @Composable
-private fun ZeroDiskPdfViewer(
-    item: FileItem,
-    session: VaultSession,
-) {
+private fun ZeroDiskPdfViewer(item: FileItem, session: VaultSession) {
     val context = LocalContext.current
     var pageIndex by remember(item.id) { mutableIntStateOf(0) }
     var pageCount by remember(item.id) { mutableIntStateOf(0) }
@@ -252,7 +373,6 @@ private fun ZeroDiskPdfViewer(
             proxy to renderer
         }.getOrNull()
     }
-
     DisposableEffect(item.id) {
         onDispose {
             renderedBitmap?.recycle()
@@ -260,7 +380,6 @@ private fun ZeroDiskPdfViewer(
             pdfHolder?.first?.close()
         }
     }
-
     LaunchedEffect(item.id, pageIndex, pdfHolder) {
         val renderer = pdfHolder?.second ?: return@LaunchedEffect
         if (renderer.pageCount <= 0) return@LaunchedEffect
@@ -276,55 +395,33 @@ private fun ZeroDiskPdfViewer(
         renderedBitmap?.recycle()
         renderedBitmap = bmp
     }
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
             renderedBitmap?.let { bmp ->
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "PDF Page ${pageIndex + 1}",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                Image(bitmap = bmp.asImageBitmap(), contentDescription = "PDF Page ${pageIndex + 1}", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             } ?: Text("正在解密渲染 PDF...", color = Color.White)
         }
         if (pageCount > 1) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xCC111111))
-                    .padding(8.dp),
+                modifier = Modifier.fillMaxWidth().background(Color(0xCC111111)).padding(8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    onClick = { if (pageIndex > 0) pageIndex-- },
-                    enabled = pageIndex > 0,
-                ) { Text("上一页") }
+                TextButton(onClick = { if (pageIndex > 0) pageIndex-- }, enabled = pageIndex > 0) { Text("上一页") }
                 Text("${pageIndex + 1} / $pageCount", color = Color.White)
-                TextButton(
-                    onClick = { if (pageIndex + 1 < pageCount) pageIndex++ },
-                    enabled = pageIndex + 1 < pageCount,
-                ) { Text("下一页") }
+                TextButton(onClick = { if (pageIndex + 1 < pageCount) pageIndex++ }, enabled = pageIndex + 1 < pageCount) { Text("下一页") }
             }
         }
     }
 }
 
 @Composable
-private fun EncryptedTextViewer(
-    item: FileItem,
-    session: VaultSession,
-) {
+private fun EncryptedTextViewer(item: FileItem, session: VaultSession) {
     var content by remember(item.id) { mutableStateOf("正在解密...") }
     LaunchedEffect(item.id) {
         content = withContext(Dispatchers.IO) {
-            runCatching {
-                session.readDisplayBytes(item.id).toString(Charsets.UTF_8)
-            }.getOrElse { "读取失败：${it.message}" }
+            runCatching { session.readDisplayBytes(item.id).toString(Charsets.UTF_8) }
+                .getOrElse { "读取失败：${it.message}" }
         }
     }
     Column(

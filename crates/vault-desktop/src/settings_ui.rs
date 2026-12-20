@@ -144,6 +144,7 @@ pub fn wire_settings_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                 ui.set_settings_hello_available(win_hello::is_available());
                 ui.set_settings_hello_enabled(win_hello::has_enrolled_credential(&vid));
                 crate::security_ui::refresh_key_slots_ui(&ui, &vault);
+                crate::security_advanced_ui::load_advanced_security_into_ui(&ui, &vault);
                 crate::storage_ui::refresh_storage_analysis_ui(&ui, Arc::clone(&vault));
             } else {
                 ui.set_settings_hello_available(win_hello::is_available());

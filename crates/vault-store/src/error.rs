@@ -40,6 +40,15 @@ pub enum StoreError {
 
     #[error("integrity verification failed: {0}")]
     Integrity(String),
+
+    #[error("vault locked out for {remaining_secs}s after {failed_attempts} failed attempts")]
+    LockedOut {
+        remaining_secs: u64,
+        failed_attempts: u32,
+    },
+
+    #[error("hardware security key error: {0}")]
+    HardwareKey(String),
 }
 
 impl From<redb::DatabaseError> for StoreError {

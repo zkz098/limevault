@@ -1,6 +1,7 @@
 package com.privatevault.app.ui
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -19,24 +20,40 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.vault_mobile_ffi.AlbumItem
+import uniffi.vault_mobile_ffi.AuditLogItem
+import uniffi.vault_mobile_ffi.BruteForcePolicyDto
 import uniffi.vault_mobile_ffi.FileItem
 import uniffi.vault_mobile_ffi.GalleryFilter
+import uniffi.vault_mobile_ffi.KeySlotInfo
+import uniffi.vault_mobile_ffi.LockoutStatusDto
 import uniffi.vault_mobile_ffi.MediaImportMeta
 import uniffi.vault_mobile_ffi.RemoteSyncConfig
+import uniffi.vault_mobile_ffi.SyncPrefsDto
+import uniffi.vault_mobile_ffi.TagSummaryItem
 import uniffi.vault_mobile_ffi.VaultSession
 import uniffi.vault_mobile_ffi.VaultSummary
 import uniffi.vault_mobile_ffi.cloneVaultFromRemote
+import uniffi.vault_mobile_ffi.combineShamirShares
 import uniffi.vault_mobile_ffi.createVault
+import uniffi.vault_mobile_ffi.generateKeyfileBytes
 import uniffi.vault_mobile_ffi.openVault
+import uniffi.vault_mobile_ffi.openVaultWithKeyfileBytes
 import uniffi.vault_mobile_ffi.openVaultWithRecovery
 import uniffi.vault_mobile_ffi.openVaultWithVmk
+import uniffi.vault_mobile_ffi.peekHasKeyfileSlots
+import uniffi.vault_mobile_ffi.peekLockoutStatus
+import uniffi.vault_mobile_ffi.splitRecoveryKeyShares
 import uniffi.vault_mobile_ffi.vaultExists
 import java.io.ByteArrayOutputStream
 import java.io.File
 
 data class VaultUiState(
     val hasExistingVault: Boolean = false,
+    val hasKeyfileSlots: Boolean = false,
+    val lockoutStatus: LockoutStatusDto? = null,
     val isUnlocked: Boolean = false,
+    val isDecoySession: Boolean = false,
+    val hasDuressSpace: Boolean = false,
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -46,18 +63,27 @@ data class VaultUiState(
     val summary: VaultSummary? = null,
     val filter: GalleryFilter = GalleryFilter.ALL,
     val selectedAlbumId: String? = null,
+    val selectedTag: String? = null,
     val searchQuery: String = "",
     val files: List<FileItem> = emptyList(),
     val albums: List<AlbumItem> = emptyList(),
+    val tags: List<TagSummaryItem> = emptyList(),
     val selectedFile: FileItem? = null,
     val showSyncDialog: Boolean = false,
+    val showSecuritySheet: Boolean = false,
     val savedRemoteConfig: RemoteSyncConfig? = null,
+    val syncPrefs: SyncPrefsDto = SyncPrefsDto(false, 0u, 0u),
+    val extraSlots: List<KeySlotInfo> = emptyList(),
+    val auditLogs: List<AuditLogItem> = emptyList(),
+    val bruteForcePolicy: BruteForcePolicyDto? = null,
+    val autoLockSeconds: Int = 60,
     val pendingShareCount: Int = 0,
 )
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private val vaultDir: String = File(application.filesDir, "private_vault").absolutePath
+    private val prefs = application.getSharedPreferences("pv_device_prefs", Context.MODE_PRIVATE)
     val biometricKeystore = BiometricKeystore(application)
 
     private var session: VaultSession? = null
@@ -68,8 +94,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(
         VaultUiState(
             hasExistingVault = vaultExists(vaultDir),
+            hasKeyfileSlots = peekHasKeyfileSlots(vaultDir),
+            lockoutStatus = peekLockoutStatus(vaultDir),
             canBiometricUnlock = biometricKeystore.canUseBiometrics(),
             isBiometricEnrolled = biometricKeystore.isEnrolled(),
+            autoLockSeconds = prefs.getInt("auto_lock_secs", 60),
         )
     )
     val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
@@ -82,6 +111,21 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissRecoveryKey() {
         _uiState.update { it.copy(newRecoveryKey = null) }
+    }
+
+    fun refreshPreUnlockStatus() {
+        _uiState.update {
+            it.copy(
+                hasExistingVault = vaultExists(vaultDir),
+                hasKeyfileSlots = peekHasKeyfileSlots(vaultDir),
+                lockoutStatus = peekLockoutStatus(vaultDir),
+            )
+        }
+    }
+
+    fun setAutoLockSeconds(seconds: Int) {
+        prefs.edit().putInt("auto_lock_secs", seconds).apply()
+        _uiState.update { it.copy(autoLockSeconds = seconds, statusMessage = "自动锁定设置已更新") }
     }
 
     fun createNewVault(password: String) {
@@ -118,20 +162,59 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { unlocked ->
                 onSessionUnlocked(unlocked)
             }.onFailure { err ->
-                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "密码错误") }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        lockoutStatus = peekLockoutStatus(vaultDir),
+                        errorMessage = err.message ?: "密码错误",
+                    )
+                }
             }
         }
     }
 
-    fun unlockWithRecoveryKey(recoveryKey: String) {
+    fun unlockWithRecoveryKey(rawInput: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             runCatching {
-                withContext(Dispatchers.IO) { openVaultWithRecovery(vaultDir, recoveryKey) }
+                withContext(Dispatchers.IO) {
+                    val trimmed = rawInput.trim()
+                    val key = if (trimmed.uppercase().contains("PVS1-")) {
+                        val tokens = trimmed.split(Regex("[\\s,;]+")).filter { it.isNotBlank() && !it.startsWith("#") }
+                        combineShamirShares(tokens)
+                    } else {
+                        trimmed
+                    }
+                    openVaultWithRecovery(vaultDir, key)
+                }
             }.onSuccess { unlocked ->
                 onSessionUnlocked(unlocked)
             }.onFailure { err ->
                 _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "恢复密钥无效") }
+            }
+        }
+    }
+
+    fun unlockWithKeyfileUri(uri: Uri) {
+        val resolver = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("无法读取密钥文件")
+                    openVaultWithKeyfileBytes(vaultDir, bytes)
+                }
+            }.onSuccess { unlocked ->
+                onSessionUnlocked(unlocked)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        lockoutStatus = peekLockoutStatus(vaultDir),
+                        errorMessage = err.message ?: "密钥文件解锁失败",
+                    )
+                }
             }
         }
     }
@@ -153,9 +236,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             },
-            onError = { msg ->
-                _uiState.update { it.copy(errorMessage = msg) }
-            },
+            onError = { msg -> _uiState.update { it.copy(errorMessage = msg) } },
         )
     }
 
@@ -166,13 +247,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             activity = activity,
             vmkBytes = vmk,
             onSuccess = {
-                _uiState.update {
-                    it.copy(isBiometricEnrolled = true, statusMessage = "已启用硬件生物识别解锁")
-                }
+                _uiState.update { it.copy(isBiometricEnrolled = true, statusMessage = "已启用硬件生物识别解锁") }
             },
-            onError = { msg ->
-                _uiState.update { it.copy(errorMessage = msg) }
-            },
+            onError = { msg -> _uiState.update { it.copy(errorMessage = msg) } },
         )
     }
 
@@ -198,8 +275,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             VaultUiState(
                 hasExistingVault = vaultExists(vaultDir),
+                hasKeyfileSlots = peekHasKeyfileSlots(vaultDir),
+                lockoutStatus = peekLockoutStatus(vaultDir),
                 canBiometricUnlock = biometricKeystore.canUseBiometrics(),
                 isBiometricEnrolled = biometricKeystore.isEnrolled(),
+                autoLockSeconds = prefs.getInt("auto_lock_secs", 60),
             )
         }
     }
@@ -210,6 +290,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 hasExistingVault = true,
                 isUnlocked = true,
+                isDecoySession = unlocked.isDecoy(),
+                hasDuressSpace = unlocked.hasDuressSpace(),
                 isBusy = false,
                 errorMessage = null,
             )
@@ -237,12 +319,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setFilter(filter: GalleryFilter) {
-        _uiState.update { it.copy(filter = filter, selectedAlbumId = null) }
+        _uiState.update { it.copy(filter = filter, selectedAlbumId = null, selectedTag = null) }
         refreshLibrary()
     }
 
     fun selectAlbum(albumId: String?) {
-        _uiState.update { it.copy(selectedAlbumId = albumId, filter = GalleryFilter.ALL) }
+        _uiState.update { it.copy(selectedAlbumId = albumId, selectedTag = null, filter = GalleryFilter.ALL) }
+        refreshLibrary()
+    }
+
+    fun selectTag(tagNorm: String?) {
+        _uiState.update { it.copy(selectedTag = tagNorm, selectedAlbumId = null, filter = GalleryFilter.ALL) }
         refreshLibrary()
     }
 
@@ -259,6 +346,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showSyncDialog = show) }
     }
 
+    fun openSecuritySheet(show: Boolean) {
+        _uiState.update { it.copy(showSecuritySheet = show) }
+        if (show) refreshSecurityState()
+    }
+
     fun refreshLibrary() {
         val active = session ?: return
         val state = _uiState.value
@@ -266,31 +358,83 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 withContext(Dispatchers.IO) {
                     val summary = active.summary()
-                    val files = active.listFiles(
-                        filter = state.filter,
-                        albumId = state.selectedAlbumId,
-                        searchQuery = state.searchQuery.ifBlank { null },
-                    )
+                    val files = if (state.selectedTag != null) {
+                        active.listFilesForTag(state.selectedTag)
+                    } else {
+                        active.listFiles(
+                            filter = state.filter,
+                            albumId = state.selectedAlbumId,
+                            searchQuery = state.searchQuery.ifBlank { null },
+                        )
+                    }
                     val albums = active.listAlbums()
+                    val tags = active.listTags()
                     val remote = active.getRemoteConfig()
-                    Triple(summary, files, albums) to remote
+                    val syncPrefs = active.getSyncPreferences()
+                    LibrarySnapshot(summary, files, albums, tags, remote, syncPrefs)
                 }
-            }.onSuccess { (triple, remote) ->
-                val (summary, files, albums) = triple
+            }.onSuccess { snap ->
                 val updatedSelected = _uiState.value.selectedFile?.let { cur ->
-                    files.firstOrNull { it.id == cur.id }
+                    snap.files.firstOrNull { it.id == cur.id }
                 }
                 _uiState.update {
                     it.copy(
-                        summary = summary,
-                        files = files,
-                        albums = albums,
-                        savedRemoteConfig = remote,
+                        summary = snap.summary,
+                        files = snap.files,
+                        albums = snap.albums,
+                        tags = snap.tags,
+                        savedRemoteConfig = snap.remote,
+                        syncPrefs = snap.syncPrefs,
                         selectedFile = updatedSelected,
                     )
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(errorMessage = err.message ?: "刷新失败") }
+            }
+        }
+    }
+
+    fun refreshSecurityState() {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val slots = active.listExtraSlots()
+                    val logs = active.listAuditLogs(30u)
+                    val bf = active.getBruteForcePolicy()
+                    Triple(slots, logs, bf)
+                }
+            }.onSuccess { (slots, logs, bf) ->
+                _uiState.update {
+                    it.copy(
+                        isDecoySession = active.isDecoy(),
+                        hasDuressSpace = active.hasDuressSpace(),
+                        extraSlots = slots,
+                        auditLogs = logs,
+                        bruteForcePolicy = bf,
+                    )
+                }
+            }
+        }
+    }
+
+    fun importCameraBitmap(bitmap: Bitmap) {
+        val active = session ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bytes = ByteArrayOutputStream().use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        out.toByteArray()
+                    }
+                    active.importBytes("camera_${System.currentTimeMillis()}.jpg", "image/jpeg", bytes, null)
+                }
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false, statusMessage = "拍照已直入加密保管库（未经过系统相册）") }
+                refreshLibrary()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "拍照导入失败") }
             }
         }
     }
@@ -359,9 +503,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             writer.finish()
             committed = true
         } finally {
-            if (!committed) {
-                writer.abort()
-            }
+            if (!committed) writer.abort()
             writer.close()
         }
     }
@@ -369,9 +511,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleFavorite(item: FileItem) {
         val active = session ?: return
         viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { active.setFavorite(item.id, !item.favorite) }
-            }.onSuccess { refreshLibrary() }
+            runCatching { withContext(Dispatchers.IO) { active.setFavorite(item.id, !item.favorite) } }
+                .onSuccess { refreshLibrary() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
@@ -379,48 +520,102 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun updateNote(fileId: String, note: String) {
         val active = session ?: return
         viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { active.setNote(fileId, note) }
-            }.onSuccess {
-                _uiState.update { it.copy(statusMessage = "备注已加密保存") }
-                refreshLibrary()
-            }.onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+            runCatching { withContext(Dispatchers.IO) { active.setNote(fileId, note) } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "备注已加密保存") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun renameFile(fileId: String, newName: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.renameFile(fileId, newName) } }
+                .onSuccess { updated ->
+                    _uiState.update { it.copy(selectedFile = updated, statusMessage = "已重命名") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun addTag(fileId: String, tag: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.addTag(fileId, tag) } }
+                .onSuccess { refreshLibrary() }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun removeTag(fileId: String, tag: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.removeTag(fileId, tag) } }
+                .onSuccess { refreshLibrary() }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun addFileToAlbum(albumId: String, fileId: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.addFileToAlbum(albumId, fileId) } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "已加入相册") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
     fun trashFile(fileId: String) {
         val active = session ?: return
         viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { active.trashFile(fileId) }
-            }.onSuccess {
-                _uiState.update { it.copy(selectedFile = null, statusMessage = "已移入回收站") }
-                refreshLibrary()
-            }.onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+            runCatching { withContext(Dispatchers.IO) { active.trashFile(fileId) } }
+                .onSuccess {
+                    _uiState.update { it.copy(selectedFile = null, statusMessage = "已移入回收站") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
     fun restoreFile(fileId: String) {
         val active = session ?: return
         viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { active.restoreFile(fileId) }
-            }.onSuccess {
-                _uiState.update { it.copy(selectedFile = null, statusMessage = "已从回收站恢复") }
-                refreshLibrary()
-            }.onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+            runCatching { withContext(Dispatchers.IO) { active.restoreFile(fileId) } }
+                .onSuccess {
+                    _uiState.update { it.copy(selectedFile = null, statusMessage = "已从回收站恢复") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
     fun deletePermanently(fileId: String) {
         val active = session ?: return
         viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { active.deleteFilePermanently(fileId) }
-            }.onSuccess {
-                _uiState.update { it.copy(selectedFile = null, statusMessage = "已彻底删除") }
-                refreshLibrary()
-            }.onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+            runCatching { withContext(Dispatchers.IO) { active.deleteFilePermanently(fileId) } }
+                .onSuccess {
+                    _uiState.update { it.copy(selectedFile = null, statusMessage = "已彻底删除") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun emptyTrash() {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.emptyTrash() } }
+                .onSuccess { n ->
+                    _uiState.update { it.copy(statusMessage = "已彻底清空回收站 ($n 个文件)") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
@@ -428,22 +623,35 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val active = session ?: return
         if (name.isBlank()) return
         viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { active.createAlbum(name.trim(), "") }
-            }.onSuccess {
-                _uiState.update { it.copy(statusMessage = "已创建相册：$name") }
-                refreshLibrary()
-            }.onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+            runCatching { withContext(Dispatchers.IO) { active.createAlbum(name.trim(), "") } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "已创建相册：$name") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
-    fun saveRemoteAndSync(config: RemoteSyncConfig) {
+    fun deleteAlbum(albumId: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.deleteAlbum(albumId) } }
+                .onSuccess {
+                    _uiState.update { it.copy(selectedAlbumId = null, statusMessage = "已删除虚拟相册") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun saveRemoteAndSync(config: RemoteSyncConfig, syncPrefs: SyncPrefsDto) {
         val active = session ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, showSyncDialog = false, errorMessage = null) }
             runCatching {
                 withContext(Dispatchers.IO) {
                     active.saveRemoteConfig(config)
+                    active.setSyncPreferences(syncPrefs)
                     active.syncNow()
                 }
             }.onSuccess { rep ->
@@ -464,19 +672,175 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val active = session ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            runCatching {
-                withContext(Dispatchers.IO) { active.syncNow() }
-            }.onSuccess { rep ->
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = "同步完成：上传 ${rep.uploadedChunks} 块，下载 ${rep.downloadedChunks} 块",
-                    )
+            runCatching { withContext(Dispatchers.IO) { active.syncNow() } }
+                .onSuccess { rep ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "同步完成：上传 ${rep.uploadedChunks} 块，下载 ${rep.downloadedChunks} 块",
+                        )
+                    }
+                    refreshLibrary()
                 }
-                refreshLibrary()
-            }.onFailure { err ->
-                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "同步失败") }
-            }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "同步失败") }
+                }
+        }
+    }
+
+    fun hydrateFile(fileId: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching { withContext(Dispatchers.IO) { active.hydrateFile(fileId) } }
+                .onSuccess { bytes ->
+                    _uiState.update { it.copy(isBusy = false, statusMessage = "已按需拉取原图 ($bytes B)") }
+                    refreshLibrary()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "按需拉取失败") }
+                }
+        }
+    }
+
+    fun sendToLanDrop(fileId: String, dropUrl: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching { withContext(Dispatchers.IO) { active.sendToLanDrop(fileId, dropUrl) } }
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, statusMessage = "已端到端加密发送至桌面端 LAN Drop") }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "发送失败") }
+                }
+        }
+    }
+
+    fun changePassword(currentPw: String, newPw: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.changePassword(currentPw, newPw) } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "主密码已更新") }
+                    refreshSecurityState()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun rotateRecoveryKey(currentPw: String, onRotated: (String) -> Unit) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.rotateRecoveryKey(currentPw) } }
+                .onSuccess { key ->
+                    onRotated(key)
+                    _uiState.update { it.copy(statusMessage = "恢复密钥已轮换（旧密钥失效）") }
+                    refreshSecurityState()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun splitShamirShares(recoveryKey: String, m: Int, n: Int, onResult: (List<String>) -> Unit) {
+        runCatching {
+            splitRecoveryKeyShares(recoveryKey, m.toUByte(), n.toUByte())
+        }.onSuccess(onResult)
+            .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+    }
+
+    fun enrollGeneratedKeyfile(label: String, saveUri: Uri) {
+        val active = session ?: return
+        val resolver = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bytes = generateKeyfileBytes()
+                    resolver.openOutputStream(saveUri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("无法写入密钥文件")
+                    active.addKeyfileSlot(label.ifBlank { "Android Keyfile" }, bytes)
+                }
+            }.onSuccess {
+                _uiState.update { it.copy(hasKeyfileSlots = true, statusMessage = "已生成并注册密钥文件槽位") }
+                refreshSecurityState()
+            }.onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun enrollExistingKeyfile(label: String, uri: Uri) {
+        val active = session ?: return
+        val resolver = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("无法读取密钥文件")
+                    active.addKeyfileSlot(label.ifBlank { "Keyfile" }, bytes)
+                }
+            }.onSuccess {
+                _uiState.update { it.copy(hasKeyfileSlots = true, statusMessage = "已注册密钥文件槽位") }
+                refreshSecurityState()
+            }.onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun removeKeySlot(slotIdHex: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.removeExtraSlot(slotIdHex) } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "已吊销密钥槽位") }
+                    refreshSecurityState()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun setDuressPassword(realPw: String, duressPw: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.setDuressPassword(realPw, duressPw) } }
+                .onSuccess {
+                    _uiState.update { it.copy(hasDuressSpace = true, statusMessage = "已配置胁迫密码与独立诱饵空间") }
+                    refreshSecurityState()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun clearDuressPassword() {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.clearDuressPassword() } }
+                .onSuccess {
+                    _uiState.update { it.copy(hasDuressSpace = false, statusMessage = "已移除胁迫诱饵空间") }
+                    refreshSecurityState()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun updateBruteForcePolicy(policy: BruteForcePolicyDto) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.setBruteForcePolicy(policy) } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "防暴力破解策略已保存") }
+                    refreshSecurityState()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun clearAuditLogs() {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.clearAuditLogs() } }
+                .onSuccess { n ->
+                    _uiState.update { it.copy(statusMessage = "已清空 $n 条审计日志") }
+                    refreshSecurityState()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
@@ -488,15 +852,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 val name = if (!c.isNull(0)) c.getString(0) else null
                 val size = if (!c.isNull(1)) c.getLong(1) else -1L
                 name to size
-            } else {
-                null to -1L
-            }
+            } else null to -1L
         } ?: (null to -1L)
-    }
-
-    companion object {
-        private const val MAX_IN_MEMORY_IMAGE_BYTES = 24L * 1024L * 1024L
-        private const val STREAM_CHUNK_BYTES = 256 * 1024
     }
 
     private fun extractAndroidMediaMeta(uri: Uri): MediaImportMeta? {
@@ -514,13 +871,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     out.toByteArray()
                 }
             }
-            MediaImportMeta(
-                width = width,
-                height = height,
-                durationMs = duration,
-                capturedAtUnix = null,
-                posterJpeg = posterBytes,
-            )
+            MediaImportMeta(width, height, duration, null, posterBytes)
         } catch (_: Exception) {
             null
         } finally {
@@ -532,4 +883,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         lockVault()
         super.onCleared()
     }
+
+    companion object {
+        private const val MAX_IN_MEMORY_IMAGE_BYTES = 24L * 1024L * 1024L
+        private const val STREAM_CHUNK_BYTES = 256 * 1024
+    }
 }
+
+private data class LibrarySnapshot(
+    val summary: VaultSummary,
+    val files: List<FileItem>,
+    val albums: List<AlbumItem>,
+    val tags: List<TagSummaryItem>,
+    val remote: RemoteSyncConfig?,
+    val syncPrefs: SyncPrefsDto,
+)
