@@ -1,0 +1,183 @@
+name: Release Packages (Windows MSI & Android APK)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional semver override (defaults to Cargo.toml version, e.g. 0.1.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-msi:
+    name: Windows x64 MSI Installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve package version
+        id: ver
+        shell: pwsh
+        run: |
+          $raw = "${{ github.event.inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($raw) -and "${{ github.ref_type }}" -eq "tag") {
+            $raw = "${{ github.ref_name }}".TrimStart('v')
+          }
+          if ([string]::IsNullOrWhiteSpace($raw)) {
+            $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+            $raw = $match.Matches.Groups[1].Value
+          }
+          # Strip prerelease suffix for MSI 3-part numeric version compatibility
+          $msiVer = ($raw -split '-')[0]
+          "tag=$raw" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "msi=$msiVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved version=$raw (MSI=$msiVer)"
+
+      - name: Build Windows release binaries (Desktop + CLI)
+        shell: pwsh
+        run: |
+          cargo build --release -p vault-desktop --features audio-cpal
+          cargo build --release -p vault-cli
+
+      - name: Install WiX Toolset v4
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 4.0.5
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Build MSI installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $outMsi = "dist/PrivateVault-${{ steps.ver.outputs.tag }}-x64.msi"
+          wix build packaging/windows/private-vault.wxs `
+            -arch x64 `
+            -d Version=${{ steps.ver.outputs.msi }} `
+            -d BinDir=target/release `
+            -d ExtDir=browser-extension `
+            -o $outMsi
+          $hash = (Get-FileHash -Algorithm SHA256 $outMsi).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path -Leaf $outMsi)" | Set-Content -Path "$outMsi.sha256" -Encoding ascii
+          Get-ChildItem dist
+
+      - name: Upload Windows MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-msi
+          path: dist/*.msi*
+          retention-days: 30
+
+  android-apk:
+    name: Android arm64-v8a APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve package version
+        id: ver
+        run: |
+          RAW="${{ github.event.inputs.version }}"
+          if [[ -z "$RAW" && "${{ github.ref_type }}" == "tag" ]]; then
+            RAW="${GITHUB_REF_NAME#v}"
+          fi
+          if [[ -z "$RAW" ]]; then
+            RAW="$(grep -m1 -E '^version\s*=\s*"' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          fi
+          echo "tag=$RAW" >> "$GITHUB_OUTPUT"
+          echo "Resolved Android version=$RAW"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Ensure Android NDK is installed
+        run: |
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          if [[ -z "$NDK_DIR" || ! -d "$NDK_DIR" ]]; then
+            sdkmanager --install "ndk;27.2.12479018"
+            NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build Rust arm64-v8a library & generate UniFFI Kotlin bindings
+        run: |
+          chmod +x android/build-rust.sh android/gradlew
+          ./android/build-rust.sh --release
+
+      - name: Build Android APK (Debug + Signed Release if Keystore configured)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          pushd android >/dev/null
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "../dist/PrivateVault-${{ steps.ver.outputs.tag }}-arm64-v8a-debug.apk"
+
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/release.jks
+            export ANDROID_KEYSTORE_PATH=/tmp/release.jks
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "../dist/PrivateVault-${{ steps.ver.outputs.tag }}-arm64-v8a-release.apk"
+            rm -f /tmp/release.jks
+          else
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "../dist/PrivateVault-${{ steps.ver.outputs.tag }}-arm64-v8a-release-unsigned.apk"
+          fi
+          popd >/dev/null
+
+          (cd dist && sha256sum *.apk > "PrivateVault-${{ steps.ver.outputs.tag }}-android.sha256")
+          ls -lh dist
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-apk
+          path: dist/*
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [windows-msi, android-apk]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

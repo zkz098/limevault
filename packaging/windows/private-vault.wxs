@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Private Vault"
+    Manufacturer="Private Vault"
+    Version="$(var.Version)"
+    UpgradeCode="8A6B2D4E-4C1F-49A2-9E71-3F5D2B6A9C01"
+    Scope="perMachine">
+
+    <MajorUpgrade
+      DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Private Vault">
+        <Directory Id="BROWSEREXTFOLDER" Name="browser-extension" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Private Vault" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="MainFeature" Title="Private Vault" Level="1">
+      <ComponentGroupRef Id="AppBinaries" />
+      <ComponentGroupRef Id="BrowserExtensionFiles" />
+      <ComponentRef Id="ApplicationShortcuts" />
+      <ComponentRef Id="DesktopShortcutComponent" />
+    </Feature>
+
+    <ComponentGroup Id="AppBinaries" Directory="INSTALLFOLDER">
+      <Component Id="VaultDesktopExe" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7A01">
+        <File
+          Id="VaultDesktopBinary"
+          Source="$(var.BinDir)\vault-desktop.exe"
+          KeyPath="yes" />
+      </Component>
+      <Component Id="VaultCliExe" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7A02">
+        <File
+          Id="VaultCliBinary"
+          Source="$(var.BinDir)\vault-cli.exe"
+          KeyPath="yes" />
+        <Environment
+          Id="AddInstallFolderToPath"
+          Name="PATH"
+          Value="[INSTALLFOLDER]"
+          Permanent="no"
+          Part="last"
+          Action="set"
+          System="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="BrowserExtensionFiles" Directory="BROWSEREXTFOLDER">
+      <Component Id="ExtManifest" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7B01">
+        <File Source="$(var.ExtDir)\manifest.json" KeyPath="yes" />
+      </Component>
+      <Component Id="ExtBackground" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7B02">
+        <File Source="$(var.ExtDir)\background.js" KeyPath="yes" />
+      </Component>
+      <Component Id="ExtContent" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7B03">
+        <File Source="$(var.ExtDir)\content.js" KeyPath="yes" />
+      </Component>
+      <Component Id="ExtPopupHtml" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7B04">
+        <File Source="$(var.ExtDir)\popup.html" KeyPath="yes" />
+      </Component>
+      <Component Id="ExtPopupJs" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7B05">
+        <File Source="$(var.ExtDir)\popup.js" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="ApplicationShortcuts" Directory="ApplicationProgramsFolder" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7C01">
+      <Shortcut
+        Id="StartMenuShortcut"
+        Name="Private Vault"
+        Description="Pure-Rust Encrypted Photo, Video, File, Password &amp; MFA Safe"
+        Target="[INSTALLFOLDER]vault-desktop.exe"
+        WorkingDirectory="INSTALLFOLDER" />
+      <Shortcut
+        Id="UninstallShortcut"
+        Name="Uninstall Private Vault"
+        Description="Uninstall Private Vault"
+        Target="[System64Folder]msiexec.exe"
+        Arguments="/x [ProductCode]" />
+      <RemoveFolder Id="CleanUpShortCutFolder" On="uninstall" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\PrivateVault"
+        Name="installed"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcutComponent" Directory="DesktopFolder" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7C02">
+      <Shortcut
+        Id="DesktopShortcut"
+        Name="Private Vault"
+        Description="Pure-Rust Encrypted Photo, Video, File, Password &amp; MFA Safe"
+        Target="[INSTALLFOLDER]vault-desktop.exe"
+        WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\PrivateVault"
+        Name="desktop_shortcut"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>
