@@ -7,6 +7,7 @@ mod organize_cmd;
 mod p2p_cmd;
 mod remote;
 mod remote_multi_cmd;
+mod secrets_cmd;
 mod security_cmd;
 
 use std::io::{BufWriter, Write};
@@ -28,6 +29,7 @@ use crate::{
     organize_cmd::{AlbumAction, TagAction, run_album, run_tag},
     p2p_cmd::{P2pAction, run_p2p},
     remote::RemoteArgs,
+    secrets_cmd::{PassAction, run_pass},
     security_cmd::{
         DuressAction, KeyfileAction, SharesAction, TrashAction, run_duress, run_keyfile, run_note,
         run_rename, run_rotate_recovery, run_shares, run_trash,
@@ -220,6 +222,11 @@ enum Command {
         #[command(subcommand)]
         action: P2pAction,
     },
+    /// Password manager and MFA (TOTP/HOTP) authenticator
+    Pass {
+        #[command(subcommand)]
+        action: PassAction,
+    },
 }
 
 fn main() -> ExitCode {
@@ -336,6 +343,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Audit { action } => run_audit(action),
         Command::Bruteforce { action } => run_bruteforce(action),
         Command::P2p { action } => run_p2p(action),
+        Command::Pass { action } => run_pass(action),
     }
 }
 

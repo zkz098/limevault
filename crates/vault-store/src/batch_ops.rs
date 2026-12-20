@@ -9,9 +9,11 @@ use uuid::Uuid;
 use crate::{
     error::StoreError,
     model::{AlbumRecord, FileAnnotation, FileRecord},
+    secrets::SecretEntry,
     sync_projection::{
         apply_synced_albums_in_txn, apply_synced_annotations_in_txn, apply_synced_files_in_txn,
-        apply_synced_members_in_txn, apply_synced_trash_in_txn, write_sync_meta_in_txn,
+        apply_synced_members_in_txn, apply_synced_secrets_in_txn, apply_synced_trash_in_txn,
+        write_sync_meta_in_txn,
     },
     tables::{
         ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, CHUNK_REFCOUNT_TABLE, FAVORITES_TABLE,
@@ -36,6 +38,7 @@ pub struct SyncedProjection<'a> {
     pub album_members: &'a HashSet<(Uuid, Uuid)>,
     pub annotations: &'a BTreeMap<Uuid, FileAnnotation>,
     pub trashed: &'a BTreeMap<Uuid, i64>,
+    pub secrets: &'a HashMap<Uuid, SecretEntry>,
     pub crdt_snapshot: Option<&'a [u8]>,
     pub peer_cursors: &'a BTreeMap<[u8; 16], u64>,
 }
@@ -231,6 +234,7 @@ impl Vault {
         apply_synced_members_in_txn(&write_txn, proj.album_members, &neg_ts_map)?;
         apply_synced_annotations_in_txn(&write_txn, proj.annotations, &neg_ts_map)?;
         apply_synced_trash_in_txn(&write_txn, proj.trashed, &neg_ts_map)?;
+        apply_synced_secrets_in_txn(&write_txn, proj.secrets)?;
         write_sync_meta_in_txn(&write_txn, proj.crdt_snapshot, proj.peer_cursors)?;
         write_txn.commit()?;
 

@@ -7,10 +7,11 @@ use uuid::Uuid;
 use crate::{
     error::StoreError,
     model::{AlbumRecord, FileAnnotation, FileRecord},
+    secrets::SecretEntry,
     tables::{
         ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, CHUNK_REFCOUNT_TABLE,
-        FILE_ALBUMS_TABLE, FILES_TABLE, SYNC_META_TABLE, SYNC_PEER_CURSOR_TABLE, TIMELINE_TABLE,
-        TRASH_TABLE, cleanup_file_org_in_txn, write_annotation_in_txn,
+        FILE_ALBUMS_TABLE, FILES_TABLE, SECRETS_TABLE, SYNC_META_TABLE, SYNC_PEER_CURSOR_TABLE,
+        TIMELINE_TABLE, TRASH_TABLE, cleanup_file_org_in_txn, write_annotation_in_txn,
     },
 };
 
@@ -296,6 +297,38 @@ pub(crate) fn apply_synced_trash_in_txn(
     for &fid in local_trashed.keys() {
         if !target_trashed.contains_key(&fid) || !neg_ts_map.contains_key(&fid) {
             table.remove(fid.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_synced_secrets_in_txn(
+    write_txn: &WriteTransaction,
+    target_secrets: &HashMap<Uuid, SecretEntry>,
+) -> Result<(), StoreError> {
+    let mut local_secrets: HashMap<Uuid, SecretEntry> = HashMap::new();
+    {
+        let table = write_txn.open_table(SECRETS_TABLE)?;
+        for entry in table.iter()? {
+            let (k, v) = entry?;
+            let rec: SecretEntry = postcard::from_bytes(v.value())
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
+            local_secrets.insert(Uuid::from_bytes(*k.value()), rec);
+        }
+    }
+
+    let mut table = write_txn.open_table(SECRETS_TABLE)?;
+    for (&sid, rec) in target_secrets {
+        if local_secrets.get(&sid) == Some(rec) {
+            continue;
+        }
+        let encoded =
+            postcard::to_allocvec(rec).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        table.insert(&rec.secret_id, encoded.as_slice())?;
+    }
+    for sid in local_secrets.keys() {
+        if !target_secrets.contains_key(sid) {
+            table.remove(sid.as_bytes())?;
         }
     }
     Ok(())

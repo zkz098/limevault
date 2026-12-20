@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use loro::{ExportMode, LoroDoc, LoroValue};
 use uuid::Uuid;
-use vault_store::{AlbumRecord, FileAnnotation, FileRecord};
+use vault_store::{AlbumRecord, FileAnnotation, FileRecord, SecretEntry};
 
 use crate::{
     crdt_organize::{
@@ -14,6 +14,7 @@ use crate::{
 };
 
 const FILES_MAP_NAME: &str = "files";
+const SECRETS_MAP_NAME: &str = "secrets";
 
 /// Snapshot of local encrypted database state to reconcile into Loro CRDT.
 pub struct LocalVaultState {
@@ -22,6 +23,7 @@ pub struct LocalVaultState {
     pub album_members: Vec<(Uuid, Uuid)>,
     pub annotations: BTreeMap<Uuid, FileAnnotation>,
     pub trashed: BTreeMap<Uuid, i64>,
+    pub secrets: Vec<SecretEntry>,
 }
 
 /// Converged CRDT state projected back into the local encrypted `redb` database.
@@ -31,6 +33,7 @@ pub struct ConvergedVaultState {
     pub album_members: HashSet<(Uuid, Uuid)>,
     pub annotations: BTreeMap<Uuid, FileAnnotation>,
     pub trashed: BTreeMap<Uuid, i64>,
+    pub secrets: HashMap<Uuid, SecretEntry>,
 }
 
 /// Result of reconciling local vault state into Loro CRDT.
@@ -98,8 +101,9 @@ impl VaultCrdt {
             &local.annotations,
             &local.trashed,
         )?;
+        let secrets_mutated = self.reconcile_secrets(&local.secrets)?;
 
-        if !files_mutated && !org_mutated {
+        if !files_mutated && !org_mutated && !secrets_mutated {
             return Ok(None);
         }
 
@@ -183,7 +187,54 @@ impl VaultCrdt {
             album_members: extract_album_members(&self.doc)?,
             annotations: extract_annotations(&self.doc)?,
             trashed: extract_trashed(&self.doc)?,
+            secrets: self.extract_secrets()?,
         })
+    }
+
+    fn reconcile_secrets(&self, local_secrets: &[SecretEntry]) -> Result<bool, SyncError> {
+        let map = self.doc.get_map(SECRETS_MAP_NAME);
+        let existing = self.extract_secrets()?;
+        let mut local_ids = HashSet::with_capacity(local_secrets.len());
+        let mut mutated = false;
+
+        for rec in local_secrets {
+            let sid = rec.id();
+            let key = sid.to_string();
+            local_ids.insert(sid);
+            if existing.get(&sid) != Some(rec) {
+                let encoded = postcard::to_allocvec(rec)
+                    .map_err(|e| SyncError::Serialization(e.to_string()))?;
+                map.insert(&key, encoded)
+                    .map_err(|e| SyncError::Crdt(e.to_string()))?;
+                mutated = true;
+            }
+        }
+        for existing_id in existing.keys() {
+            if !local_ids.contains(existing_id) {
+                map.delete(&existing_id.to_string())
+                    .map_err(|e| SyncError::Crdt(e.to_string()))?;
+                mutated = true;
+            }
+        }
+        Ok(mutated)
+    }
+
+    fn extract_secrets(&self) -> Result<HashMap<Uuid, SecretEntry>, SyncError> {
+        let map = self.doc.get_map(SECRETS_MAP_NAME);
+        let deep = map.get_deep_value();
+        let mut out = HashMap::new();
+        let LoroValue::Map(entries) = deep else {
+            return Ok(out);
+        };
+        for (key, value) in entries.iter() {
+            let LoroValue::Binary(raw) = value else {
+                continue;
+            };
+            let entry: SecretEntry = postcard::from_bytes(raw)
+                .map_err(|e| SyncError::Serialization(format!("CRDT secret {key}: {e}")))?;
+            out.insert(entry.id(), entry);
+        }
+        Ok(out)
     }
 
     fn extract_file_records(&self) -> Result<HashMap<Uuid, FileRecord>, SyncError> {

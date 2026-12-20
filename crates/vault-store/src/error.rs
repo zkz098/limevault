@@ -52,6 +52,9 @@ pub enum StoreError {
 
     #[error("vault is already open in another process: {0}")]
     VaultLocked(String),
+
+    #[error("invalid argument: {0}")]
+    InvalidArgument(String),
 }
 
 impl From<redb::DatabaseError> for StoreError {

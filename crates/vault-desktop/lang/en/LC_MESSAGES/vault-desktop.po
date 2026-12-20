@@ -1913,3 +1913,108 @@ msgstr "Wi-Fi Only (Skip Metered)"
 
 msgid "Charging Only"
 msgstr "Charging Only"
+
+msgid "Secret deleted."
+msgstr "Secret deleted."
+
+msgid "Copied to clipboard (auto-clears in 30s)."
+msgstr "Copied to clipboard (auto-clears in 30s)."
+
+msgid "Imported {} secret(s)."
+msgstr "Imported {} secret(s)."
+
+msgid "Exported secrets successfully."
+msgstr "Exported secrets successfully."
+
+msgid "Total: {} | MFA: {} | Weak: {} | Reused: {} | No MFA: {}"
+msgstr "Total: {} | MFA: {} | Weak: {} | Reused: {} | No MFA: {}"
+
+msgid "Secret saved."
+msgstr "Secret saved."
+
+msgid "Weak"
+msgstr "Weak"
+
+msgid "Fair"
+msgstr "Fair"
+
+msgid "Good"
+msgstr "Good"
+
+msgid "Strong"
+msgstr "Strong"
+
+msgid "Passwords & MFA Authenticator"
+msgstr "Passwords & MFA Authenticator"
+
+msgid "Import CSV/JSON"
+msgstr "Import CSV/JSON"
+
+msgid "Export JSON"
+msgstr "Export JSON"
+
+msgid "All"
+msgstr "All"
+
+msgid "Passwords"
+msgstr "Passwords"
+
+msgid "MFA"
+msgstr "MFA"
+
+msgid "Search title, username, URL, or issuer..."
+msgstr "Search title, username, URL, or issuer..."
+
+msgid "New Entry"
+msgstr "New Entry"
+
+msgid "No entries yet. Click 'New Entry' or import CSV/JSON."
+msgstr "No entries yet. Click 'New Entry' or import CSV/JSON."
+
+msgid "Login"
+msgstr "Login"
+
+msgid "MFA Only"
+msgstr "MFA Only"
+
+msgid "Secure Note"
+msgstr "Secure Note"
+
+msgid "Title (e.g. GitHub / AWS Root)"
+msgstr "Title (e.g. GitHub / AWS Root)"
+
+msgid "Username or email"
+msgstr "Username or email"
+
+msgid "Hide"
+msgstr "Hide"
+
+msgid "Show"
+msgstr "Show"
+
+msgid "Generate Password"
+msgstr "Generate Password"
+
+msgid "Passphrase"
+msgstr "Passphrase"
+
+msgid "Website URL (e.g. https://github.com)"
+msgstr "Website URL (e.g. https://github.com)"
+
+msgid "TOTP Base32 secret or otpauth:// URI"
+msgstr "TOTP Base32 secret or otpauth:// URI"
+
+msgid "Copy Code"
+msgstr "Copy Code"
+
+msgid "Recovery codes (comma or space separated)"
+msgstr "Recovery codes (comma or space separated)"
+
+msgid "Encrypted notes..."
+msgstr "Encrypted notes..."
+
+msgid "Delete"
+msgstr "Delete"
+
+msgid "Passwords & MFA"
+msgstr "Passwords & MFA"

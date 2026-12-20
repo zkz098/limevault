@@ -27,6 +27,9 @@ pub enum AuditEvent {
     MountStopped,
     BruteForceLockout,
     AuditCleared,
+    SecretCreated,
+    SecretUpdated,
+    SecretDeleted,
 }
 
 impl AuditEvent {
@@ -50,6 +53,9 @@ impl AuditEvent {
             Self::MountStopped => "mount_stopped",
             Self::BruteForceLockout => "brute_force_lockout",
             Self::AuditCleared => "audit_cleared",
+            Self::SecretCreated => "secret_created",
+            Self::SecretUpdated => "secret_updated",
+            Self::SecretDeleted => "secret_deleted",
         }
     }
 }

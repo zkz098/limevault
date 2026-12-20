@@ -26,4 +26,7 @@ pub enum CryptoError {
 
     #[error("serialization error: {0}")]
     Serialization(String),
+
+    #[error("invalid OTP configuration: {0}")]
+    InvalidOtp(String),
 }

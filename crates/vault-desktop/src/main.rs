@@ -21,6 +21,7 @@ mod organize_ui;
 mod p2p_ui;
 mod recent;
 mod scrub_ui;
+mod secrets_ui;
 mod security_advanced_ui;
 mod security_ui;
 mod settings_ui;
@@ -68,6 +69,7 @@ use crate::{
     p2p_ui::{P2pRuntime, stop_p2p_on_lock, wire_p2p_callbacks},
     recent::load_recent_vaults,
     scrub_ui::{ScrubRuntime, cancel_scrub_on_lock, wire_scrub_callbacks},
+    secrets_ui::wire_secrets_callbacks,
     security_ui::{SecurityRuntime, clear_clipboard_on_lock, wire_security_callbacks},
     settings_ui::{
         refresh_recent_vaults_ui, refresh_settings_runtime_info, save_current_settings,
@@ -152,6 +154,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let lan_drop_runtime = Rc::new(wire_lan_drop_callbacks(&ui, Arc::clone(&vault_slot)));
     let mount_runtime = wire_mount_callbacks(&ui, Arc::clone(&vault_slot));
     let p2p_runtime = wire_p2p_callbacks(&ui, Arc::clone(&vault_slot));
+    let _secrets_runtime = wire_secrets_callbacks(&ui, Arc::clone(&vault_slot));
     wire_dedupe_callbacks(&ui, Arc::clone(&vault_slot));
     wire_storage_callbacks(&ui, vault_slot);
     wire_settings_callbacks(&ui, Rc::clone(&state));

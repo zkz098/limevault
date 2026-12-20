@@ -202,3 +202,32 @@ async fn sync_all_defers_when_transfer_policy_blocks_metered_network() {
     .unwrap_err();
     assert!(matches!(err, SyncError::PolicyDeferred(_)));
 }
+
+#[tokio::test]
+async fn secrets_and_mfa_entries_converge_across_devices_via_crdt() {
+    let tmp = tempdir().unwrap();
+    let remote_dir = tmp.path().join("remote");
+    let (v1, _) =
+        Vault::init(tmp.path().join("v1"), b"pw", Argon2Params::fast_for_tests()).unwrap();
+    let v1 = Arc::new(v1);
+
+    let mut login = vault_store::SecretEntry::new_login("GitHub", "alice", "S3cur3!Pass");
+    login.totp =
+        Some(vault_crypto::OtpConfig::new_totp("JBSWY3DPEHPK3PXP", "GitHub", "alice").unwrap());
+    v1.upsert_secret(login).unwrap();
+
+    let cfg = RemoteConfig::Fs {
+        root: remote_dir.clone(),
+    };
+    let eng1 = SyncEngine::new(Arc::clone(&v1), cfg.build_operator().unwrap());
+    eng1.sync().await.unwrap();
+
+    let (v2, _) = clone_from_remote(tmp.path().join("v2"), b"pw", &cfg)
+        .await
+        .unwrap();
+    let synced = v2.list_secrets(false).unwrap();
+    assert_eq!(synced.len(), 1);
+    assert_eq!(synced[0].title, "GitHub");
+    assert_eq!(synced[0].password, "S3cur3!Pass");
+    assert!(synced[0].totp.is_some());
+}

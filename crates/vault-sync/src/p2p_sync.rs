@@ -383,6 +383,7 @@ async fn exchange_crdt_and_chunks(
             album_members: &converged.album_members,
             annotations: &converged.annotations,
             trashed: &converged.trashed,
+            secrets: &converged.secrets,
             crdt_snapshot: Some(&merged_snapshot),
             peer_cursors: &BTreeMap::new(),
         })

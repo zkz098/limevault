@@ -108,12 +108,14 @@ pub(crate) fn collect_local_state_from_vault(vault: &Vault) -> Result<LocalVault
     let album_members = vault.all_album_memberships()?;
     let annotations = vault.all_annotations()?;
     let trashed = vault.trashed_file_map()?;
+    let secrets = vault.list_secrets(true)?;
     Ok(LocalVaultState {
         files,
         albums,
         album_members,
         annotations,
         trashed,
+        secrets,
     })
 }
 
@@ -242,6 +244,7 @@ where
     let album_members = converged.album_members.clone();
     let annotations = converged.annotations.clone();
     let trashed = converged.trashed.clone();
+    let secrets = converged.secrets.clone();
     let snap_owned = crdt_snapshot.map(|s| s.to_vec());
     let cursors_owned = peer_cursors.clone();
     let counts = tokio::task::spawn_blocking(move || {
@@ -251,6 +254,7 @@ where
             album_members: &album_members,
             annotations: &annotations,
             trashed: &trashed,
+            secrets: &secrets,
             crdt_snapshot: snap_owned.as_deref(),
             peer_cursors: &cursors_owned,
         })?;

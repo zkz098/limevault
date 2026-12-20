@@ -8,6 +8,8 @@ pub mod error;
 pub mod header;
 mod header_aead;
 pub mod keys;
+pub mod otp;
+pub mod password_gen;
 pub mod shamir;
 
 pub use chunk::{
@@ -22,6 +24,14 @@ pub use header::{
 pub use keys::{
     ChunkIdKey, FileDek, KeyEncryptionKey, LocalDbKey, MetaLogKey, RecoveryKey, VaultKeys,
     VaultMasterKey, random_bytes_16, random_bytes_32, random_nonce_24,
+};
+pub use otp::{
+    OtpAlgorithm, OtpConfig, OtpKind, TotpCode, build_otpauth_uri, generate_hotp, generate_totp_at,
+    generate_totp_now, normalize_base32_secret, parse_otpauth_uri,
+};
+pub use password_gen::{
+    PasswordGenOptions, PasswordStrength, estimate_password_strength, generate_passphrase,
+    generate_password,
 };
 pub use shamir::{
     MAX_RECOVERY_SHARES, MIN_RECOVERY_THRESHOLD, RecoveryShare, combine_recovery_shares,

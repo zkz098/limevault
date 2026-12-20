@@ -6,6 +6,7 @@
 pub mod error;
 pub mod import;
 pub mod remote_ops;
+pub mod secrets_ops;
 pub mod security_ops;
 pub mod session;
 pub mod stream_io;
@@ -23,6 +24,7 @@ use vault_store::Vault;
 
 pub use crate::error::MobileError;
 pub use crate::import::ImportStreamWriter;
+pub use crate::secrets_ops::{SecretAuditDto, SecretEntryDto, TotpCodeDto};
 pub use crate::session::{RangeStreamHandle, VaultSession};
 pub use crate::stream_io::FileStreamReader;
 pub use crate::sync_ops::clone_remote_vault;

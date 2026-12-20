@@ -11,6 +11,8 @@ import { LightboxOverlay } from "lightbox.slint";
 import { LockScreen } from "lock_screen.slint";
 import { MediaViewerState } from "media_viewer_state.slint";
 import { RecoveryKeyModal } from "recovery_modal.slint";
+import { SecretsModal } from "secrets_modal.slint";
+import { SecretItem, SecretsState } from "secrets_state.slint";
 import { PrivacyShieldOverlay, SecurityState } from "security_state.slint";
 import { SettingsDialog } from "settings_dialog.slint";
 import { Sidebar } from "sidebar.slint";
@@ -21,9 +23,9 @@ import { NewNoteModal } from "viewer_stages.slint";
 
 export {
     Theme, ColorModePref, ThemeAccent, OpacityPreset, DedupeState, ImportState, LanDropState,
-    MediaViewerState, SecurityState, StorageState, SyncState, VaultExtras,
+    MediaViewerState, SecretsState, SecurityState, StorageState, SyncState, VaultExtras,
     AlbumEntry, DedupeGroupEntry, GalleryItem, GalleryRow, ImportSourceEntry, KeySlotEntry,
-    LightboxAlbumEntry, P2pPeerEntry, RecentVaultEntry, TagEntry,
+    LightboxAlbumEntry, P2pPeerEntry, RecentVaultEntry, SecretItem, TagEntry,
 }
 
 export component MainWindow inherits Window {
@@ -573,6 +575,7 @@ export component MainWindow inherits Window {
         CloneRemoteModal {}
         DedupeModal {}
         LanDropModal {}
+        SecretsModal {}
         NewNoteModal {}
         DragDropOverlay { active: root.is-unlocked && VaultExtras.drag-hovering; }
 

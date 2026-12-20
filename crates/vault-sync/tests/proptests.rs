@@ -239,6 +239,7 @@ impl SimulatedLocalDb {
             album_members: self.members.iter().copied().collect(),
             annotations: self.annotations.clone(),
             trashed: self.trashed.clone(),
+            secrets: Vec::new(),
         }
     }
 

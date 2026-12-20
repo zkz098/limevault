@@ -17,6 +17,8 @@ pub mod model;
 pub mod organize;
 pub mod perceptual;
 pub mod scrub;
+pub mod secrets;
+pub mod secrets_io;
 pub mod security_api;
 pub mod storage_analysis;
 pub mod stream_io;
@@ -48,6 +50,7 @@ pub use perceptual::{
     cluster_similar_hashes,
 };
 pub use scrub::{ScrubBatchReport, ScrubFailureRecord, ScrubPreferences, ScrubState};
+pub use secrets::{CustomField, PasswordHistoryEntry, SecretAuditSummary, SecretEntry, SecretKind};
 pub use storage_analysis::{CategoryStorage, EvictReport, StorageBreakdown};
 pub use util::guess_mime;
 pub use vault::Vault;

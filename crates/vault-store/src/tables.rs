@@ -44,6 +44,8 @@ pub(crate) const PERCEPTUAL_HASH_TABLE: TableDefinition<&[u8; 16], &[u8; 16]> =
     TableDefinition::new("perceptual_hash");
 /// `seq (u64) -> postcard(AuditEntry)` for encrypted local security audit log
 pub(crate) const AUDIT_LOG_TABLE: TableDefinition<u64, &[u8]> = TableDefinition::new("audit_log");
+/// `secret_id (16B) -> postcard(SecretEntry)` for encrypted passwords & MFA tokens
+pub(crate) const SECRETS_TABLE: TableDefinition<&[u8; 16], &[u8]> = TableDefinition::new("secrets");
 
 pub(crate) fn init_all_tables(db: &Database) -> Result<(), StoreError> {
     let write_txn = db.begin_write()?;
@@ -62,6 +64,7 @@ pub(crate) fn init_all_tables(db: &Database) -> Result<(), StoreError> {
         let _ = write_txn.open_table(TRASH_TABLE)?;
         let _ = write_txn.open_table(PERCEPTUAL_HASH_TABLE)?;
         let _ = write_txn.open_table(AUDIT_LOG_TABLE)?;
+        let _ = write_txn.open_table(SECRETS_TABLE)?;
     }
     write_txn.commit()?;
     Ok(())

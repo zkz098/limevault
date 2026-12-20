@@ -56,6 +56,10 @@ impl VaultSession {
             sync_cancel: Arc::new(AtomicBool::new(false)),
         })
     }
+
+    pub(crate) fn vault_ref(&self) -> &Vault {
+        &self.vault
+    }
 }
 
 #[uniffi::export]

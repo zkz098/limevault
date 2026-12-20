@@ -23,7 +23,9 @@ rust-version = "1.95"
 argon2 = "0.5"
 blake3 = "1.8"
 chacha20poly1305 = "0.10"
+hmac = "0.12"
 rand_core = { version = "0.6", features = ["getrandom"] }
+sha1 = "0.10"
 zeroize = { version = "1.8", features = ["derive"] }
 
 # Pure-Rust Storage & Serialization

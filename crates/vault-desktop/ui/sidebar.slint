@@ -9,6 +9,7 @@ import {
 import { AlbumEntry, TagEntry } from "types.slint";
 import { DedupeState } from "dedupe_modal.slint";
 import { LanDropState } from "lan_drop_modal.slint";
+import { SecretsState } from "secrets_state.slint";
 import { VaultExtras } from "vault_extras.slint";
 
 export component Sidebar inherits Rectangle {
@@ -164,6 +165,12 @@ export component Sidebar inherits Rectangle {
                         label: @tr("Similar Photos");
                         active: DedupeState.open;
                         clicked => { DedupeState.open-and-scan(); }
+                    }
+                    SidebarNavItem {
+                        icon: @image-url("assets/icons/shield.svg");
+                        label: @tr("Passwords & MFA");
+                        active: SecretsState.open;
+                        clicked => { SecretsState.open-modal(); }
                     }
                 }
 

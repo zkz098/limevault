@@ -1913,3 +1913,108 @@ msgstr "僅 Wi-Fi 同步（略過計費網路）"
 
 msgid "Charging Only"
 msgstr "僅充電時同步"
+
+msgid "Secret deleted."
+msgstr "已刪除憑證。"
+
+msgid "Copied to clipboard (auto-clears in 30s)."
+msgstr "已複製到剪貼簿（30 秒後自動清除）。"
+
+msgid "Imported {} secret(s)."
+msgstr "已匯入 {} 筆憑證。"
+
+msgid "Exported secrets successfully."
+msgstr "憑證匯出成功。"
+
+msgid "Total: {} | MFA: {} | Weak: {} | Reused: {} | No MFA: {}"
+msgstr "總計：{} | MFA：{} | 弱密碼：{} | 重複密碼：{} | 未啟用 MFA：{}"
+
+msgid "Secret saved."
+msgstr "憑證已儲存。"
+
+msgid "Weak"
+msgstr "弱"
+
+msgid "Fair"
+msgstr "普通"
+
+msgid "Good"
+msgstr "良好"
+
+msgid "Strong"
+msgstr "強"
+
+msgid "Passwords & MFA Authenticator"
+msgstr "密碼管理與 MFA 驗證器"
+
+msgid "Import CSV/JSON"
+msgstr "匯入 CSV/JSON"
+
+msgid "Export JSON"
+msgstr "匯出 JSON"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Passwords"
+msgstr "密碼"
+
+msgid "MFA"
+msgstr "MFA"
+
+msgid "Search title, username, URL, or issuer..."
+msgstr "搜尋標題、使用者名稱、網址或簽發方..."
+
+msgid "New Entry"
+msgstr "新增項目"
+
+msgid "No entries yet. Click 'New Entry' or import CSV/JSON."
+msgstr "尚無項目，點擊「新增項目」或匯入 CSV/JSON。"
+
+msgid "Login"
+msgstr "登入憑證"
+
+msgid "MFA Only"
+msgstr "僅 MFA"
+
+msgid "Secure Note"
+msgstr "安全筆記"
+
+msgid "Title (e.g. GitHub / AWS Root)"
+msgstr "標題（如：GitHub / AWS Root）"
+
+msgid "Username or email"
+msgstr "使用者名稱或電子郵件"
+
+msgid "Hide"
+msgstr "隱藏"
+
+msgid "Show"
+msgstr "顯示"
+
+msgid "Generate Password"
+msgstr "產生強密碼"
+
+msgid "Passphrase"
+msgstr "產生助記詞"
+
+msgid "Website URL (e.g. https://github.com)"
+msgstr "網站網址（如：https://github.com）"
+
+msgid "TOTP Base32 secret or otpauth:// URI"
+msgstr "TOTP Base32 金鑰或 otpauth:// 連結"
+
+msgid "Copy Code"
+msgstr "複製驗證碼"
+
+msgid "Recovery codes (comma or space separated)"
+msgstr "復原碼（逗號或空格分隔）"
+
+msgid "Encrypted notes..."
+msgstr "加密備註..."
+
+msgid "Delete"
+msgstr "刪除"
+
+msgid "Passwords & MFA"
+msgstr "密碼與 MFA"
