@@ -104,6 +104,7 @@ pub fn scan_import_sources(sources: &[PathBuf], options: ScanOptions) -> ScanRes
         ..ScanResult::default()
     };
     let mut seen_paths: HashSet<PathBuf> = HashSet::new();
+    let mut visited_dirs: HashSet<PathBuf> = HashSet::new();
 
     for src in sources {
         let before_count = result.items.len();
@@ -141,6 +142,8 @@ pub fn scan_import_sources(sources: &[PathBuf], options: ScanOptions) -> ScanRes
                 &root_name,
                 options,
                 &mut seen_paths,
+                &mut visited_dirs,
+                0,
                 &mut result,
             );
         }
@@ -157,14 +160,26 @@ pub fn scan_import_sources(sources: &[PathBuf], options: ScanOptions) -> ScanRes
     result
 }
 
+const MAX_WALK_DEPTH: usize = 64;
+
+#[allow(clippy::too_many_arguments)]
 fn walk_directory(
     base_dir: &Path,
     dir: &Path,
     root_name: &str,
     options: ScanOptions,
     seen_paths: &mut HashSet<PathBuf>,
+    visited_dirs: &mut HashSet<PathBuf>,
+    depth: usize,
     result: &mut ScanResult,
 ) {
+    if depth > MAX_WALK_DEPTH {
+        return;
+    }
+    let canon_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !visited_dirs.insert(canon_dir) {
+        return;
+    }
     let Ok(read_dir) = fs::read_dir(dir) else {
         return;
     };
@@ -183,7 +198,16 @@ fn walk_directory(
         let (is_dir, is_file, is_symlink) = (ft.is_dir(), ft.is_file(), ft.is_symlink());
         if is_dir {
             if options.recursive {
-                walk_directory(base_dir, &path, root_name, options, seen_paths, result);
+                walk_directory(
+                    base_dir,
+                    &path,
+                    root_name,
+                    options,
+                    seen_paths,
+                    visited_dirs,
+                    depth + 1,
+                    result,
+                );
             }
             continue;
         }
@@ -204,7 +228,16 @@ fn walk_directory(
             );
         } else if is_symlink && let Ok(meta) = fs::metadata(&path) {
             if meta.is_dir() && options.recursive {
-                walk_directory(base_dir, &path, root_name, options, seen_paths, result);
+                walk_directory(
+                    base_dir,
+                    &path,
+                    root_name,
+                    options,
+                    seen_paths,
+                    visited_dirs,
+                    depth + 1,
+                    result,
+                );
             } else if meta.is_file() {
                 let key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
                 let rel_vpath = build_folder_virtual_path(base_dir, &path, root_name);

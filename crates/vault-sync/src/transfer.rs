@@ -36,6 +36,7 @@ pub(crate) async fn upload_missing_chunks<F>(
     vault: &Arc<Vault>,
     op: &Operator,
     chunk_ids: Vec<[u8; 32]>,
+    skip_exists_check: bool,
     cancel: &Option<Arc<AtomicBool>>,
     on_progress: &Arc<F>,
     bytes_counter: &Arc<AtomicU64>,
@@ -76,7 +77,7 @@ where
             async move {
                 check_cancelled(&cancel)?;
                 let path = remote_chunk_path(&cid);
-                let res = if op.exists(&path).await? {
+                let res = if !skip_exists_check && op.exists(&path).await? {
                     0u64
                 } else {
                     let data = tokio::task::spawn_blocking(move || v.chunk_store().get_chunk(&cid))

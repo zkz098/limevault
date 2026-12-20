@@ -1,7 +1,7 @@
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 use std::thread::{self, JoinHandle};
@@ -153,6 +153,7 @@ impl AudioGainState {
 /// of stereo `f32` PCM samples (`48 kHz`). Zero plaintext touches disk.
 pub struct PcmAudioFeeder {
     stop: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<Child>>>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -211,16 +212,23 @@ impl PcmAudioFeeder {
         let (mut prod, cons) = rb.split();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
+        let child_slot = Arc::new(Mutex::new(Some(child)));
+        let child_worker = Arc::clone(&child_slot);
 
         let handle = thread::spawn(move || {
             pump_pcm_stdout(stdout, &mut prod, &stop_flag);
-            let _ = child.kill();
-            let _ = child.wait();
+            if let Ok(mut guard) = child_worker.lock()
+                && let Some(mut child) = guard.take()
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         });
 
         Ok((
             Self {
                 stop,
+                child: child_slot,
                 handle: Some(handle),
             },
             cons,
@@ -231,6 +239,11 @@ impl PcmAudioFeeder {
 impl Drop for PcmAudioFeeder {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.child.lock()
+            && let Some(ref mut child) = *guard
+        {
+            let _ = child.kill();
+        }
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }

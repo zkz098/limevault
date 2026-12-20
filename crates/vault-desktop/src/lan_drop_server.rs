@@ -10,6 +10,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use std::time::Duration;
 
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -287,18 +288,21 @@ async fn read_request_body(
     initial: &[u8],
     content_length: usize,
 ) -> Result<Vec<u8>, String> {
-    let mut body = Vec::with_capacity(content_length);
-    body.extend_from_slice(initial);
+    let mut body = Vec::with_capacity(initial.len().max(content_length.min(64 * 1024)));
+    let take_init = initial.len().min(content_length);
+    body.extend_from_slice(&initial[..take_init]);
+    let mut chunk = vec![0u8; 64 * 1024];
     while body.len() < content_length {
-        let need = (content_length - body.len()).min(65536);
-        let mut chunk = vec![0u8; need];
-        let n = stream.read(&mut chunk).await.map_err(|e| e.to_string())?;
+        let need = (content_length - body.len()).min(chunk.len());
+        let n = tokio::time::timeout(Duration::from_secs(60), stream.read(&mut chunk[..need]))
+            .await
+            .map_err(|_| "upload body timed out".to_string())?
+            .map_err(|e| e.to_string())?;
         if n == 0 {
-            break;
+            return Err("client closed before finishing upload body".into());
         }
         body.extend_from_slice(&chunk[..n]);
     }
-    body.truncate(content_length);
     Ok(body)
 }
 
@@ -345,7 +349,10 @@ async fn handle_upload_request(
 }
 
 async fn handle_connection(mut stream: TcpStream, ctx: Arc<DropSessionCtx>) -> Result<(), String> {
-    let Some((head_buf, header_end)) = read_http_head(&mut stream).await? else {
+    let head = tokio::time::timeout(Duration::from_secs(15), read_http_head(&mut stream))
+        .await
+        .map_err(|_| "request header read timed out".to_string())??;
+    let Some((head_buf, header_end)) = head else {
         return Ok(());
     };
     let (method, target, content_length) = parse_request_meta(&head_buf[..header_end]);

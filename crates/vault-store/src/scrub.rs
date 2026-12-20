@@ -5,13 +5,15 @@
 //! files in On-Demand/Sparse mode so silent disk corruption is caught without
 //! stalling interactive UI workloads.
 
+use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use redb::ReadableTableMetadata;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{error::StoreError, model::FileRecord, vault::Vault};
+use crate::{error::StoreError, model::FileRecord, tables::FILES_TABLE, vault::Vault};
 
 const SCRUB_PREFS_KEY: &str = "scrub_prefs_v1";
 const SCRUB_STATE_KEY: &str = "scrub_state_v1";
@@ -92,14 +94,43 @@ fn now_unix_secs() -> i64 {
         .unwrap_or(0)
 }
 
-fn find_next_cursor_index(sorted_records: &[FileRecord], last_file_id: Option<[u8; 16]>) -> usize {
-    let Some(last_id) = last_file_id else {
-        return 0;
-    };
-    match sorted_records.binary_search_by_key(&last_id, |r| r.file_id) {
-        Ok(idx) => idx + 1,
-        Err(insert_pos) => insert_pos,
+fn load_scrub_window(
+    vault: &Vault,
+    last_file_id: Option<[u8; 16]>,
+    limit: usize,
+) -> Result<(u64, Vec<FileRecord>, bool), StoreError> {
+    let read_txn = vault.db.begin_read()?;
+    let files = read_txn.open_table(FILES_TABLE)?;
+    let total_files = files.len()?;
+    if total_files == 0 {
+        return Ok((0, Vec::new(), false));
     }
+
+    let mut out = Vec::with_capacity(limit.min(total_files as usize));
+    let mut has_more_after_last = false;
+    let mut iter = match last_file_id {
+        Some(ref id) => files.range::<&[u8; 16]>((Bound::Excluded(id), Bound::Unbounded))?,
+        None => files.range::<&[u8; 16]>(..)?,
+    };
+
+    let mut next_item = iter.next();
+    if next_item.is_none() && last_file_id.is_some() {
+        iter = files.range::<&[u8; 16]>(..)?;
+        next_item = iter.next();
+    }
+
+    while let Some(res) = next_item {
+        let (_, val) = res?;
+        let rec: FileRecord = postcard::from_bytes(val.value())
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
+        out.push(rec);
+        next_item = iter.next();
+        if out.len() >= limit {
+            has_more_after_last = next_item.is_some();
+            break;
+        }
+    }
+    Ok((total_files, out, has_more_after_last))
 }
 
 impl Vault {
@@ -155,17 +186,10 @@ impl Vault {
         cancel: &AtomicBool,
     ) -> Result<ScrubBatchReport, StoreError> {
         let mut state = self.load_scrub_state()?;
-        let mut records = self.list_all_files_including_trashed()?;
-        records.sort_unstable_by_key(|r| r.file_id);
-
-        let total_files = records.len() as u64;
-        if records.is_empty() {
-            state.last_file_id = None;
-            state.last_completed_unix = Some(now_unix_secs());
-            state.last_completed_files = 0;
-            state.last_completed_chunks = 0;
-            state.last_completed_failures = 0;
-            state.total_cycles_completed = state.total_cycles_completed.saturating_add(1);
+        let limit = max_files.max(1);
+        let (total_files, window, has_more) = load_scrub_window(self, state.last_file_id, limit)?;
+        if total_files == 0 {
+            finalize_empty_scrub_cycle(&mut state);
             self.save_scrub_state(&state)?;
             return Ok(ScrubBatchReport {
                 total_files_in_vault: 0,
@@ -175,81 +199,121 @@ impl Vault {
             });
         }
 
-        let limit = max_files.max(1);
-        let start_idx = find_next_cursor_index(&records, state.last_file_id);
-        let mut idx = if start_idx >= records.len() {
-            0
-        } else {
-            start_idx
-        };
+        let mut progress = ScrubProgress::default();
+        let (cancelled, reached_end) =
+            self.run_scrub_windows(&mut state, window, has_more, limit, cancel, &mut progress)?;
 
-        let mut batch_files = 0u64;
-        let mut batch_chunks = 0u64;
-        let mut batch_skipped = 0u64;
-        let mut batch_failures = Vec::new();
-        let mut cancelled = false;
-
-        while idx < records.len() && (batch_files as usize) < limit {
-            if cancel.load(Ordering::Relaxed) {
-                cancelled = true;
-                break;
-            }
-            let rec = &records[idx];
-            state.last_file_id = Some(rec.file_id);
-            idx += 1;
-
-            if !self.is_record_hydrated(rec) {
-                batch_skipped += 1;
-                state.cycle_skipped_cloud_only += 1;
-                continue;
-            }
-
-            let mut local_chunks = 0u64;
-            if let Some(fail) = self.verify_single_record(rec, &mut local_chunks) {
-                let fail_rec = ScrubFailureRecord {
-                    file_id: rec.file_id,
-                    virtual_path: fail.virtual_path,
-                    reason: fail.reason,
-                    detected_at_unix: now_unix_secs(),
-                };
-                if state.cycle_failures.len() < MAX_RECORDED_FAILURES {
-                    state.cycle_failures.push(fail_rec.clone());
-                }
-                batch_failures.push(fail_rec);
-            }
-            batch_files += 1;
-            batch_chunks += local_chunks;
-            state.cycle_files_checked += 1;
-            state.cycle_chunks_checked += local_chunks;
-        }
-
-        let cycle_completed = !cancelled && idx >= records.len();
+        let cycle_completed = !cancelled && reached_end;
         if cycle_completed {
-            state.last_completed_unix = Some(now_unix_secs());
-            state.last_completed_files = state.cycle_files_checked;
-            state.last_completed_chunks = state.cycle_chunks_checked;
-            state.last_completed_failures = state.cycle_failures.len() as u64;
-            state.total_cycles_completed = state.total_cycles_completed.saturating_add(1);
-            state.last_file_id = None;
-            state.cycle_files_checked = 0;
-            state.cycle_chunks_checked = 0;
-            state.cycle_skipped_cloud_only = 0;
-            state.cycle_failures.clear();
+            finalize_completed_scrub_cycle(&mut state);
         }
-
         self.save_scrub_state(&state)?;
 
         Ok(ScrubBatchReport {
-            files_checked: batch_files,
-            chunks_checked: batch_chunks,
-            skipped_cloud_only: batch_skipped,
+            files_checked: progress.files,
+            chunks_checked: progress.chunks,
+            skipped_cloud_only: progress.skipped,
             total_files_in_vault: total_files,
-            failures: batch_failures,
+            failures: progress.failures,
             cycle_completed,
             cancelled,
             state,
         })
     }
+
+    fn run_scrub_windows(
+        &self,
+        state: &mut ScrubState,
+        mut window: Vec<FileRecord>,
+        mut has_more_after_window: bool,
+        limit: usize,
+        cancel: &AtomicBool,
+        progress: &mut ScrubProgress,
+    ) -> Result<(bool, bool), StoreError> {
+        loop {
+            if window.is_empty() {
+                return Ok((false, true));
+            }
+            for (pos, rec) in window.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Ok((true, false));
+                }
+                self.scrub_window_entry(state, rec, progress);
+                if (progress.files as usize) >= limit {
+                    let at_end = (pos + 1 == window.len()) && !has_more_after_window;
+                    return Ok((false, at_end));
+                }
+            }
+            if !has_more_after_window {
+                return Ok((false, true));
+            }
+            let remaining = limit - (progress.files as usize);
+            let next = load_scrub_window(self, state.last_file_id, remaining)?;
+            window = next.1;
+            has_more_after_window = next.2;
+        }
+    }
+
+    fn scrub_window_entry(
+        &self,
+        state: &mut ScrubState,
+        rec: &FileRecord,
+        progress: &mut ScrubProgress,
+    ) {
+        state.last_file_id = Some(rec.file_id);
+        if !self.is_record_hydrated(rec) {
+            progress.skipped += 1;
+            state.cycle_skipped_cloud_only += 1;
+            return;
+        }
+        let mut local_chunks = 0u64;
+        if let Some(fail) = self.verify_single_record(rec, &mut local_chunks) {
+            let fail_rec = ScrubFailureRecord {
+                file_id: rec.file_id,
+                virtual_path: fail.virtual_path,
+                reason: fail.reason,
+                detected_at_unix: now_unix_secs(),
+            };
+            if state.cycle_failures.len() < MAX_RECORDED_FAILURES {
+                state.cycle_failures.push(fail_rec.clone());
+            }
+            progress.failures.push(fail_rec);
+        }
+        progress.files += 1;
+        progress.chunks += local_chunks;
+        state.cycle_files_checked += 1;
+        state.cycle_chunks_checked += local_chunks;
+    }
+}
+
+#[derive(Default)]
+struct ScrubProgress {
+    files: u64,
+    chunks: u64,
+    skipped: u64,
+    failures: Vec<ScrubFailureRecord>,
+}
+
+fn finalize_empty_scrub_cycle(state: &mut ScrubState) {
+    state.last_file_id = None;
+    state.last_completed_unix = Some(now_unix_secs());
+    state.last_completed_files = 0;
+    state.last_completed_chunks = 0;
+    state.last_completed_failures = 0;
+    state.total_cycles_completed = state.total_cycles_completed.saturating_add(1);
+}
+
+fn finalize_completed_scrub_cycle(state: &mut ScrubState) {
+    state.last_completed_unix = Some(now_unix_secs());
+    state.last_completed_files = state.cycle_files_checked;
+    state.last_completed_chunks = state.cycle_chunks_checked;
+    state.last_completed_failures = state.cycle_failures.len() as u64;
+    state.total_cycles_completed = state.total_cycles_completed.saturating_add(1);
+    state.last_file_id = None;
+    state.cycle_files_checked = 0;
+    state.cycle_chunks_checked = 0;
+    state.cycle_skipped_cloud_only = 0;
+    state.cycle_failures.clear();
 }
 
 #[cfg(test)]

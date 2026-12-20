@@ -23,6 +23,7 @@ vault-crypto = { path = "../vault-crypto" }
 vault-media = { path = "../vault-media" }
 vault-store = { path = "../vault-store" }
 vault-sync = { path = "../vault-sync" }
+zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

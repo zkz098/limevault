@@ -309,19 +309,23 @@ fn open_and_start_session(
     } else {
         known_duration_ms
     };
-    shared.duration_ms.store(dur, Ordering::SeqCst);
-    shared
-        .fps_milli
-        .store((probe.fps * 1000.0).round() as u32, Ordering::Relaxed);
-
+    let fps_milli = (probe.fps * 1000.0).round() as u32;
     let tracks = sess.subtitle_tracks();
     let sub_count = tracks.len() as i32;
-    shared.subtitles.set_tracks(tracks);
-
     let arc_sess = Arc::new(sess);
+
     if let Ok(mut guard) = shared.session.lock() {
+        if shared.session_gen.load(Ordering::SeqCst) != cur_session {
+            return;
+        }
         *guard = Some(Arc::clone(&arc_sess));
+    } else {
+        return;
     }
+
+    shared.duration_ms.store(dur, Ordering::SeqCst);
+    shared.fps_milli.store(fps_milli, Ordering::Relaxed);
+    shared.subtitles.set_tracks(tracks);
 
     let ui_dur = ui_weak.clone();
     let _ = slint::invoke_from_event_loop(move || {

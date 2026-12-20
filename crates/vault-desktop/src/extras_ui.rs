@@ -373,9 +373,7 @@ fn wire_lightbox_extra_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                 return;
             };
             if vault.restore_file(fid).is_ok() {
-                st.video_player.stop();
-                ui.set_lightbox_open(false);
-                ui.set_lightbox_image(Image::default());
+                close_lightbox_after_mutation(&ui, &st);
                 ui.set_status_text(tr("Restored file from Trash").into());
                 st.refresh_from_vault(&ui);
             }
@@ -390,14 +388,24 @@ fn wire_lightbox_extra_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                 return;
             };
             if vault.delete_file(fid).is_ok() {
-                state.video_player.stop();
-                ui.set_lightbox_open(false);
-                ui.set_lightbox_image(Image::default());
+                close_lightbox_after_mutation(&ui, &state);
                 ui.set_status_text(tr("Permanently deleted file and freed chunks").into());
                 state.refresh_from_vault(&ui);
             }
         });
     }
+}
+
+fn close_lightbox_after_mutation(ui: &MainWindow, state: &AppState) {
+    state.video_player.stop();
+    state.audio_player.stop();
+    state
+        .lightbox_request_id
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    state.media_viewer.reset_on_close_or_lock(ui);
+    ui.set_lightbox_open(false);
+    ui.set_lightbox_image(Image::default());
+    ui.set_video_playing(false);
 }
 
 fn current_lightbox_target(ui: &MainWindow, state: &AppState) -> Option<(Arc<Vault>, Uuid)> {

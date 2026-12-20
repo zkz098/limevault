@@ -43,8 +43,9 @@ impl FileStreamReader {
             reason: "file stream reader mutex poisoned".into(),
         })?;
         guard.seek(SeekFrom::Start(offset))?;
+        const MAX_STREAM_READ_BYTES: u64 = 8 * 1024 * 1024;
         let remaining = self.plain_size.saturating_sub(offset);
-        let to_read = (length as u64).min(remaining) as usize;
+        let to_read = (length as u64).min(remaining).min(MAX_STREAM_READ_BYTES) as usize;
         let mut buf = vec![0u8; to_read];
         let mut filled = 0usize;
         while filled < to_read {

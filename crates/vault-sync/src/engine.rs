@@ -305,6 +305,7 @@ impl SyncEngine {
                     &self.vault,
                     &self.op,
                     candidate_chunks,
+                    remote_was_new,
                     cancel,
                     on_progress,
                     bytes_counter,

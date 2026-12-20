@@ -80,19 +80,27 @@ pub fn render_pdf_page_rgba(
         .stdin
         .take()
         .ok_or_else(|| MediaError::Video("pdftoppm stdin unavailable".into()))?;
-    let mut stdout = child
+    let stdout = child
         .stdout
         .take()
         .ok_or_else(|| MediaError::Video("pdftoppm stdout unavailable".into()))?;
 
+    const MAX_PDF_PNG_BYTES: usize = 64 * 1024 * 1024;
     let mut png_bytes = Vec::new();
     std::thread::scope(|scope| {
         scope.spawn(move || {
             let _ = stdin.write_all(pdf_bytes);
             drop(stdin);
         });
-        let _ = stdout.read_to_end(&mut png_bytes);
+        let _ = stdout
+            .take((MAX_PDF_PNG_BYTES + 1) as u64)
+            .read_to_end(&mut png_bytes);
     });
+    if png_bytes.len() > MAX_PDF_PNG_BYTES {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(MediaError::Video("pdftoppm output exceeds size cap".into()));
+    }
     let status = child.wait()?;
     if !status.success() || png_bytes.is_empty() {
         return Err(MediaError::Video(

@@ -8,6 +8,7 @@ mod p2p_cmd;
 mod remote;
 mod security_cmd;
 
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -391,21 +392,26 @@ fn cmd_ls(vault_dir: &PathBuf, password: &str) -> Result<(), Box<dyn std::error:
     let files = vault.list_files()?;
     let unique_chunks = vault.unique_chunk_count()?;
     let total_plain_bytes: u64 = files.iter().map(|f| f.plain_size).sum();
-    println!(
+    let stdout = std::io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    writeln!(
+        out,
         "Vault files: {} | total plain size: {} B | unique chunks: {}",
         files.len(),
         total_plain_bytes,
         unique_chunks
-    );
+    )?;
     for f in files {
-        println!(
+        writeln!(
+            out,
             "  {}  {:>10} B  {:<24}  {}",
             f.uuid(),
             f.plain_size,
             f.mime_type,
             f.virtual_path
-        );
+        )?;
     }
+    out.flush()?;
     Ok(())
 }
 
@@ -434,10 +440,10 @@ fn cmd_delete(
     let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
     if vault.delete_file(file_id)? {
         println!("Deleted file {file_id}");
+        Ok(())
     } else {
-        println!("File not found: {file_id}");
+        Err(format!("file not found: {file_id}").into())
     }
-    Ok(())
 }
 
 fn cmd_verify(vault_dir: &PathBuf, password: &str) -> Result<(), Box<dyn std::error::Error>> {

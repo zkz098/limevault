@@ -1,6 +1,5 @@
 //! CLI handlers for virtual encrypted drive mounting, FIDO2 keys, audit logs, and brute-force policy.
 
-use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -105,10 +104,43 @@ pub fn run_mount(
     println!("  Password: {}", handle.password());
     println!("  Hint:     {}", handle.mount_command_hint());
     println!("Press Ctrl+D / EOF (or Ctrl+C) to unmount and stop.");
-    let mut buf = [0u8; 16];
-    while std::io::stdin().read(&mut buf)? > 0 {}
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(wait_for_stop_signal());
     handle.unmount();
     Ok(())
+}
+
+pub(crate) async fn wait_for_stop_signal() {
+    let stdin_eof = tokio::task::spawn_blocking(|| {
+        use std::io::Read;
+        let mut buf = [0u8; 16];
+        while std::io::stdin().read(&mut buf).unwrap_or(0) > 0 {}
+    });
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = stdin_eof => {}
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                if let Some(ref mut s) = term {
+                    let _ = s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::select! {
+            _ = stdin_eof => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    }
 }
 
 pub fn run_fido2(action: Fido2Action) -> Result<(), Box<dyn std::error::Error>> {

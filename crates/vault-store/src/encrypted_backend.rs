@@ -1,4 +1,5 @@
 use core::fmt;
+use std::cell::RefCell;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::Path;
@@ -200,21 +201,21 @@ impl EncryptedPageBackend {
         let zeros = [0u8; PAGE_SIZE];
         let total = (end_page - start_page) as usize;
         let batch_pages = total.min(IO_BATCH_PAGES);
-        let mut batch_buf = vec![0u8; batch_pages * SLOT_SIZE];
-
-        let mut cur = start_page;
-        while cur < end_page {
-            let count = ((end_page - cur) as usize).min(batch_pages);
-            let slice = &mut batch_buf[..count * SLOT_SIZE];
-            for i in 0..count {
-                let slot = &mut slice[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
-                self.encrypt_into_slot(cur + i as u64, &zeros, slot)?;
+        with_slot_scratch(batch_pages * SLOT_SIZE, |batch_buf| {
+            let mut cur = start_page;
+            while cur < end_page {
+                let count = ((end_page - cur) as usize).min(batch_pages);
+                let slice = &mut batch_buf[..count * SLOT_SIZE];
+                for i in 0..count {
+                    let slot = &mut slice[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
+                    self.encrypt_into_slot(cur + i as u64, &zeros, slot)?;
+                }
+                let phys_offset = self.header_size + cur * (SLOT_SIZE as u64);
+                write_all_at(&self.file, slice, phys_offset)?;
+                cur += count as u64;
             }
-            let phys_offset = self.header_size + cur * (SLOT_SIZE as u64);
-            write_all_at(&self.file, slice, phys_offset)?;
-            cur += count as u64;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn write_active_header(&self, state: &mut BackendLenState) -> io::Result<()> {
@@ -285,60 +286,77 @@ impl EncryptedPageBackend {
         }
 
         let batch_cap = total_pages.min(IO_BATCH_PAGES);
-        let mut raw = Zeroizing::new(vec![0u8; batch_cap * SLOT_SIZE]);
-        let mut cursor = 0usize;
-        let mut cur_offset = offset;
+        with_slot_scratch(batch_cap * SLOT_SIZE, |raw| {
+            let mut cursor = 0usize;
+            let mut cur_offset = offset;
 
-        while cursor < len {
-            let start_page = cur_offset / (PAGE_SIZE as u64);
-            let remaining_pages = (last_page - start_page + 1) as usize;
-            let count = remaining_pages.min(batch_cap);
-            let buf = &mut raw[..count * SLOT_SIZE];
+            while cursor < len {
+                let start_page = cur_offset / (PAGE_SIZE as u64);
+                let remaining_pages = (last_page - start_page + 1) as usize;
+                let count = remaining_pages.min(batch_cap);
+                let buf = &mut raw[..count * SLOT_SIZE];
 
-            let phys_offset = self.header_size + start_page * (SLOT_SIZE as u64);
-            read_exact_at(&self.file, buf, phys_offset)?;
+                let phys_offset = self.header_size + start_page * (SLOT_SIZE as u64);
+                read_exact_at(&self.file, buf, phys_offset)?;
 
-            for i in 0..count {
-                let page_idx = start_page + i as u64;
-                let slot = &mut buf[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
-                self.decrypt_slot_in_place(page_idx, slot)?;
+                for i in 0..count {
+                    let page_idx = start_page + i as u64;
+                    let slot = &mut buf[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
+                    self.decrypt_slot_in_place(page_idx, slot)?;
 
-                let page_off = (cur_offset % (PAGE_SIZE as u64)) as usize;
-                let chunk_len = (PAGE_SIZE - page_off).min(len - cursor);
-                let plain = &slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE];
-                out[cursor..cursor + chunk_len]
-                    .copy_from_slice(&plain[page_off..page_off + chunk_len]);
-                cursor += chunk_len;
-                cur_offset += chunk_len as u64;
+                    let page_off = (cur_offset % (PAGE_SIZE as u64)) as usize;
+                    let chunk_len = (PAGE_SIZE - page_off).min(len - cursor);
+                    let plain = &slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE];
+                    out[cursor..cursor + chunk_len]
+                        .copy_from_slice(&plain[page_off..page_off + chunk_len]);
+                    cursor += chunk_len;
+                    cur_offset += chunk_len as u64;
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn write_aligned_full_pages(&self, start_page: u64, data: &[u8]) -> io::Result<()> {
         let total_pages = data.len() / PAGE_SIZE;
         let batch_cap = total_pages.min(IO_BATCH_PAGES);
-        let mut raw = vec![0u8; batch_cap * SLOT_SIZE];
-        let mut written_pages = 0usize;
-
-        while written_pages < total_pages {
-            let count = (total_pages - written_pages).min(batch_cap);
-            let slice = &mut raw[..count * SLOT_SIZE];
-            for i in 0..count {
-                let p_off = (written_pages + i) * PAGE_SIZE;
-                let plain: &[u8; PAGE_SIZE] = data[p_off..p_off + PAGE_SIZE]
-                    .try_into()
-                    .expect("exact page slice");
-                let slot = &mut slice[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
-                self.encrypt_into_slot(start_page + (written_pages + i) as u64, plain, slot)?;
+        with_slot_scratch(batch_cap * SLOT_SIZE, |raw| {
+            let mut written_pages = 0usize;
+            while written_pages < total_pages {
+                let count = (total_pages - written_pages).min(batch_cap);
+                let slice = &mut raw[..count * SLOT_SIZE];
+                for i in 0..count {
+                    let p_off = (written_pages + i) * PAGE_SIZE;
+                    let plain: &[u8; PAGE_SIZE] = data[p_off..p_off + PAGE_SIZE]
+                        .try_into()
+                        .expect("exact page slice");
+                    let slot = &mut slice[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
+                    self.encrypt_into_slot(start_page + (written_pages + i) as u64, plain, slot)?;
+                }
+                let phys_offset =
+                    self.header_size + (start_page + written_pages as u64) * (SLOT_SIZE as u64);
+                write_all_at(&self.file, slice, phys_offset)?;
+                written_pages += count;
             }
-            let phys_offset =
-                self.header_size + (start_page + written_pages as u64) * (SLOT_SIZE as u64);
-            write_all_at(&self.file, slice, phys_offset)?;
-            written_pages += count;
-        }
-        Ok(())
+            Ok(())
+        })
     }
+}
+
+fn with_slot_scratch<R>(
+    needed: usize,
+    f: impl FnOnce(&mut [u8]) -> io::Result<R>,
+) -> io::Result<R> {
+    thread_local! {
+        static SCRATCH: RefCell<Zeroizing<Vec<u8>>> = RefCell::new(Zeroizing::new(Vec::new()));
+    }
+    SCRATCH.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < needed {
+            buf.resize(needed, 0);
+        }
+        f(&mut buf[..needed])
+    })
 }
 
 impl StorageBackend for EncryptedPageBackend {
@@ -406,18 +424,37 @@ impl StorageBackend for EncryptedPageBackend {
         if data.is_empty() {
             return Ok(());
         }
-        let mut state = self
-            .state
-            .write()
-            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
-
         let end = offset
             .checked_add(data.len() as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write offset overflow"))?;
-        if end > state.logical_len {
-            self.set_len_locked(&mut state, end)?;
+
+        let read_guard = self
+            .state
+            .read()
+            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
+        if end > read_guard.logical_len {
+            drop(read_guard);
+            let mut write_guard = self
+                .state
+                .write()
+                .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
+            if end > write_guard.logical_len {
+                self.set_len_locked(&mut write_guard, end)?;
+            }
+            drop(write_guard);
+            let _guard = self
+                .state
+                .read()
+                .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
+            return self.write_in_bounds(offset, data);
         }
 
+        self.write_in_bounds(offset, data)
+    }
+}
+
+impl EncryptedPageBackend {
+    fn write_in_bounds(&self, offset: u64, data: &[u8]) -> io::Result<()> {
         let mut cursor = 0usize;
         let mut cur_offset = offset;
 

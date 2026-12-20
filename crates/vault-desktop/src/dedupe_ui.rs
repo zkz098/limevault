@@ -1,7 +1,10 @@
 //! Perceptual hash (`dHash` + `pHash`) similar photo deduplication modal controller.
 
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
 use uuid::Uuid;
@@ -30,16 +33,18 @@ struct PreparedGroup {
 /// Wire `DedupeState` callbacks for scanning and trashing visually similar photos.
 pub fn wire_dedupe_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
     let dup_groups_cache: Arc<Mutex<Vec<Vec<Uuid>>>> = Arc::new(Mutex::new(Vec::new()));
+    let scanning_flag = Arc::new(AtomicBool::new(false));
 
     {
         let ui_weak = ui.as_weak();
         let vs = Arc::clone(&vault_slot);
         let cache = Arc::clone(&dup_groups_cache);
+        let flag = Arc::clone(&scanning_flag);
         ui.global::<DedupeState>().on_open_and_scan(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             ui.set_settings_open(false);
             ui.global::<DedupeState>().set_open(true);
-            run_scan(&ui, Arc::clone(&vs), Arc::clone(&cache));
+            run_scan(&ui, Arc::clone(&vs), Arc::clone(&cache), Arc::clone(&flag));
         });
     }
 
@@ -47,9 +52,10 @@ pub fn wire_dedupe_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<V
         let ui_weak = ui.as_weak();
         let vs = Arc::clone(&vault_slot);
         let cache = Arc::clone(&dup_groups_cache);
+        let flag = Arc::clone(&scanning_flag);
         ui.global::<DedupeState>().on_rescan(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                run_scan(&ui, Arc::clone(&vs), Arc::clone(&cache));
+                run_scan(&ui, Arc::clone(&vs), Arc::clone(&cache), Arc::clone(&flag));
             }
         });
     }
@@ -66,7 +72,7 @@ pub fn wire_dedupe_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<V
         });
     }
 
-    wire_trash_callbacks(ui, vault_slot, dup_groups_cache);
+    wire_trash_callbacks(ui, vault_slot, dup_groups_cache, scanning_flag);
 }
 
 /// Close and reset the deduplication modal when the vault is locked.
@@ -129,12 +135,25 @@ fn prepare_group(vault: &Vault, group: &SimilarPhotoGroup) -> Option<PreparedGro
     })
 }
 
+struct ScanInFlightGuard(Arc<AtomicBool>);
+
+impl Drop for ScanInFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 fn run_scan(
     ui: &MainWindow,
     vault_slot: Arc<Mutex<Option<Arc<Vault>>>>,
     dup_groups_cache: Arc<Mutex<Vec<Vec<Uuid>>>>,
+    scanning_flag: Arc<AtomicBool>,
 ) {
+    if scanning_flag.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let Some(vault) = vault_slot.lock().ok().and_then(|g| g.clone()) else {
+        scanning_flag.store(false, Ordering::Release);
         return;
     };
     let st = ui.global::<DedupeState>();
@@ -144,6 +163,7 @@ fn run_scan(
 
     let ui_weak = ui.as_weak();
     workers::spawn_io(move || {
+        let _guard = ScanInFlightGuard(scanning_flag);
         let res = scan_similar_photos(
             &vault,
             DEFAULT_MAX_DHASH_DISTANCE,
@@ -206,30 +226,22 @@ fn wire_trash_callbacks(
     ui: &MainWindow,
     vault_slot: Arc<Mutex<Option<Arc<Vault>>>>,
     dup_groups_cache: Arc<Mutex<Vec<Vec<Uuid>>>>,
+    scanning_flag: Arc<AtomicBool>,
 ) {
     {
         let ui_weak = ui.as_weak();
         let vs = Arc::clone(&vault_slot);
         let cache = Arc::clone(&dup_groups_cache);
+        let flag = Arc::clone(&scanning_flag);
         ui.global::<DedupeState>()
             .on_trash_group_duplicates(move |group_idx| {
                 let Some(ui) = ui_weak.upgrade() else { return };
-                let Some(vault) = vs.lock().ok().and_then(|g| g.clone()) else {
-                    return;
-                };
                 let idx = group_idx as usize;
                 let dup_ids = match cache.lock().ok().and_then(|g| g.get(idx).cloned()) {
-                    Some(ids) => ids,
-                    None => return,
+                    Some(ids) if !ids.is_empty() => ids,
+                    _ => return,
                 };
-                let trashed = trash_ids(&vault, &dup_ids);
-                let st = ui.global::<DedupeState>();
-                st.set_feedback_error(false);
-                st.set_feedback_text(
-                    tr_fmt("Moved {} duplicate photo(s) to Trash.", &[&trashed]).into(),
-                );
-                trigger_refresh_on_ui(&ui);
-                run_scan(&ui, Arc::clone(&vs), Arc::clone(&cache));
+                spawn_trash_duplicates(&ui, &vs, &cache, &flag, dup_ids);
             });
     }
 
@@ -237,35 +249,56 @@ fn wire_trash_callbacks(
         let ui_weak = ui.as_weak();
         let vs = Arc::clone(&vault_slot);
         let cache = Arc::clone(&dup_groups_cache);
+        let flag = Arc::clone(&scanning_flag);
         ui.global::<DedupeState>().on_trash_all_duplicates(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let Some(vault) = vs.lock().ok().and_then(|g| g.clone()) else {
-                return;
-            };
             let dup_ids: Vec<Uuid> = cache
                 .lock()
                 .map(|g| g.iter().flat_map(|ids| ids.iter().copied()).collect())
                 .unwrap_or_default();
-            let trashed = trash_ids(&vault, &dup_ids);
-            let st = ui.global::<DedupeState>();
-            st.set_feedback_error(false);
-            st.set_feedback_text(
-                tr_fmt("Moved {} duplicate photo(s) to Trash.", &[&trashed]).into(),
-            );
-            trigger_refresh_on_ui(&ui);
-            run_scan(&ui, Arc::clone(&vs), Arc::clone(&cache));
+            if dup_ids.is_empty() {
+                return;
+            }
+            spawn_trash_duplicates(&ui, &vs, &cache, &flag, dup_ids);
         });
     }
 }
 
-fn trash_ids(vault: &Vault, ids: &[Uuid]) -> usize {
-    let mut trashed = 0usize;
-    for &id in ids {
-        if vault.trash_file(id).is_ok() {
-            trashed += 1;
-        }
-    }
-    trashed
+fn spawn_trash_duplicates(
+    ui: &MainWindow,
+    vault_slot: &Arc<Mutex<Option<Arc<Vault>>>>,
+    dup_groups_cache: &Arc<Mutex<Vec<Vec<Uuid>>>>,
+    scanning_flag: &Arc<AtomicBool>,
+    dup_ids: Vec<Uuid>,
+) {
+    let Some(vault) = vault_slot.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    let ui_weak = ui.as_weak();
+    let vs = Arc::clone(vault_slot);
+    let cache = Arc::clone(dup_groups_cache);
+    let flag = Arc::clone(scanning_flag);
+    workers::spawn_io(move || {
+        let res = vault.batch_trash_files(&dup_ids);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = ui.global::<DedupeState>();
+            match res {
+                Ok(trashed) => {
+                    st.set_feedback_error(false);
+                    st.set_feedback_text(
+                        tr_fmt("Moved {} duplicate photo(s) to Trash.", &[&trashed]).into(),
+                    );
+                    trigger_refresh_on_ui(&ui);
+                    run_scan(&ui, vs, cache, flag);
+                }
+                Err(e) => {
+                    st.set_feedback_error(true);
+                    st.set_feedback_text(tr_fmt("Move to Trash failed: {}", &[&e]).into());
+                }
+            }
+        });
+    });
 }
 
 fn build_entry(idx: usize, item: &PreparedGroup) -> DedupeGroupEntry {

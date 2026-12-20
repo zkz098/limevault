@@ -132,12 +132,22 @@ impl VaultCrdt {
             let key = rec.uuid().to_string();
             local_ids.insert(key.clone());
 
-            if existing_state.get(&rec.uuid()) != Some(rec) {
+            let prev = existing_state.get(&rec.uuid());
+            if prev != Some(rec) {
                 let encoded = postcard::to_allocvec(rec)
                     .map_err(|e| SyncError::Serialization(e.to_string()))?;
                 map.insert(&key, encoded)
                     .map_err(|e| SyncError::Crdt(e.to_string()))?;
-                changed_chunks.extend(rec.all_chunk_ids());
+                if let Some(old) = prev {
+                    let old_chunks: HashSet<[u8; 32]> = old.all_chunk_ids().into_iter().collect();
+                    for cid in rec.all_chunk_ids() {
+                        if !old_chunks.contains(&cid) {
+                            changed_chunks.push(cid);
+                        }
+                    }
+                } else {
+                    changed_chunks.extend(rec.all_chunk_ids());
+                }
                 mutated = true;
             }
         }

@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
-use tokio::runtime::Runtime;
 use uuid::Uuid;
 use vault_media::EncryptedRangeServer;
 use vault_store::{FileAnnotation, FileRecord, Vault};
@@ -12,7 +14,7 @@ use crate::import::{ImportStreamWriter, import_bytes_into_vault};
 use crate::stream_io::FileStreamReader;
 use crate::sync_ops::{
     discover_lan_p2p, get_saved_remote, hydrate_file_from_remote, load_sync_prefs,
-    push_file_to_lan_drop, run_sync, save_remote, save_sync_prefs, sync_p2p,
+    push_file_to_lan_drop, run_sync, save_remote, save_sync_prefs, shared_runtime, sync_p2p,
 };
 use crate::types::{
     AlbumItem, FileItem, GalleryFilter, MediaImportMeta, P2pPeerInfo, RemoteSyncConfig,
@@ -38,19 +40,16 @@ impl RangeStreamHandle {
 #[derive(uniffi::Object)]
 pub struct VaultSession {
     pub(crate) vault: Arc<Vault>,
-    runtime: Runtime,
+    sync_cancel: Arc<AtomicBool>,
 }
 
 impl VaultSession {
     pub(crate) fn new(vault: Arc<Vault>) -> Result<Self, MobileError> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| MobileError::Internal {
-                reason: format!("failed to create tokio runtime: {e}"),
-            })?;
-        Ok(Self { vault, runtime })
+        let _ = shared_runtime()?;
+        Ok(Self {
+            vault,
+            sync_cancel: Arc::new(AtomicBool::new(false)),
+        })
     }
 }
 
@@ -147,18 +146,21 @@ impl VaultSession {
                 reason: format!("file not found: {file_id}"),
             })?;
         if let Some(thumb) = rec.media.as_ref().and_then(|m| m.thumbnail.as_ref()) {
-            return Ok(self.vault.read_asset_bytes(thumb)?.to_vec());
+            let mut bytes = self.vault.read_asset_bytes(thumb)?;
+            return Ok(std::mem::take(&mut *bytes));
         }
         if rec.is_image() && rec.plain_size <= 8 * 1024 * 1024 {
-            return Ok(self.vault.read_file_bytes_for_record(&rec)?.to_vec());
+            let mut bytes = self.vault.read_file_bytes_for_record(&rec)?;
+            return Ok(std::mem::take(&mut *bytes));
         }
         Err(MobileError::NotFound {
             reason: format!("no thumbnail available for {file_id}"),
         })
     }
 
-    /// Read decrypted display bytes (1600px preview if available, otherwise original) in memory.
+    /// Read decrypted display bytes (1600px preview if available, otherwise bounded original) in memory.
     pub fn read_display_bytes(&self, file_id: String) -> Result<Vec<u8>, MobileError> {
+        const MAX_DISPLAY_FALLBACK_BYTES: u64 = 32 * 1024 * 1024;
         let uuid = parse_uuid(&file_id)?;
         let rec = self
             .vault
@@ -167,9 +169,19 @@ impl VaultSession {
                 reason: format!("file not found: {file_id}"),
             })?;
         if let Some(prev) = rec.media.as_ref().and_then(|m| m.preview.as_ref()) {
-            return Ok(self.vault.read_asset_bytes(prev)?.to_vec());
+            let mut bytes = self.vault.read_asset_bytes(prev)?;
+            return Ok(std::mem::take(&mut *bytes));
         }
-        Ok(self.vault.read_file_bytes_for_record(&rec)?.to_vec())
+        if rec.plain_size > MAX_DISPLAY_FALLBACK_BYTES {
+            return Err(MobileError::InvalidArgument {
+                reason: format!(
+                    "file too large for full in-memory display ({} bytes); use stream reader",
+                    rec.plain_size
+                ),
+            });
+        }
+        let mut bytes = self.vault.read_file_bytes_for_record(&rec)?;
+        Ok(std::mem::take(&mut *bytes))
     }
 
     /// Read an arbitrary decrypted byte range in O(1) seek time without writing plaintext to disk.
@@ -180,10 +192,11 @@ impl VaultSession {
         offset: u64,
         length: u32,
     ) -> Result<Vec<u8>, MobileError> {
+        const MAX_RANGE_READ_BYTES: usize = 8 * 1024 * 1024;
         let uuid = parse_uuid(&file_id)?;
         let mut stream = self.vault.open_stream(uuid)?;
         stream.seek(SeekFrom::Start(offset))?;
-        let mut buf = vec![0u8; length as usize];
+        let mut buf = vec![0u8; (length as usize).min(MAX_RANGE_READ_BYTES)];
         let mut filled = 0usize;
         while filled < buf.len() {
             let n = stream.read(&mut buf[filled..])?;
@@ -371,7 +384,7 @@ impl VaultSession {
     pub fn hydrate_file(&self, file_id: String) -> Result<u64, MobileError> {
         let uuid = parse_uuid(&file_id)?;
         let vault = Arc::clone(&self.vault);
-        self.runtime.block_on(hydrate_file_from_remote(vault, uuid))
+        shared_runtime()?.block_on(hydrate_file_from_remote(vault, uuid))
     }
 
     pub fn send_to_lan_drop(&self, file_id: String, drop_url: String) -> Result<(), MobileError> {
@@ -410,7 +423,12 @@ impl VaultSession {
 
     pub fn sync_now(&self) -> Result<SyncResult, MobileError> {
         let vault = Arc::clone(&self.vault);
-        self.runtime.block_on(run_sync(vault))
+        let cancel = Arc::clone(&self.sync_cancel);
+        shared_runtime()?.block_on(run_sync(vault, Some(cancel)))
+    }
+
+    pub fn cancel_sync(&self) {
+        self.sync_cancel.store(true, Ordering::SeqCst);
     }
 
     pub fn discover_p2p_peers(&self, timeout_secs: u32) -> Result<Vec<P2pPeerInfo>, MobileError> {
@@ -419,7 +437,7 @@ impl VaultSession {
 
     pub fn sync_with_p2p_peer(&self, peer_addr: String) -> Result<SyncResult, MobileError> {
         let vault = Arc::clone(&self.vault);
-        self.runtime.block_on(sync_p2p(vault, peer_addr))
+        shared_runtime()?.block_on(sync_p2p(vault, peer_addr))
     }
 }
 

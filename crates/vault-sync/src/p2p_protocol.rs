@@ -1,11 +1,14 @@
 //! Length-prefixed `postcard` wire frames for QUIC P2P synchronization.
 
+use std::time::Duration;
+
 use quinn::{ReadExactError, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 
 use crate::error::SyncError;
 
 const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
+const P2P_CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum P2pFrame {
@@ -105,4 +108,42 @@ pub async fn read_frame_opt(recv: &mut RecvStream) -> Result<Option<P2pFrame>, S
         .map_err(|e| SyncError::Config(format!("QUIC read failed: {e}")))?;
     let frame = postcard::from_bytes(&buf).map_err(|e| SyncError::Serialization(e.to_string()))?;
     Ok(Some(frame))
+}
+
+pub(crate) async fn write_control_frame(
+    send: &mut SendStream,
+    frame: &P2pFrame,
+) -> Result<(), SyncError> {
+    tokio::time::timeout(P2P_CONTROL_TIMEOUT, write_frame(send, frame))
+        .await
+        .map_err(|_| SyncError::Config("P2P control frame write timed out".into()))?
+}
+
+pub(crate) async fn read_control_frame(recv: &mut RecvStream) -> Result<P2pFrame, SyncError> {
+    tokio::time::timeout(P2P_CONTROL_TIMEOUT, read_frame(recv))
+        .await
+        .map_err(|_| SyncError::Config("P2P control frame read timed out".into()))?
+}
+
+pub(crate) async fn read_snapshot_frame(recv: &mut RecvStream) -> Result<Vec<u8>, SyncError> {
+    match read_control_frame(recv).await? {
+        P2pFrame::CrdtSnapshot { encrypted_blob } => Ok(encrypted_blob),
+        _ => Err(SyncError::Config("expected CrdtSnapshot frame".into())),
+    }
+}
+
+pub(crate) async fn read_want_frame(recv: &mut RecvStream) -> Result<Vec<[u8; 32]>, SyncError> {
+    match read_control_frame(recv).await? {
+        P2pFrame::WantChunks { chunk_ids } => Ok(chunk_ids),
+        _ => Err(SyncError::Config("expected WantChunks frame".into())),
+    }
+}
+
+pub(crate) async fn read_done_frame(recv: &mut RecvStream) -> Result<u32, SyncError> {
+    match read_control_frame(recv).await? {
+        P2pFrame::Done { streams_sent } => Ok(streams_sent),
+        _ => Err(SyncError::Config(
+            "expected Done frame on control stream".into(),
+        )),
+    }
 }

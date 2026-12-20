@@ -20,6 +20,7 @@ pub mod scrub;
 pub mod security_api;
 pub mod storage_analysis;
 pub mod stream_io;
+mod sync_projection;
 pub mod sync_support;
 pub mod tables;
 pub mod trash;

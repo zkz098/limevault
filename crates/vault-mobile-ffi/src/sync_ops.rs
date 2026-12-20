@@ -1,8 +1,12 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
+use tokio::runtime::Runtime;
 use uuid::Uuid;
 use vault_store::Vault;
 use vault_sync::{
@@ -173,12 +177,33 @@ pub fn save_remote(vault: &Vault, cfg: RemoteSyncConfig) -> Result<(), MobileErr
     Ok(())
 }
 
-pub async fn run_sync(vault: Arc<Vault>) -> Result<SyncResult, MobileError> {
+pub(crate) fn shared_runtime() -> Result<&'static Runtime, MobileError> {
+    static SHARED_RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    if let Some(rt) = SHARED_RUNTIME.get() {
+        return Ok(rt);
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| MobileError::Internal {
+            reason: format!("failed to create tokio runtime: {e}"),
+        })?;
+    Ok(SHARED_RUNTIME.get_or_init(|| rt))
+}
+
+pub async fn run_sync(
+    vault: Arc<Vault>,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<SyncResult, MobileError> {
     let remote = load_remote_config(&vault)?.ok_or_else(|| MobileError::InvalidArgument {
         reason: "remote sync is not configured".into(),
     })?;
+    if let Some(ref flag) = cancel {
+        flag.store(false, Ordering::SeqCst);
+    }
     let engine = SyncEngine::from_config(vault, &remote)?;
-    let report = engine.sync().await?;
+    let report = engine.sync_with_progress(cancel, |_| {}).await?;
     Ok(to_sync_result(report))
 }
 
@@ -272,65 +297,86 @@ pub fn push_file_to_lan_drop(
     drop_url: &str,
 ) -> Result<(), MobileError> {
     use std::io::{Read, Write};
-    use std::net::TcpStream;
+    use std::net::{TcpStream, ToSocketAddrs};
 
-    use chacha20poly1305::{
-        KeyInit, XChaCha20Poly1305, XNonce,
-        aead::{Aead, Payload},
-    };
+    use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::AeadInPlace};
     use vault_crypto::random_nonce_24;
+    use zeroize::Zeroizing;
+
+    const MAX_LAN_DROP_BYTES: u64 = 128 * 1024 * 1024;
+    const MAX_HTTP_RESP_BYTES: u64 = 16 * 1024;
 
     let (host_port, sid_hex, key_b64) = parse_lan_drop_url(drop_url)?;
     let sid = decode_hex_16(&sid_hex)?;
-    let key = decode_b64url_32(&key_b64)?;
+    let key = Zeroizing::new(decode_b64url_32(&key_b64)?);
 
     let rec = vault
         .get_file(file_id)?
         .ok_or_else(|| MobileError::NotFound {
             reason: format!("file not found: {file_id}"),
         })?;
-    let payload = vault.read_file_bytes(file_id)?;
-
+    if rec.plain_size > MAX_LAN_DROP_BYTES {
+        return Err(MobileError::InvalidArgument {
+            reason: format!(
+                "file exceeds LAN Drop 128 MiB limit ({} bytes)",
+                rec.plain_size
+            ),
+        });
+    }
     let name_bytes = rec.name.as_bytes();
     let mime_bytes = rec.mime_type.as_bytes();
-    let mut plain = Vec::with_capacity(4 + name_bytes.len() + mime_bytes.len() + payload.len());
-    plain.extend_from_slice(&(name_bytes.len() as u16).to_be_bytes());
-    plain.extend_from_slice(name_bytes);
-    plain.extend_from_slice(&(mime_bytes.len() as u16).to_be_bytes());
-    plain.extend_from_slice(mime_bytes);
-    plain.extend_from_slice(&payload);
+    if name_bytes.len() > u16::MAX as usize || mime_bytes.len() > u16::MAX as usize {
+        return Err(MobileError::InvalidArgument {
+            reason: "file metadata too large for LAN Drop envelope".into(),
+        });
+    }
+
+    let payload = vault.read_file_bytes(file_id)?;
+    let mut ct_buf = Zeroizing::new(Vec::with_capacity(
+        4 + name_bytes.len() + mime_bytes.len() + payload.len() + 16,
+    ));
+    ct_buf.extend_from_slice(&(name_bytes.len() as u16).to_be_bytes());
+    ct_buf.extend_from_slice(name_bytes);
+    ct_buf.extend_from_slice(&(mime_bytes.len() as u16).to_be_bytes());
+    ct_buf.extend_from_slice(mime_bytes);
+    ct_buf.extend_from_slice(&payload);
+    drop(payload);
 
     let mut aad = Vec::from(b"PVLT-LANDROP-V1".as_slice());
     aad.extend_from_slice(&sid);
     let nonce = random_nonce_24();
-    let cipher = XChaCha20Poly1305::new((&key).into());
-    let ct = cipher
-        .encrypt(
-            XNonce::from_slice(&nonce),
-            Payload {
-                msg: &plain,
-                aad: &aad,
-            },
-        )
+    let cipher = XChaCha20Poly1305::new((&*key).into());
+    cipher
+        .encrypt_in_place(XNonce::from_slice(&nonce), &aad, &mut *ct_buf)
         .map_err(|_| MobileError::Internal {
             reason: "LAN Drop encryption failed".into(),
         })?;
 
-    let mut envelope = Vec::with_capacity(24 + ct.len());
-    envelope.extend_from_slice(&nonce);
-    envelope.extend_from_slice(&ct);
-
-    let mut stream = TcpStream::connect(&host_port).map_err(|e| MobileError::Internal {
-        reason: format!("cannot connect to {host_port}: {e}"),
+    let addr = host_port
+        .to_socket_addrs()
+        .map_err(|e| MobileError::Internal {
+            reason: format!("cannot resolve {host_port}: {e}"),
+        })?
+        .next()
+        .ok_or_else(|| MobileError::Internal {
+            reason: format!("no socket address found for {host_port}"),
+        })?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|e| {
+        MobileError::Internal {
+            reason: format!("cannot connect to {host_port}: {e}"),
+        }
     })?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
     let head = format!(
         "POST /api/upload?s={sid_hex} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        envelope.len()
+        24 + ct_buf.len()
     );
     stream.write_all(head.as_bytes())?;
-    stream.write_all(&envelope)?;
+    stream.write_all(&nonce)?;
+    stream.write_all(&ct_buf)?;
     let mut resp = String::new();
-    let _ = stream.read_to_string(&mut resp);
+    let _ = stream.take(MAX_HTTP_RESP_BYTES).read_to_string(&mut resp);
     if !resp.starts_with("HTTP/1.1 200") {
         return Err(MobileError::Internal {
             reason: format!(

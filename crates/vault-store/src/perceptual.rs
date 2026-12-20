@@ -85,12 +85,17 @@ pub fn cluster_similar_hashes(
     }
 
     let mut parent: Vec<usize> = (0..n).collect();
-    for i in 0..n {
-        for j in (i + 1)..n {
-            if items[i].1.is_similar_to(items[j].1, max_dhash, max_phash) {
-                union(&mut parent, i, j);
+    let mut rank: Vec<u8> = vec![0; n];
+    if n <= 64 || max_dhash > 15 || max_phash > 15 {
+        for i in 0..n {
+            for j in (i + 1)..n {
+                if items[i].1.is_similar_to(items[j].1, max_dhash, max_phash) {
+                    union(&mut parent, &mut rank, i, j);
+                }
             }
         }
+    } else {
+        cluster_via_mih(items, max_dhash, max_phash, &mut parent, &mut rank);
     }
 
     let mut buckets: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -136,6 +141,119 @@ pub fn cluster_similar_hashes(
     groups
 }
 
+fn cluster_via_mih(
+    items: &[(Uuid, PerceptualHash, u64)],
+    max_dhash: u32,
+    max_phash: u32,
+    parent: &mut [usize],
+    rank: &mut [u8],
+) {
+    let d_bands = band_specs_for_threshold(max_dhash);
+    bucket_and_union(
+        items,
+        d_bands,
+        |h| h.dhash,
+        max_dhash,
+        max_phash,
+        parent,
+        rank,
+    );
+    let p_bands = band_specs_for_threshold(max_phash);
+    bucket_and_union(
+        items,
+        p_bands,
+        |h| h.phash,
+        max_dhash,
+        max_phash,
+        parent,
+        rank,
+    );
+}
+
+fn band_specs_for_threshold(threshold: u32) -> &'static [(u8, u8)] {
+    const BANDS_4X16: [(u8, u8); 4] = [(0, 16), (16, 16), (32, 16), (48, 16)];
+    const BANDS_8X8: [(u8, u8); 8] = [
+        (0, 8),
+        (8, 8),
+        (16, 8),
+        (24, 8),
+        (32, 8),
+        (40, 8),
+        (48, 8),
+        (56, 8),
+    ];
+    const BANDS_9: [(u8, u8); 9] = [
+        (0, 7),
+        (7, 7),
+        (14, 7),
+        (21, 7),
+        (28, 7),
+        (35, 7),
+        (42, 7),
+        (49, 7),
+        (56, 8),
+    ];
+    const BANDS_16X4: [(u8, u8); 16] = [
+        (0, 4),
+        (4, 4),
+        (8, 4),
+        (12, 4),
+        (16, 4),
+        (20, 4),
+        (24, 4),
+        (28, 4),
+        (32, 4),
+        (36, 4),
+        (40, 4),
+        (44, 4),
+        (48, 4),
+        (52, 4),
+        (56, 4),
+        (60, 4),
+    ];
+    if threshold <= 3 {
+        &BANDS_4X16
+    } else if threshold <= 7 {
+        &BANDS_8X8
+    } else if threshold <= 8 {
+        &BANDS_9
+    } else {
+        &BANDS_16X4
+    }
+}
+
+fn bucket_and_union(
+    items: &[(Uuid, PerceptualHash, u64)],
+    bands: &[(u8, u8)],
+    extract: impl Fn(PerceptualHash) -> u64,
+    max_dhash: u32,
+    max_phash: u32,
+    parent: &mut [usize],
+    rank: &mut [u8],
+) {
+    let mut table: HashMap<(u8, u16), Vec<usize>> = HashMap::with_capacity(items.len());
+    for (band_idx, &(shift, width)) in bands.iter().enumerate() {
+        table.clear();
+        let mask = (1u64 << width) - 1;
+        for (i, item) in items.iter().enumerate() {
+            let val = ((extract(item.1) >> shift) & mask) as u16;
+            table.entry((band_idx as u8, val)).or_default().push(i);
+        }
+        for bucket in table.values() {
+            for a in 0..bucket.len() {
+                let i = bucket[a];
+                for &j in &bucket[(a + 1)..] {
+                    if find(parent, i) != find(parent, j)
+                        && items[i].1.is_similar_to(items[j].1, max_dhash, max_phash)
+                    {
+                        union(parent, rank, i, j);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn find(parent: &mut [usize], mut x: usize) -> usize {
     while parent[x] != x {
         parent[x] = parent[parent[x]];
@@ -144,11 +262,19 @@ fn find(parent: &mut [usize], mut x: usize) -> usize {
     x
 }
 
-fn union(parent: &mut [usize], a: usize, b: usize) {
+fn union(parent: &mut [usize], rank: &mut [u8], a: usize, b: usize) {
     let ra = find(parent, a);
     let rb = find(parent, b);
-    if ra != rb {
+    if ra == rb {
+        return;
+    }
+    if rank[ra] < rank[rb] {
+        parent[ra] = rb;
+    } else if rank[ra] > rank[rb] {
         parent[rb] = ra;
+    } else {
+        parent[rb] = ra;
+        rank[ra] = rank[ra].saturating_add(1);
     }
 }
 
@@ -275,5 +401,41 @@ mod tests {
         // Deleting f_hi cascades cleanup of its perceptual hash entry
         assert!(vault.delete_file(f_hi.uuid()).unwrap());
         assert!(vault.get_perceptual_hash(f_hi.uuid()).unwrap().is_none());
+    }
+
+    #[test]
+    fn mih_clustering_matches_pair_connectivity_above_small_threshold() {
+        let mut inputs = Vec::new();
+        // Build 80 entries (> 64 threshold so cluster_via_mih executes):
+        // 10 clusters of 4 near-identical pairs + 40 distinct outliers.
+        for g in 0..10u64 {
+            let base = PerceptualHash {
+                dhash: 0x0101_0101_0101_0101u64.wrapping_mul(g + 1) ^ (g << 40),
+                phash: 0x0202_0202_0202_0202u64.wrapping_mul(g + 1) ^ (g << 48),
+            };
+            for k in 0..4u64 {
+                let mut h = base;
+                if k > 0 {
+                    h.dhash ^= 1u64 << (k * 3);
+                    h.phash ^= 1u64 << (k * 5);
+                }
+                let id = Uuid::from_u128(u128::from(g * 10 + k + 1));
+                inputs.push((id, h, 1000 - k * 100));
+            }
+        }
+        for i in 0..40u64 {
+            let h = PerceptualHash {
+                dhash: 0xa5a5_0000_0000_0000u64 ^ i.wrapping_mul(0x9e37_79b9_7f4a_7c15),
+                phash: 0x5a5a_0000_0000_0000u64 ^ i.wrapping_mul(0xbf58_476d_1ce4_e5b9),
+            };
+            let id = Uuid::from_u128(u128::from(10_000 + i));
+            inputs.push((id, h, 500));
+        }
+
+        let groups = cluster_similar_hashes(&inputs, 4, 4);
+        assert_eq!(groups.len(), 10);
+        for g in &groups {
+            assert_eq!(g.file_ids.len(), 4);
+        }
     }
 }

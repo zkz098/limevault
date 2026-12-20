@@ -149,6 +149,8 @@ fn start_server_flow(
     let Some(vault) = vault_slot.lock().ok().and_then(|g| g.clone()) else {
         return;
     };
+    let expected_vault_id = vault.vault_id();
+    let vs_check = Arc::clone(&vault_slot);
     if let Ok(mut guard) = last_activity.lock() {
         *guard = Instant::now();
     }
@@ -184,7 +186,22 @@ fn start_server_flow(
         });
 
         let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
+            let same_vault_unlocked = vs_check.lock().ok().is_some_and(|g| {
+                g.as_ref()
+                    .is_some_and(|v| v.vault_id() == expected_vault_id)
+            });
+            if !same_vault_unlocked {
+                if let Ok((mut handle, _)) = result {
+                    handle.stop();
+                }
+                return;
+            }
+            let Some(ui) = ui_weak.upgrade() else {
+                if let Ok((mut handle, _)) = result {
+                    handle.stop();
+                }
+                return;
+            };
             let st = ui.global::<LanDropState>();
             match result {
                 Ok((handle, qr_buf)) => {

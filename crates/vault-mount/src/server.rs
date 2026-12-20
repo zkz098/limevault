@@ -1,11 +1,10 @@
 //! Loopback HTTP/1.1 WebDAV server exposing an unlocked `Vault` as a virtual drive.
 
-use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -15,16 +14,22 @@ use vault_store::{AuditEvent, Vault, guess_mime};
 
 use crate::{
     config::{MountConfig, MountError},
+    http_io::{
+        BodyEncoding, ChunkedReader, ExactBodyReader, HttpRequestHead, MAX_PUT_BYTES,
+        ReadHeadOutcome, b64_encode, body_encoding, constant_time_eq, drain_control_body,
+        expect_100_continue, parse_range, read_request_head, send_empty, send_simple,
+        send_simple_close,
+    },
     vfs::{
-        ALBUMS_ROOT, VfsNode, list_children, normalize_dav_path, resolve_node,
+        ALBUMS_ROOT, VfsNode, normalize_dav_path, propfind_nodes, resolve_node,
         sanitize_album_folder,
     },
     webdav_xml::{build_lock_response, build_multistatus, format_http_date},
 };
 
-const MAX_REQ_LINE: usize = 8 * 1024;
-const MAX_HEADERS: usize = 64;
-const MAX_PUT_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB safety cap per PUT
+const MAX_CONNECTIONS: usize = 32;
+const IO_READ_TIMEOUT: Duration = Duration::from_secs(15);
+const IO_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Running loopback WebDAV virtual encrypted drive handle.
 pub struct MountHandle {
@@ -113,7 +118,6 @@ impl VaultMountServer {
             ));
         }
         let listener = TcpListener::bind(("127.0.0.1", config.port))?;
-        listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
@@ -150,6 +154,14 @@ impl VaultMountServer {
     }
 }
 
+struct ConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn accept_loop(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
@@ -157,27 +169,34 @@ fn accept_loop(
     expected_auth: String,
     read_only: bool,
 ) {
+    let active = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::Acquire) {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                let v = Arc::clone(&vault);
-                let auth = expected_auth.clone();
-                let st = Arc::clone(&stop);
-                thread::spawn(move || handle_connection(stream, v, &auth, read_only, &st));
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(25));
-            }
-            Err(_) => break,
+        let Ok((mut stream, _)) = listener.accept() else {
+            break;
+        };
+        if stop.load(Ordering::Acquire) {
+            break;
         }
+        let prev = active.fetch_add(1, Ordering::AcqRel);
+        if prev >= MAX_CONNECTIONS {
+            active.fetch_sub(1, Ordering::AcqRel);
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            let _ = send_simple_close(
+                &mut stream,
+                "503 Service Unavailable",
+                b"Too many active WebDAV connections",
+            );
+            continue;
+        }
+        let guard = ConnGuard(Arc::clone(&active));
+        let v = Arc::clone(&vault);
+        let auth = expected_auth.clone();
+        let st = Arc::clone(&stop);
+        thread::spawn(move || {
+            let _guard = guard;
+            handle_connection(stream, v, &auth, read_only, &st);
+        });
     }
-}
-
-struct HttpRequest {
-    method: String,
-    target: String,
-    headers: BTreeMap<String, String>,
-    body: Vec<u8>,
 }
 
 fn handle_connection(
@@ -187,85 +206,45 @@ fn handle_connection(
     read_only: bool,
     stop: &AtomicBool,
 ) {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_read_timeout(Some(IO_READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_WRITE_TIMEOUT));
     let Ok(reader_stream) = stream.try_clone() else {
         return;
     };
     let mut reader = BufReader::new(reader_stream);
 
     while !stop.load(Ordering::Acquire) {
-        let req = match read_request(&mut reader) {
-            Ok(Some(req)) => req,
-            Ok(None) | Err(_) => break,
+        let req = match read_request_head(&mut reader) {
+            Ok(ReadHeadOutcome::Head(req)) => req,
+            Ok(ReadHeadOutcome::Error { status, message }) => {
+                let _ = send_simple_close(&mut stream, status, message.as_bytes());
+                break;
+            }
+            Ok(ReadHeadOutcome::Eof) | Err(_) => break,
         };
         let keep_alive = !req
             .headers
             .get("connection")
             .is_some_and(|v| v.eq_ignore_ascii_case("close"));
-        let ok = dispatch_request(&mut stream, &vault, &req, expected_auth, read_only);
-        if !ok || !keep_alive {
+        let keep_open = dispatch_request(
+            &mut stream,
+            &mut reader,
+            &vault,
+            &req,
+            expected_auth,
+            read_only,
+        );
+        if !keep_open || !keep_alive {
             break;
         }
     }
-}
-
-fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<HttpRequest>> {
-    let mut line = String::new();
-    let n = reader.read_line(&mut line)?;
-    if n == 0 {
-        return Ok(None);
-    }
-    if line.len() > MAX_REQ_LINE {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "line too long"));
-    }
-    let mut parts = line.trim_end_matches(['\r', '\n']).split_whitespace();
-    let method = parts.next().unwrap_or("").to_uppercase();
-    let target = parts.next().unwrap_or("/").to_string();
-    if method.is_empty() {
-        return Ok(None);
-    }
-
-    let mut headers = BTreeMap::new();
-    for _ in 0..MAX_HEADERS {
-        let mut h = String::new();
-        reader.read_line(&mut h)?;
-        let trimmed = h.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        }
-    }
-
-    let content_len = headers
-        .get("content-length")
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0);
-    if content_len > MAX_PUT_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "payload too large",
-        ));
-    }
-    let mut body = vec![0u8; content_len as usize];
-    if content_len > 0 {
-        reader.read_exact(&mut body)?;
-    }
-
-    Ok(Some(HttpRequest {
-        method,
-        target,
-        headers,
-        body,
-    }))
 }
 
 fn dispatch_request(
     stream: &mut TcpStream,
+    reader: &mut BufReader<TcpStream>,
     vault: &Vault,
-    req: &HttpRequest,
+    req: &HttpRequestHead,
     expected_auth: &str,
     read_only: bool,
 ) -> bool {
@@ -275,12 +254,29 @@ fn dispatch_request(
         .map(String::as_str)
         .unwrap_or("");
     if !constant_time_eq(provided.as_bytes(), expected_auth.as_bytes()) {
-        return send_unauthorized(stream).is_ok();
+        let _ = send_unauthorized(stream);
+        return false;
     }
 
     let path = match normalize_dav_path(&req.target) {
         Ok(p) => p,
-        Err(_) => return send_simple(stream, "400 Bad Request", b"Bad Request").is_ok(),
+        Err(_) => {
+            let _ = send_simple_close(stream, "400 Bad Request", b"Bad Request");
+            return false;
+        }
+    };
+
+    if req.method == "PUT" {
+        return handle_put(stream, reader, vault, &path, req, read_only);
+    }
+
+    let Ok(enc) = body_encoding(&req.headers) else {
+        let _ = send_simple_close(stream, "400 Bad Request", b"Invalid body framing");
+        return false;
+    };
+    let can_keep_alive = match drain_control_body(reader, enc) {
+        Ok(ok) => ok,
+        Err(_) => return false,
     };
 
     let res = match req.method.as_str() {
@@ -288,7 +284,6 @@ fn dispatch_request(
         "PROPFIND" => handle_propfind(stream, vault, &path, req),
         "GET" => handle_get_head(stream, vault, &path, req, false),
         "HEAD" => handle_get_head(stream, vault, &path, req, true),
-        "PUT" => handle_put(stream, vault, &path, &req.body, read_only),
         "DELETE" => handle_delete(stream, vault, &path, read_only),
         "MKCOL" => handle_mkcol(stream, vault, &path, read_only),
         "MOVE" => handle_move(stream, vault, &path, req, read_only),
@@ -296,7 +291,7 @@ fn dispatch_request(
         "UNLOCK" => send_empty(stream, "204 No Content"),
         _ => send_simple(stream, "405 Method Not Allowed", b"Method Not Allowed"),
     };
-    res.is_ok()
+    res.is_ok() && can_keep_alive
 }
 
 fn send_unauthorized(stream: &mut TcpStream) -> io::Result<()> {
@@ -320,19 +315,20 @@ fn handle_propfind(
     stream: &mut TcpStream,
     vault: &Vault,
     path: &str,
-    req: &HttpRequest,
+    req: &HttpRequestHead,
 ) -> io::Result<()> {
-    let Ok(Some(node)) = resolve_node(vault, path) else {
-        return send_simple(stream, "404 Not Found", b"Not Found");
-    };
     let depth = req.headers.get("depth").map(String::as_str).unwrap_or("1");
-    let mut nodes = vec![node.clone()];
-    if node.is_dir()
-        && depth != "0"
-        && let Ok(children) = list_children(vault, path)
-    {
-        nodes.extend(children);
-    }
+    let nodes = match propfind_nodes(vault, path, depth) {
+        Ok(Some(nodes)) => nodes,
+        Ok(None) => return send_simple(stream, "404 Not Found", b"Not Found"),
+        Err(e) => {
+            return send_simple(
+                stream,
+                "500 Internal Server Error",
+                e.to_string().as_bytes(),
+            );
+        }
+    };
     let xml = build_multistatus(&nodes);
     let resp = format!(
         "HTTP/1.1 207 Multi-Status\r\nContent-Type: application/xml; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
@@ -346,7 +342,7 @@ fn handle_get_head(
     stream: &mut TcpStream,
     vault: &Vault,
     path: &str,
-    req: &HttpRequest,
+    req: &HttpRequestHead,
     head_only: bool,
 ) -> io::Result<()> {
     let Ok(Some(VfsNode::File { record, .. })) = resolve_node(vault, path) else {
@@ -393,7 +389,10 @@ fn handle_get_head(
         let to_read = (remaining as usize).min(buf.len());
         let n = dec.read(&mut buf[..to_read])?;
         if n == 0 {
-            break;
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "decrypted stream ended before Content-Length",
+            ));
         }
         stream.write_all(&buf[..n])?;
         remaining -= n as u64;
@@ -403,32 +402,80 @@ fn handle_get_head(
 
 fn handle_put(
     stream: &mut TcpStream,
+    reader: &mut BufReader<TcpStream>,
     vault: &Vault,
     path: &str,
-    body: &[u8],
+    req: &HttpRequestHead,
     read_only: bool,
-) -> io::Result<()> {
+) -> bool {
     if read_only
         || path == "/"
-        || path.starts_with(&format!("{ALBUMS_ROOT}/"))
         || path == ALBUMS_ROOT
+        || path.starts_with(&format!("{ALBUMS_ROOT}/"))
     {
-        return send_simple(stream, "403 Forbidden", b"Read-only or protected path");
+        let _ = send_simple_close(stream, "403 Forbidden", b"Read-only or protected path");
+        return false;
     }
+    let enc = match body_encoding(&req.headers) {
+        Ok(enc) => enc,
+        Err(msg) => {
+            let _ = send_simple_close(stream, "400 Bad Request", msg.as_bytes());
+            return false;
+        }
+    };
+    if let BodyEncoding::ContentLength(len) = enc
+        && len > MAX_PUT_BYTES
+    {
+        let _ = send_simple_close(
+            stream,
+            "413 Payload Too Large",
+            b"Payload exceeds 2 GiB cap",
+        );
+        return false;
+    }
+    if expect_100_continue(&req.headers)
+        && stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
+    {
+        return false;
+    }
+
     let existing = resolve_node(vault, path).ok().flatten();
     let mime = guess_mime(std::path::Path::new(path)).to_string();
-    if let Err(e) = vault.import_reader(path, mime, body) {
-        return send_simple(
+    let import_res = match enc {
+        BodyEncoding::Empty => vault.import_reader(path, mime, io::empty()),
+        BodyEncoding::ContentLength(len) => {
+            let body = ExactBodyReader::new(reader, len);
+            vault.import_reader(path, mime, body)
+        }
+        BodyEncoding::Chunked => {
+            let body = ChunkedReader::new(reader, MAX_PUT_BYTES);
+            vault.import_reader(path, mime, body)
+        }
+    };
+    if let Err(e) = import_res {
+        let _ = send_simple_close(
             stream,
             "500 Internal Server Error",
             e.to_string().as_bytes(),
         );
+        return false;
     }
-    if let Some(VfsNode::File { record, .. }) = existing {
-        let _ = vault.delete_file(record.uuid());
-        return send_empty(stream, "204 No Content");
+    if let Some(VfsNode::File { ref record, .. }) = existing
+        && let Err(e) = vault.delete_file(record.uuid())
+    {
+        let _ = send_simple(
+            stream,
+            "500 Internal Server Error",
+            e.to_string().as_bytes(),
+        );
+        return false;
     }
-    send_empty(stream, "201 Created")
+    let status = if existing.is_some() {
+        "204 No Content"
+    } else {
+        "201 Created"
+    };
+    send_empty(stream, status).is_ok()
 }
 
 fn handle_delete(
@@ -443,7 +490,13 @@ fn handle_delete(
     let Ok(Some(VfsNode::File { record, .. })) = resolve_node(vault, path) else {
         return send_simple(stream, "404 Not Found", b"Not Found");
     };
-    let _ = vault.trash_file(record.uuid());
+    if let Err(e) = vault.trash_file(record.uuid()) {
+        return send_simple(
+            stream,
+            "500 Internal Server Error",
+            e.to_string().as_bytes(),
+        );
+    }
     send_empty(stream, "204 No Content")
 }
 
@@ -456,11 +509,26 @@ fn handle_mkcol(
     if read_only {
         return send_simple(stream, "403 Forbidden", b"Read-only mount");
     }
-    if let Some(name) = path.strip_prefix(&format!("{ALBUMS_ROOT}/"))
-        && !name.is_empty()
-        && !name.contains('/')
-    {
-        let _ = vault.create_album(sanitize_album_folder(name), "");
+    let Some(name) = path.strip_prefix(&format!("{ALBUMS_ROOT}/")) else {
+        return send_simple(
+            stream,
+            "405 Method Not Allowed",
+            b"Collections only supported under /_Albums",
+        );
+    };
+    if name.is_empty() || name.contains('/') {
+        return send_simple(
+            stream,
+            "405 Method Not Allowed",
+            b"Invalid album collection path",
+        );
+    }
+    if let Err(e) = vault.create_album(sanitize_album_folder(name), "") {
+        return send_simple(
+            stream,
+            "500 Internal Server Error",
+            e.to_string().as_bytes(),
+        );
     }
     send_empty(stream, "201 Created")
 }
@@ -469,7 +537,7 @@ fn handle_move(
     stream: &mut TcpStream,
     vault: &Vault,
     path: &str,
-    req: &HttpRequest,
+    req: &HttpRequestHead,
     read_only: bool,
 ) -> io::Result<()> {
     if read_only || path == "/" || path.starts_with(ALBUMS_ROOT) {
@@ -485,7 +553,13 @@ fn handle_move(
         return send_simple(stream, "400 Bad Request", b"Invalid Destination");
     };
     let new_name = dest.rsplit('/').next().unwrap_or(&record.name);
-    let _ = vault.rename_file(record.uuid(), new_name);
+    if let Err(e) = vault.rename_file(record.uuid(), new_name) {
+        return send_simple(
+            stream,
+            "500 Internal Server Error",
+            e.to_string().as_bytes(),
+        );
+    }
     send_empty(stream, "201 Created")
 }
 
@@ -498,80 +572,4 @@ fn handle_lock(stream: &mut TcpStream) -> io::Result<()> {
         xml
     );
     stream.write_all(resp.as_bytes())
-}
-
-fn send_empty(stream: &mut TcpStream, status: &str) -> io::Result<()> {
-    let resp = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
-    stream.write_all(resp.as_bytes())
-}
-
-fn send_simple(stream: &mut TcpStream, status: &str, body: &[u8]) -> io::Result<()> {
-    let hdr = format!(
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(hdr.as_bytes())?;
-    stream.write_all(body)
-}
-
-fn parse_range(header: &str, total: u64) -> Option<Option<(u64, u64)>> {
-    let spec = header.strip_prefix("bytes=")?;
-    if total == 0 {
-        return Some(None);
-    }
-    let (s_str, e_str) = spec.split_once('-')?;
-    if s_str.is_empty() {
-        let suffix = e_str.parse::<u64>().ok()?;
-        if suffix == 0 {
-            return Some(None);
-        }
-        let start = total.saturating_sub(suffix);
-        return Some(Some((start, total - 1)));
-    }
-    let start = s_str.parse::<u64>().ok()?;
-    let end = if e_str.is_empty() {
-        total - 1
-    } else {
-        e_str.parse::<u64>().ok()?.min(total - 1)
-    };
-    if start > end || start >= total {
-        Some(None)
-    } else {
-        Some(Some((start, end)))
-    }
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
-fn b64_encode(input: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as usize;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as usize;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as usize;
-        let t = (b0 << 16) | (b1 << 8) | b2;
-        out.push(A[(t >> 18) & 0x3f] as char);
-        out.push(A[(t >> 12) & 0x3f] as char);
-        out.push(if chunk.len() > 1 {
-            A[(t >> 6) & 0x3f] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            A[t & 0x3f] as char
-        } else {
-            '='
-        });
-    }
-    out
 }

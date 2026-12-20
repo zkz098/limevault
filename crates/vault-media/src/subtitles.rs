@@ -197,8 +197,15 @@ fn strip_subtitle_markup(line: &str) -> String {
 }
 
 /// Find the active subtitle text at playback position `pos_ms`.
+///
+/// Assumes `cues` is sorted ascending by `start_ms` (as returned by `parse_srt`),
+/// using binary search with a small backward window for slightly overlapping cues.
 pub fn find_active_cue(cues: &[SubtitleCue], pos_ms: u64) -> Option<&str> {
-    cues.iter()
+    let idx = cues.partition_point(|c| c.start_ms <= pos_ms);
+    cues[..idx]
+        .iter()
+        .rev()
+        .take(8)
         .find(|c| pos_ms >= c.start_ms && pos_ms <= c.end_ms)
         .map(|c| c.text.as_str())
 }

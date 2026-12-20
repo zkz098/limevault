@@ -1,8 +1,7 @@
 //! Virtual filesystem projection mapping WebDAV paths onto an unlocked `Vault`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use uuid::Uuid;
 use vault_store::{AlbumRecord, FileRecord, Vault};
 
 use crate::config::MountError;
@@ -92,6 +91,147 @@ fn hex_nibble(b: u8) -> Result<u8, MountError> {
     }
 }
 
+/// Resolve a path and (for directories with `depth != "0"`) its direct children in one pass.
+pub fn propfind_nodes(
+    vault: &Vault,
+    path: &str,
+    depth: &str,
+) -> Result<Option<Vec<VfsNode>>, MountError> {
+    if path == ALBUMS_ROOT || path.starts_with(&format!("{ALBUMS_ROOT}/")) {
+        return propfind_album(vault, path, depth);
+    }
+    propfind_regular(vault, path, depth)
+}
+
+fn propfind_album(
+    vault: &Vault,
+    path: &str,
+    depth: &str,
+) -> Result<Option<Vec<VfsNode>>, MountError> {
+    let Some(node) = resolve_album_node(vault, path)? else {
+        return Ok(None);
+    };
+    let mut nodes = vec![node.clone()];
+    if node.is_dir() && depth != "0" {
+        nodes.extend(list_album_children(vault, path)?);
+    }
+    Ok(Some(nodes))
+}
+
+fn propfind_regular(
+    vault: &Vault,
+    path: &str,
+    depth: &str,
+) -> Result<Option<Vec<VfsNode>>, MountError> {
+    let include_children = depth != "0";
+    if path == "/" {
+        let root = VfsNode::Directory {
+            href_path: "/".into(),
+            display_name: "PrivateVault".into(),
+            modified_unix: 0,
+        };
+        if !include_children {
+            return Ok(Some(vec![root]));
+        }
+        let mut nodes = vec![root];
+        nodes.extend(collect_regular_children(vault.list_files()?, "/"));
+        return Ok(Some(nodes));
+    }
+
+    let files = vault.list_files()?;
+    let prefix = format!("{path}/");
+    let mut is_dir = false;
+    let mut max_ts = 0i64;
+    let mut dirs: BTreeMap<String, i64> = BTreeMap::new();
+    let mut direct_files = Vec::new();
+
+    for rec in files {
+        if rec.virtual_path == path {
+            return Ok(Some(vec![VfsNode::File {
+                href_path: path.to_string(),
+                record: Box::new(rec),
+            }]));
+        }
+        if !rec.virtual_path.starts_with(&prefix) {
+            continue;
+        }
+        is_dir = true;
+        max_ts = max_ts.max(rec.sort_timestamp());
+        if include_children {
+            push_direct_child(&prefix, rec, &mut dirs, &mut direct_files);
+        }
+    }
+
+    if !is_dir {
+        return Ok(None);
+    }
+    let name = path.rsplit('/').next().unwrap_or("folder").to_string();
+    let mut nodes = vec![VfsNode::Directory {
+        href_path: format!("{path}/"),
+        display_name: name,
+        modified_unix: max_ts,
+    }];
+    if include_children {
+        append_dir_and_file_nodes(&prefix, dirs, direct_files, &mut nodes);
+    }
+    Ok(Some(nodes))
+}
+
+fn collect_regular_children(files: Vec<FileRecord>, dir_path: &str) -> Vec<VfsNode> {
+    let mut dirs: BTreeMap<String, i64> = BTreeMap::new();
+    let mut children = Vec::new();
+    if dir_path == "/" {
+        dirs.insert("_Albums".into(), 0);
+    }
+    let prefix = if dir_path == "/" {
+        "/".to_string()
+    } else {
+        format!("{dir_path}/")
+    };
+    for rec in files {
+        if rec.virtual_path.starts_with(&prefix) {
+            push_direct_child(&prefix, rec, &mut dirs, &mut children);
+        }
+    }
+    let mut out = Vec::with_capacity(dirs.len() + children.len());
+    append_dir_and_file_nodes(&prefix, dirs, children, &mut out);
+    out
+}
+
+fn push_direct_child(
+    prefix: &str,
+    rec: FileRecord,
+    dirs: &mut BTreeMap<String, i64>,
+    children: &mut Vec<VfsNode>,
+) {
+    let Some(rest) = rec.virtual_path.strip_prefix(prefix) else {
+        return;
+    };
+    if let Some((dir_name, _)) = rest.split_once('/') {
+        let entry = dirs.entry(dir_name.to_string()).or_insert(0);
+        *entry = (*entry).max(rec.sort_timestamp());
+    } else if !rest.is_empty() {
+        children.push(VfsNode::File {
+            href_path: rec.virtual_path.clone(),
+            record: Box::new(rec),
+        });
+    }
+}
+
+fn append_dir_and_file_nodes(
+    prefix: &str,
+    dirs: BTreeMap<String, i64>,
+    files: Vec<VfsNode>,
+    out: &mut Vec<VfsNode>,
+) {
+    out.extend(dirs.into_iter().map(|(name, ts)| VfsNode::Directory {
+        href_path: format!("{prefix}{name}/"),
+        display_name: name,
+        modified_unix: ts,
+    }));
+    out.extend(files);
+}
+
 pub fn resolve_node(vault: &Vault, path: &str) -> Result<Option<VfsNode>, MountError> {
     if path == "/" {
         return Ok(Some(VfsNode::Directory {
@@ -137,45 +277,7 @@ pub fn list_children(vault: &Vault, dir_path: &str) -> Result<Vec<VfsNode>, Moun
     if dir_path == ALBUMS_ROOT || dir_path.starts_with(&format!("{ALBUMS_ROOT}/")) {
         return list_album_children(vault, dir_path);
     }
-
-    let files = vault.list_files()?;
-    let mut dirs: BTreeMap<String, i64> = BTreeMap::new();
-    let mut children = Vec::new();
-    if dir_path == "/" {
-        dirs.insert("_Albums".into(), 0);
-    }
-
-    let prefix = if dir_path == "/" {
-        "/".to_string()
-    } else {
-        format!("{dir_path}/")
-    };
-
-    for rec in files {
-        let Some(rest) = rec.virtual_path.strip_prefix(&prefix) else {
-            continue;
-        };
-        if let Some((dir_name, _)) = rest.split_once('/') {
-            let entry = dirs.entry(dir_name.to_string()).or_insert(0);
-            *entry = (*entry).max(rec.sort_timestamp());
-        } else if !rest.is_empty() {
-            children.push(VfsNode::File {
-                href_path: rec.virtual_path.clone(),
-                record: Box::new(rec),
-            });
-        }
-    }
-
-    let mut out: Vec<VfsNode> = dirs
-        .into_iter()
-        .map(|(name, ts)| VfsNode::Directory {
-            href_path: format!("{prefix}{name}/"),
-            display_name: name,
-            modified_unix: ts,
-        })
-        .collect();
-    out.extend(children);
-    Ok(out)
+    Ok(collect_regular_children(vault.list_files()?, dir_path))
 }
 
 fn resolve_album_node(vault: &Vault, path: &str) -> Result<Option<VfsNode>, MountError> {
@@ -205,9 +307,10 @@ fn resolve_album_node(vault: &Vault, path: &str) -> Result<Option<VfsNode>, Moun
     if parts.len() == 2 {
         let folder = sanitize_album_folder(parts[0]);
         if let Some((alb, _)) = find_album_by_folder(&albums, &folder) {
-            let ids: BTreeSet<Uuid> = vault.list_album_file_ids(alb.uuid())?.into_iter().collect();
-            for rec in vault.list_files()? {
-                if ids.contains(&rec.uuid()) && rec.name == parts[1] {
+            for id in vault.list_album_file_ids(alb.uuid())? {
+                if let Some(rec) = vault.get_file(id)?
+                    && rec.name == parts[1]
+                {
                     return Ok(Some(VfsNode::File {
                         href_path: format!("{ALBUMS_ROOT}/{folder}/{}", rec.name),
                         record: Box::new(rec),
@@ -244,11 +347,11 @@ fn list_album_children(vault: &Vault, dir_path: &str) -> Result<Vec<VfsNode>, Mo
     let Some((alb, _)) = find_album_by_folder(&albums, &sanitize_album_folder(rel)) else {
         return Ok(Vec::new());
     };
-    let ids: BTreeSet<Uuid> = vault.list_album_file_ids(alb.uuid())?.into_iter().collect();
+    let ids = vault.list_album_file_ids(alb.uuid())?;
     let folder = sanitize_album_folder(&alb.name);
-    let mut out = Vec::new();
-    for rec in vault.list_files()? {
-        if ids.contains(&rec.uuid()) {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(rec) = vault.get_file(id)? {
             out.push(VfsNode::File {
                 href_path: format!("{ALBUMS_ROOT}/{folder}/{}", rec.name),
                 record: Box::new(rec),

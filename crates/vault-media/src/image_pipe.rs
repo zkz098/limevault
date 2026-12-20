@@ -8,7 +8,9 @@ use fast_image_resize::{
     FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
     images::{Image as FirImage, ImageRef as FirImageRef},
 };
-use image::{DynamicImage, ImageEncoder, RgbImage, RgbaImage, codecs::jpeg::JpegEncoder};
+use image::{
+    DynamicImage, ImageEncoder, ImageReader, Limits, RgbImage, RgbaImage, codecs::jpeg::JpegEncoder,
+};
 use vault_store::{DerivativeInput, ImportOptions};
 
 use crate::MediaError;
@@ -19,6 +21,9 @@ pub const THUMBNAIL_MAX_EDGE: u32 = 320;
 pub const PREVIEW_MAX_EDGE: u32 = 1600;
 /// Maximum edge (pixels) fed into ThumbHash encoder (spec limit is 100x100).
 const THUMBHASH_MAX_EDGE: u32 = 100;
+const MAX_IMAGE_DECODE_EDGE: u32 = 32_768;
+const MAX_IMAGE_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
+const MAX_FFMPEG_PNG_BYTES: usize = 64 * 1024 * 1024;
 
 thread_local! {
     static RESIZER: RefCell<Resizer> = RefCell::new(Resizer::new());
@@ -249,8 +254,18 @@ pub fn decode_rgba_for_display(
     finish_rgba_display(oriented, max_edge)
 }
 
+fn load_bounded_image(bytes: &[u8]) -> Result<DynamicImage, image::ImageError> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DECODE_EDGE);
+    limits.max_image_height = Some(MAX_IMAGE_DECODE_EDGE);
+    limits.max_alloc = Some(MAX_IMAGE_DECODE_ALLOC);
+    reader.limits(limits);
+    reader.decode()
+}
+
 fn decode_dynamic_image_memory(bytes: &[u8]) -> Result<(DynamicImage, bool), MediaError> {
-    let primary_err = match image::load_from_memory(bytes) {
+    let primary_err = match load_bounded_image(bytes) {
         Ok(img) => return Ok((img, false)),
         Err(e) => e,
     };
@@ -258,7 +273,7 @@ fn decode_dynamic_image_memory(bytes: &[u8]) -> Result<(DynamicImage, bool), Med
         return Ok((img, true));
     }
     if let Some(jpeg_slice) = find_largest_embedded_jpeg(bytes)
-        && let Ok(img) = image::load_from_memory(jpeg_slice)
+        && let Ok(img) = load_bounded_image(jpeg_slice)
     {
         return Ok((img, false));
     }
@@ -293,7 +308,7 @@ fn decode_via_ffmpeg_pipe(bytes: &[u8]) -> Result<DynamicImage, MediaError> {
         .stdin
         .take()
         .ok_or_else(|| MediaError::Video("ffmpeg stdin unavailable".into()))?;
-    let mut stdout = child
+    let stdout = child
         .stdout
         .take()
         .ok_or_else(|| MediaError::Video("ffmpeg stdout unavailable".into()))?;
@@ -304,13 +319,22 @@ fn decode_via_ffmpeg_pipe(bytes: &[u8]) -> Result<DynamicImage, MediaError> {
             let _ = stdin.write_all(bytes);
             drop(stdin);
         });
-        let _ = stdout.read_to_end(&mut png_bytes);
+        let _ = stdout
+            .take((MAX_FFMPEG_PNG_BYTES + 1) as u64)
+            .read_to_end(&mut png_bytes);
     });
+    if png_bytes.len() > MAX_FFMPEG_PNG_BYTES {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(MediaError::Video(
+            "ffmpeg decoded image exceeds size cap".into(),
+        ));
+    }
     let status = child.wait()?;
     if !status.success() || png_bytes.is_empty() {
         return Err(MediaError::Video("ffmpeg failed to decode image".into()));
     }
-    Ok(image::load_from_memory(&png_bytes)?)
+    Ok(load_bounded_image(&png_bytes)?)
 }
 
 /// Pure-Rust fallback for camera RAW containers (CR2/CR3/NEF/ARW/DNG): locates the largest
@@ -537,8 +561,20 @@ fn encode_rgb_as_jpeg(
 }
 
 fn encode_rgba_as_jpeg(buf: &RgbaImageBuf, quality: u8) -> Result<Vec<u8>, MediaError> {
-    let mut rgb = Vec::with_capacity((buf.width * buf.height * 3) as usize);
-    for px in buf.pixels.as_chunks::<4>().0 {
+    let pixel_count = (buf.width as usize)
+        .checked_mul(buf.height as usize)
+        .ok_or_else(|| MediaError::Video("image dimensions overflow".into()))?;
+    let rgb_len = pixel_count
+        .checked_mul(3)
+        .ok_or_else(|| MediaError::Video("RGB buffer size overflow".into()))?;
+    let rgba_len = pixel_count
+        .checked_mul(4)
+        .ok_or_else(|| MediaError::Video("RGBA buffer size overflow".into()))?;
+    if buf.pixels.len() < rgba_len {
+        return Err(MediaError::Video("truncated RGBA pixel buffer".into()));
+    }
+    let mut rgb = Vec::with_capacity(rgb_len);
+    for px in buf.pixels[..rgba_len].as_chunks::<4>().0 {
         let a = px[3] as u16;
         let inv = 255 - a;
         let bg = 24u16;

@@ -3,7 +3,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -18,7 +18,10 @@ use crate::MediaError;
 const MAX_HTTP_LINE_BYTES: usize = 8 * 1024;
 const MAX_HTTP_HEADERS: usize = 64;
 const SHARED_CHUNK_CACHE_CAP: usize = 16; // 16 * 256 KiB = 4 MiB shared across connections
+const INITIAL_READ_TIMEOUT: Duration = Duration::from_secs(15);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const KEEP_ALIVE_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_RANGE_CONNECTIONS: usize = 32;
 
 type SharedPlainChunk = Arc<Zeroizing<Vec<u8>>>;
 
@@ -158,16 +161,34 @@ impl EncryptedRangeServer {
         let source = Arc::new(SharedRangeSource::new(&vault, &rec, expected_path.clone())?);
 
         let srv_shutdown = Arc::clone(&shutdown);
+        let active_conns = Arc::new(AtomicUsize::new(0));
         let handle = thread::spawn(move || {
             for incoming in listener.incoming() {
                 if srv_shutdown.load(Ordering::SeqCst) {
                     break;
                 }
-                let Ok(stream) = incoming else { continue };
+                let Ok(mut stream) = incoming else { continue };
+                let prev = active_conns.fetch_add(1, Ordering::AcqRel);
+                if prev >= MAX_RANGE_CONNECTIONS {
+                    active_conns.fetch_sub(1, Ordering::AcqRel);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    continue;
+                }
                 let _ = stream.set_nodelay(true);
                 let src = Arc::clone(&source);
                 let stop = Arc::clone(&srv_shutdown);
+                let counter = Arc::clone(&active_conns);
                 thread::spawn(move || {
+                    struct Guard(Arc<AtomicUsize>);
+                    impl Drop for Guard {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Ordering::AcqRel);
+                        }
+                    }
+                    let _guard = Guard(counter);
                     let _ = handle_connection(stream, &src, &stop);
                 });
             }
@@ -205,6 +226,8 @@ fn handle_connection(
     source: &SharedRangeSource,
     shutdown: &AtomicBool,
 ) -> io::Result<()> {
+    let _ = socket.set_read_timeout(Some(INITIAL_READ_TIMEOUT));
+    let _ = socket.set_write_timeout(Some(WRITE_TIMEOUT));
     let reader_sock = socket.try_clone()?;
     let mut reader = BufReader::new(reader_sock);
 
@@ -225,7 +248,20 @@ fn handle_single_request<R: BufRead>(
     socket: &mut TcpStream,
     source: &SharedRangeSource,
 ) -> io::Result<bool> {
-    let (method, path, range_header, keep_alive) = parse_http_request_full(reader)?;
+    let (method, path, range_header, keep_alive) = match parse_http_request_full(reader) {
+        Ok(parsed) => parsed,
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            let status = if e.to_string().contains("header") {
+                b"HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice()
+            } else {
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .as_slice()
+            };
+            let _ = socket.write_all(status);
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
     if method.is_empty() {
         return Ok(false);
     }
@@ -340,23 +376,27 @@ fn parse_http_request_full<R: BufRead>(
     let path = parts.next().unwrap_or_default().to_string();
 
     let mut range_header = None;
-    let mut keep_alive = false;
-    for _ in 0..MAX_HTTP_HEADERS {
+    let mut keep_alive = true;
+    for count in 0..=MAX_HTTP_HEADERS {
         let Some(line) = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)? else {
             break;
         };
         if line == "\r\n" || line == "\n" {
-            break;
+            return Ok((method, path, range_header, keep_alive));
+        }
+        if count == MAX_HTTP_HEADERS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "too many HTTP headers",
+            ));
         }
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim();
             let val = v.trim();
             if key.eq_ignore_ascii_case("range") {
                 range_header = Some(val.to_string());
-            } else if key.eq_ignore_ascii_case("connection")
-                && val.eq_ignore_ascii_case("keep-alive")
-            {
-                keep_alive = true;
+            } else if key.eq_ignore_ascii_case("connection") && val.eq_ignore_ascii_case("close") {
+                keep_alive = false;
             }
         }
     }

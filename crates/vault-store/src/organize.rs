@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use foldhash::{HashSet, HashSetExt};
-use redb::ReadableTable;
+use redb::{ReadableTable, ReadableTableMetadata};
 use uuid::Uuid;
 
 use crate::{
@@ -195,6 +195,7 @@ impl Vault {
         let albums = read_txn.open_table(ALBUMS_TABLE)?;
         let album_items = read_txn.open_table(ALBUM_ITEMS_TABLE)?;
         let trash = read_txn.open_table(TRASH_TABLE)?;
+        let has_trash = trash.len()? > 0;
 
         let mut out = Vec::new();
         for entry in albums.iter()? {
@@ -207,7 +208,7 @@ impl Vault {
                 album_items.range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
             {
                 let (k, _) = item?;
-                if trash.get(k.value().2)?.is_none() {
+                if !has_trash || trash.get(k.value().2)?.is_none() {
                     count += 1;
                 }
             }
@@ -426,11 +427,12 @@ impl Vault {
         let read_txn = self.db.begin_read()?;
         let favs = read_txn.open_table(FAVORITES_TABLE)?;
         let trash = read_txn.open_table(TRASH_TABLE)?;
+        let has_trash = trash.len()? > 0;
         let mut out = Vec::new();
         for entry in favs.iter()? {
             let (k, _) = entry?;
             let fid = k.value().1;
-            if trash.get(fid)?.is_none() {
+            if !has_trash || trash.get(fid)?.is_none() {
                 out.push(Uuid::from_bytes(*fid));
             }
         }
@@ -481,6 +483,7 @@ impl Vault {
         let read_txn = self.db.begin_read()?;
         let tag_files = read_txn.open_table(TAG_FILES_TABLE)?;
         let trash = read_txn.open_table(TRASH_TABLE)?;
+        let has_trash = trash.len()? > 0;
 
         let mut iter = norms.iter();
         let first_tag = iter.next().map(String::as_str).unwrap_or("");
@@ -492,7 +495,7 @@ impl Vault {
         {
             let (k, _) = entry?;
             let fid = k.value().2;
-            if trash.get(fid)?.is_some() {
+            if has_trash && trash.get(fid)?.is_some() {
                 continue;
             }
             let id = Uuid::from_bytes(*fid);

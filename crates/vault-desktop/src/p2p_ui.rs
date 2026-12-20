@@ -66,12 +66,29 @@ fn wire_toggle_server(
         let Some(vault) = active_real_vault(&ui, &vault_slot) else {
             return;
         };
+        let expected_vault_id = vault.vault_id();
+        let vs_check = Arc::clone(&vault_slot);
         let rt = Arc::clone(&runtime);
         let ui_cb = ui.as_weak();
         workers::spawn_async(async move {
             let res = P2pServerHandle::start(vault, 0, true).await;
             let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = ui_cb.upgrade() else { return };
+                let same_vault_unlocked = vs_check.lock().ok().is_some_and(|g| {
+                    g.as_ref()
+                        .is_some_and(|v| v.vault_id() == expected_vault_id)
+                });
+                if !same_vault_unlocked {
+                    if let Ok(handle) = res {
+                        handle.stop();
+                    }
+                    return;
+                }
+                let Some(ui) = ui_cb.upgrade() else {
+                    if let Ok(handle) = res {
+                        handle.stop();
+                    }
+                    return;
+                };
                 match res {
                     Ok(handle) => {
                         let addr = handle.local_addr().to_string();

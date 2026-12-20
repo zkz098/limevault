@@ -113,13 +113,7 @@ pub fn clone_vault_from_remote(
     password: String,
     config: RemoteSyncConfig,
 ) -> Result<Arc<VaultSession>, MobileError> {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .map_err(|e| MobileError::Internal {
-            reason: format!("failed to create tokio runtime: {e}"),
-        })?;
+    let rt = sync_ops::shared_runtime()?;
     let (vault, _report) = rt.block_on(clone_remote_vault(&local_dir, &password, config))?;
     Ok(Arc::new(VaultSession::new(vault)?))
 }

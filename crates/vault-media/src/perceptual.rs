@@ -4,9 +4,10 @@
 //! dependencies. Works even in On-Demand/Sparse mode by deriving fingerprints from local
 //! 320px encrypted thumbnails whenever available.
 
+use std::cell::RefCell;
 use std::f32::consts::PI;
 use std::sync::{
-    Mutex,
+    Mutex, OnceLock,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -22,6 +23,24 @@ use crate::{
     MediaError,
     image_pipe::{RgbaImageBuf, decode_rgba_no_exif},
 };
+
+thread_local! {
+    static PERCEPTUAL_RESIZER: RefCell<Resizer> = RefCell::new(Resizer::new());
+}
+
+static PHASH_COS_TABLE: OnceLock<[[f32; 32]; 8]> = OnceLock::new();
+
+fn phash_cos_table() -> &'static [[f32; 32]; 8] {
+    PHASH_COS_TABLE.get_or_init(|| {
+        let mut table = [[0.0f32; 32]; 8];
+        for (u, row) in table.iter_mut().enumerate() {
+            for (x, cell) in row.iter_mut().enumerate() {
+                *cell = (PI * ((2 * x + 1) as f32) * (u as f32) / 64.0).cos();
+            }
+        }
+        table
+    })
+}
 
 /// Result of backfilling perceptual hashes and clustering visually similar photos in a vault.
 #[derive(Debug, Clone, Default)]
@@ -61,8 +80,9 @@ fn resize_to_luma(rgba: &RgbaImageBuf, dst_w: u32, dst_h: u32) -> Vec<f32> {
     };
     let mut dst = FirImage::new(dst_w, dst_h, PixelType::U8x4);
     let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
-    let mut resizer = Resizer::new();
-    let _ = resizer.resize(&src, &mut dst, Some(&opts));
+    PERCEPTUAL_RESIZER.with(|resizer| {
+        let _ = resizer.borrow_mut().resize(&src, &mut dst, Some(&opts));
+    });
 
     dst.buffer()
         .as_chunks::<4>()
@@ -91,13 +111,7 @@ fn compute_dhash(rgba: &RgbaImageBuf) -> u64 {
 fn compute_phash(rgba: &RgbaImageBuf) -> u64 {
     const N: usize = 32;
     let luma = resize_to_luma(rgba, N as u32, N as u32);
-
-    let mut cos_table = [[0.0f32; N]; 8];
-    for (u, row) in cos_table.iter_mut().enumerate() {
-        for (x, cell) in row.iter_mut().enumerate() {
-            *cell = (PI * ((2 * x + 1) as f32) * (u as f32) / (2.0 * N as f32)).cos();
-        }
-    }
+    let cos_table = phash_cos_table();
 
     // 1D DCT along rows (only need first 8 frequencies)
     let mut temp = [0.0f32; N * 8];

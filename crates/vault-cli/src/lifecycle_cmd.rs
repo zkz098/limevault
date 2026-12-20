@@ -231,7 +231,7 @@ fn run_storage_dedupe(
         report.duplicate_file_count(),
         report.reclaimable_bytes
     );
-    let mut trashed = 0usize;
+    let mut dup_ids = Vec::new();
     for (idx, g) in report.groups.iter().enumerate() {
         println!(
             "  Group #{}: keep {} | {} duplicate(s) (max dHash={}, pHash={})",
@@ -242,14 +242,11 @@ fn run_storage_dedupe(
             g.max_phash_distance
         );
         if trash_duplicates {
-            for &dup_id in g.duplicate_ids() {
-                if vault.trash_file(dup_id)? {
-                    trashed += 1;
-                }
-            }
+            dup_ids.extend_from_slice(g.duplicate_ids());
         }
     }
     if trash_duplicates {
+        let trashed = vault.batch_trash_files(&dup_ids)?;
         println!("Moved {trashed} duplicate photo(s) to Trash.");
     }
     Ok(())

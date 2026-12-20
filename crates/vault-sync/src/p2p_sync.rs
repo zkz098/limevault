@@ -1,16 +1,17 @@
 //! QUIC/P2P bidirectional end-to-end encrypted vault synchronization.
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 
 use foldhash::HashSet;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::sync::{Semaphore, oneshot};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use vault_crypto::random_bytes_32;
 use vault_store::{SyncedProjection, Vault, encode_hex};
 
@@ -26,12 +27,16 @@ use crate::{
         compute_auth_proof, derive_p2p_auth_key, verify_auth_proof,
     },
     p2p_discovery::P2pAdvertiser,
-    p2p_protocol::{P2pFrame, read_frame, read_frame_opt, write_frame},
+    p2p_protocol::{
+        P2pFrame, read_control_frame, read_done_frame, read_frame_opt, read_snapshot_frame,
+        read_want_frame, write_control_frame, write_frame,
+    },
     transfer::desired_chunks_for_mode,
 };
 
 const CHUNK_STREAMS: usize = 4;
 const MAX_CONCURRENT_P2P_PEERS: usize = 8;
+const P2P_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Active QUIC P2P listener (plus optional mDNS LAN advertiser) for an unlocked `Vault`.
 pub struct P2pServerHandle {
@@ -136,28 +141,34 @@ pub async fn sync_with_p2p_peer(
     peer_addr: SocketAddr,
 ) -> Result<SyncReport, SyncError> {
     let client_cfg = build_quic_client_config()?;
-    let bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+    let bind = if peer_addr.is_ipv6() {
+        SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)
+    } else {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)
+    };
     let mut endpoint = Endpoint::client(bind)
         .map_err(|e| SyncError::Config(format!("failed to create QUIC client: {e}")))?;
     endpoint.set_default_client_config(client_cfg);
 
-    let conn = endpoint
+    let connecting = endpoint
         .connect(peer_addr, "private-vault.local")
-        .map_err(|e| SyncError::Config(format!("QUIC connect failed: {e}")))?
+        .map_err(|e| SyncError::Config(format!("QUIC connect failed: {e}")))?;
+    let conn = tokio::time::timeout(P2P_CONNECT_TIMEOUT, connecting)
         .await
+        .map_err(|_| SyncError::Config("QUIC handshake timed out".into()))?
         .map_err(|e| SyncError::Config(format!("QUIC handshake failed: {e}")))?;
 
     let result = run_client_session(vault, &conn).await;
     conn.close(0u32.into(), b"done");
-    endpoint.wait_idle().await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.wait_idle()).await;
     result
 }
 
 async fn run_client_session(vault: Arc<Vault>, conn: &Connection) -> Result<SyncReport, SyncError> {
     let tls_binding = export_tls_binding(conn)?;
-    let (mut send, mut recv) = conn
-        .open_bi()
+    let (mut send, mut recv) = tokio::time::timeout(P2P_CONNECT_TIMEOUT, conn.open_bi())
         .await
+        .map_err(|_| SyncError::Config("open control stream timed out".into()))?
         .map_err(|e| SyncError::Config(format!("open control stream failed: {e}")))?;
 
     let device_id = vault.device_id()?;
@@ -171,7 +182,7 @@ async fn run_client_session(vault: Arc<Vault>, conn: &Connection) -> Result<Sync
         &nonce_a,
         &[0u8; 32],
     );
-    write_frame(
+    write_control_frame(
         &mut send,
         &P2pFrame::AuthHello {
             vault_id: vault.vault_id(),
@@ -186,7 +197,7 @@ async fn run_client_session(vault: Arc<Vault>, conn: &Connection) -> Result<Sync
         nonce: nonce_b,
         proof: proof_b,
         ..
-    } = read_frame(&mut recv).await?
+    } = read_control_frame(&mut recv).await?
     else {
         return Err(SyncError::Config("expected AuthAck from peer".into()));
     };
@@ -211,9 +222,9 @@ async fn handle_server_connection(
     conn: Connection,
 ) -> Result<SyncReport, SyncError> {
     let tls_binding = export_tls_binding(&conn)?;
-    let (mut send, mut recv) = conn
-        .accept_bi()
+    let (mut send, mut recv) = tokio::time::timeout(P2P_CONNECT_TIMEOUT, conn.accept_bi())
         .await
+        .map_err(|_| SyncError::Config("accept control stream timed out".into()))?
         .map_err(|e| SyncError::Config(format!("accept control stream failed: {e}")))?;
 
     let P2pFrame::AuthHello {
@@ -221,7 +232,7 @@ async fn handle_server_connection(
         nonce: nonce_a,
         proof: proof_a,
         ..
-    } = read_frame(&mut recv).await?
+    } = read_control_frame(&mut recv).await?
     else {
         return Err(SyncError::Config("expected AuthHello".into()));
     };
@@ -247,7 +258,7 @@ async fn handle_server_connection(
     let device_id = vault.device_id()?;
     let nonce_b = random_bytes_32();
     let proof_b = compute_auth_proof(&auth_key, b'B', &vault_id, &tls_binding, &nonce_a, &nonce_b);
-    write_frame(
+    write_control_frame(
         &mut send,
         &P2pFrame::AuthAck {
             device_id,
@@ -263,7 +274,7 @@ async fn handle_server_connection(
     };
     if res.is_ok() {
         let _ = send.finish();
-        let _ = conn.closed().await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
     } else {
         conn.close(500u32.into(), b"sync error");
     }
@@ -298,7 +309,7 @@ async fn exchange_crdt_and_chunks(
     .map_err(|e| SyncError::Config(format!("P2P snapshot prep panicked: {e}")))??;
 
     let peer_enc_snap = if is_client {
-        write_frame(
+        write_control_frame(
             send,
             &P2pFrame::CrdtSnapshot {
                 encrypted_blob: enc_snap,
@@ -308,7 +319,7 @@ async fn exchange_crdt_and_chunks(
         read_snapshot_frame(recv).await?
     } else {
         let s = read_snapshot_frame(recv).await?;
-        write_frame(
+        write_control_frame(
             send,
             &P2pFrame::CrdtSnapshot {
                 encrypted_blob: enc_snap,
@@ -337,7 +348,7 @@ async fn exchange_crdt_and_chunks(
     .map_err(|e| SyncError::Config(format!("P2P CRDT merge panicked: {e}")))??;
 
     let peer_wants = if is_client {
-        write_frame(
+        write_control_frame(
             send,
             &P2pFrame::WantChunks {
                 chunk_ids: my_wants,
@@ -347,7 +358,7 @@ async fn exchange_crdt_and_chunks(
         read_want_frame(recv).await?
     } else {
         let w = read_want_frame(recv).await?;
-        write_frame(
+        write_control_frame(
             send,
             &P2pFrame::WantChunks {
                 chunk_ids: my_wants,
@@ -386,11 +397,11 @@ async fn exchange_crdt_and_chunks(
 
     // Wait until both peers have committed their SQLite projections before closing QUIC.
     if is_client {
-        write_frame(send, &P2pFrame::Done { streams_sent: 0 }).await?;
+        write_control_frame(send, &P2pFrame::Done { streams_sent: 0 }).await?;
         read_done_frame(recv).await?;
     } else {
         read_done_frame(recv).await?;
-        write_frame(send, &P2pFrame::Done { streams_sent: 0 }).await?;
+        write_control_frame(send, &P2pFrame::Done { streams_sent: 0 }).await?;
     }
     Ok(report)
 }
@@ -411,12 +422,12 @@ async fn send_requested_chunks(
     .await
     .map_err(|e| SyncError::Config(format!("P2P chunk filter panicked: {e}")))?;
     if available.is_empty() {
-        write_frame(control_send, &P2pFrame::Done { streams_sent: 0 }).await?;
+        write_control_frame(control_send, &P2pFrame::Done { streams_sent: 0 }).await?;
         return Ok(0);
     }
 
     let bucket_size = available.len().div_ceil(CHUNK_STREAMS).max(1);
-    let mut handles = Vec::new();
+    let mut join_set = JoinSet::new();
     for bucket in available.chunks(bucket_size) {
         let ids = bucket.to_vec();
         let v = Arc::clone(&vault);
@@ -424,7 +435,7 @@ async fn send_requested_chunks(
             .open_uni()
             .await
             .map_err(|e| SyncError::Config(format!("open chunk uni stream failed: {e}")))?;
-        handles.push(tokio::spawn(async move {
+        join_set.spawn(async move {
             let mut count = 0u64;
             for cid in ids {
                 let v_read = Arc::clone(&v);
@@ -447,17 +458,16 @@ async fn send_requested_chunks(
             uni.finish()
                 .map_err(|e| SyncError::Config(format!("finish chunk stream failed: {e}")))?;
             Ok::<u64, SyncError>(count)
-        }));
+        });
     }
 
-    let streams_sent = handles.len() as u32;
+    let streams_sent = join_set.len() as u32;
     let mut total_sent = 0u64;
-    for h in handles {
-        total_sent += h
-            .await
-            .map_err(|e| SyncError::Config(format!("chunk sender panicked: {e}")))??;
+    while let Some(res) = join_set.join_next().await {
+        total_sent +=
+            res.map_err(|e| SyncError::Config(format!("chunk sender panicked: {e}")))??;
     }
-    write_frame(control_send, &P2pFrame::Done { streams_sent }).await?;
+    write_control_frame(control_send, &P2pFrame::Done { streams_sent }).await?;
     Ok(total_sent)
 }
 
@@ -472,8 +482,9 @@ async fn receive_requested_chunks(
 
     let receiver_task = tokio::spawn(async move {
         let mut expected: Option<u32> = None;
-        let mut stream_tasks = Vec::new();
-        while expected.is_none_or(|exp| stream_tasks.len() < exp as usize) {
+        let mut accepted_count = 0usize;
+        let mut stream_tasks = JoinSet::new();
+        while expected.is_none_or(|exp| accepted_count < exp as usize) {
             tokio::select! {
                 res = &mut expected_rx, if expected.is_none() => {
                     match res {
@@ -483,8 +494,9 @@ async fn receive_requested_chunks(
                 }
                 res = conn_bg.accept_uni() => {
                     let Ok(mut uni) = res else { break };
+                    accepted_count += 1;
                     let v = Arc::clone(&v_bg);
-                    stream_tasks.push(tokio::spawn(async move {
+                    stream_tasks.spawn(async move {
                         let mut stored_ids = Vec::new();
                         while let Some(frame) = read_frame_opt(&mut uni).await? {
                             if let P2pFrame::ChunkData { chunk_id, ciphertext } = frame {
@@ -496,27 +508,30 @@ async fn receive_requested_chunks(
                                             encode_hex(&chunk_id)
                                         )));
                                     }
-                                    Ok::<bool, SyncError>(
-                                        v_put.chunk_store().put_chunk_with_sync(&chunk_id, &ciphertext, false)?,
-                                    )
+                                    Ok::<bool, SyncError>(v_put.chunk_store().put_chunk_with_sync(
+                                        &chunk_id,
+                                        &ciphertext,
+                                        false,
+                                    )?)
                                 })
                                 .await
-                                .map_err(|e| SyncError::Config(format!("P2P chunk write panicked: {e}")))??;
+                                .map_err(|e| {
+                                    SyncError::Config(format!("P2P chunk write panicked: {e}"))
+                                })??;
                                 if stored {
                                     stored_ids.push(chunk_id);
                                 }
                             }
                         }
                         Ok::<Vec<[u8; 32]>, SyncError>(stored_ids)
-                    }));
+                    });
                 }
             }
         }
         let mut all_stored = Vec::new();
-        for t in stream_tasks {
+        while let Some(res) = stream_tasks.join_next().await {
             all_stored.extend(
-                t.await
-                    .map_err(|e| SyncError::Config(format!("chunk receiver panicked: {e}")))??,
+                res.map_err(|e| SyncError::Config(format!("chunk receiver panicked: {e}")))??,
             );
         }
         let count = all_stored.len() as u64;
@@ -528,9 +543,10 @@ async fn receive_requested_chunks(
         Ok::<u64, SyncError>(count)
     });
 
-    let expected_streams = read_done_frame(control_recv).await?;
+    let expected_streams = read_done_frame(control_recv)
+        .await
+        .inspect_err(|_| receiver_task.abort())?;
     let _ = expected_tx.send(expected_streams);
-
     receiver_task
         .await
         .map_err(|e| SyncError::Config(format!("receiver task panicked: {e}")))?
@@ -556,27 +572,4 @@ fn export_tls_binding(conn: &Connection) -> Result<[u8; 32], SyncError> {
     conn.export_keying_material(&mut binding, P2P_TLS_BINDING_LABEL, &[])
         .map_err(|_| SyncError::Config("TLS keying material export failed".into()))?;
     Ok(binding)
-}
-
-async fn read_snapshot_frame(recv: &mut RecvStream) -> Result<Vec<u8>, SyncError> {
-    match read_frame(recv).await? {
-        P2pFrame::CrdtSnapshot { encrypted_blob } => Ok(encrypted_blob),
-        _ => Err(SyncError::Config("expected CrdtSnapshot frame".into())),
-    }
-}
-
-async fn read_want_frame(recv: &mut RecvStream) -> Result<Vec<[u8; 32]>, SyncError> {
-    match read_frame(recv).await? {
-        P2pFrame::WantChunks { chunk_ids } => Ok(chunk_ids),
-        _ => Err(SyncError::Config("expected WantChunks frame".into())),
-    }
-}
-
-async fn read_done_frame(recv: &mut RecvStream) -> Result<u32, SyncError> {
-    match read_frame(recv).await? {
-        P2pFrame::Done { streams_sent } => Ok(streams_sent),
-        _ => Err(SyncError::Config(
-            "expected Done frame on control stream".into(),
-        )),
-    }
 }

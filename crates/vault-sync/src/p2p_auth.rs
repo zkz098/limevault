@@ -1,6 +1,9 @@
 //! QUIC/TLS 1.3 ephemeral certificates and `MetaLogKey`-bound P2P mutual authentication.
 
 use std::sync::Arc;
+use std::time::Duration;
+
+use quinn::TransportConfig;
 
 use rustls::DigitallySignedStruct;
 use rustls::SignatureScheme;
@@ -73,7 +76,9 @@ pub fn build_quic_server_config() -> Result<quinn::ServerConfig, SyncError> {
 
     let quic_cfg = quinn::crypto::rustls::QuicServerConfig::try_from(tls)
         .map_err(|e| SyncError::Config(e.to_string()))?;
-    Ok(quinn::ServerConfig::with_crypto(Arc::new(quic_cfg)))
+    let mut server_cfg = quinn::ServerConfig::with_crypto(Arc::new(quic_cfg));
+    server_cfg.transport_config(p2p_transport_config()?);
+    Ok(server_cfg)
 }
 
 /// Build an ephemeral `quinn::ClientConfig` (TLS signature verified; identity proven via `P2pAuthKey`).
@@ -92,7 +97,20 @@ pub fn build_quic_client_config() -> Result<quinn::ClientConfig, SyncError> {
 
     let quic_cfg = quinn::crypto::rustls::QuicClientConfig::try_from(tls)
         .map_err(|e| SyncError::Config(e.to_string()))?;
-    Ok(quinn::ClientConfig::new(Arc::new(quic_cfg)))
+    let mut client_cfg = quinn::ClientConfig::new(Arc::new(quic_cfg));
+    client_cfg.transport_config(p2p_transport_config()?);
+    Ok(client_cfg)
+}
+
+fn p2p_transport_config() -> Result<Arc<TransportConfig>, SyncError> {
+    let mut cfg = TransportConfig::default();
+    let idle = Duration::from_secs(30)
+        .try_into()
+        .map_err(|e| SyncError::Config(format!("invalid idle timeout: {e}")))?;
+    cfg.max_idle_timeout(Some(idle));
+    cfg.keep_alive_interval(Some(Duration::from_secs(5)));
+    cfg.max_concurrent_uni_streams(32u32.into());
+    Ok(Arc::new(cfg))
 }
 
 #[allow(deprecated)]

@@ -118,11 +118,14 @@ impl ImportStreamWriter {
     /// Abort an in-progress import so no file record is committed to `redb`.
     pub fn abort(&self) {
         self.aborted.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = self.state.lock() {
+        let worker = if let Ok(mut guard) = self.state.lock() {
             guard.tx.take();
-            if let Some(worker) = guard.worker.take() {
-                let _ = worker.join();
-            }
+            guard.worker.take()
+        } else {
+            None
+        };
+        if let Some(worker) = worker {
+            let _ = worker.join();
         }
     }
 }

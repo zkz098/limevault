@@ -83,7 +83,8 @@ impl Vault {
         let all_files = self.list_all_files_including_trashed()?;
         let trashed = self.trashed_file_map()?;
         let unique_chunk_count = self.unique_chunk_count()?;
-        let (local_cas_chunks, local_cas_bytes) = self.chunks.disk_usage()?;
+        let (local_chunks, local_cas_bytes) = self.chunks.local_chunk_inventory()?;
+        let local_cas_chunks = local_chunks.len() as u64;
 
         let mut report = StorageBreakdown {
             total_files: all_files.len() as u64,
@@ -94,7 +95,7 @@ impl Vault {
         };
 
         for rec in &all_files {
-            if self.is_record_hydrated(rec) {
+            if rec.chunks.iter().all(|cid| local_chunks.contains(cid)) {
                 report.hydrated_files += 1;
             } else {
                 report.cloud_only_files += 1;
@@ -269,5 +270,23 @@ mod tests {
         assert_eq!(vault.trash_retention_days().unwrap(), 0);
         vault.set_trash_retention_days(30).unwrap();
         assert_eq!(vault.trash_retention_days().unwrap(), 30);
+
+        let (inv, inv_bytes) = vault.chunk_store().local_chunk_inventory().unwrap();
+        assert!(inv_bytes > 0);
+        for cid in &vid.chunks {
+            assert!(inv.contains(cid), "missing hydrated chunk in inventory");
+        }
+        for cid in &img.chunks {
+            assert!(
+                !inv.contains(cid),
+                "evicted chunk unexpectedly in inventory"
+            );
+        }
+        for cid in &thumb.chunks {
+            assert!(
+                inv.contains(cid),
+                "missing preserved thumbnail chunk in inventory"
+            );
+        }
     }
 }

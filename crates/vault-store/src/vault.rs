@@ -466,12 +466,13 @@ impl Vault {
         let timeline = read_txn.open_table(TIMELINE_TABLE)?;
         let files = read_txn.open_table(FILES_TABLE)?;
         let trash = read_txn.open_table(TRASH_TABLE)?;
+        let has_trash = trash.len()? > 0;
 
         let mut out = Vec::new();
         for entry in timeline.iter()? {
             let (key, _) = entry?;
             let (_, file_id) = key.value();
-            if trash.get(file_id)?.is_some() {
+            if has_trash && trash.get(file_id)?.is_some() {
                 continue;
             }
             if let Some(val) = files.get(file_id)? {
@@ -546,6 +547,7 @@ impl Vault {
         let files = read_txn.open_table(FILES_TABLE)?;
         let trash = read_txn.open_table(TRASH_TABLE)?;
         let refs = read_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
+        let has_trash = trash.len()? > 0;
 
         let mut stats = VaultStats {
             unique_chunk_count: refs.len()?,
@@ -553,7 +555,7 @@ impl Vault {
         };
         for entry in files.iter()? {
             let (fid, val) = entry?;
-            if trash.get(fid.value())?.is_some() {
+            if has_trash && trash.get(fid.value())?.is_some() {
                 continue;
             }
             let record: FileRecord = postcard::from_bytes(val.value())

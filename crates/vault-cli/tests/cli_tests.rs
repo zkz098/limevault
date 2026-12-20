@@ -149,4 +149,37 @@ fn cli_end_to_end_init_import_export_verify_audit_bruteforce_and_p2p_args() {
         .output()
         .unwrap();
     assert!(!bad_cloud.status.success());
+
+    let missing_id = uuid::Uuid::nil().to_string();
+    for sub in [
+        vec![
+            "delete",
+            vault_dir.to_str().unwrap(),
+            &missing_id,
+            "--password",
+            "cli-pass",
+        ],
+        vec![
+            "trash",
+            "put",
+            vault_dir.to_str().unwrap(),
+            &missing_id,
+            "--password",
+            "cli-pass",
+        ],
+        vec![
+            "rename",
+            vault_dir.to_str().unwrap(),
+            &missing_id,
+            "new.txt",
+            "--password",
+            "cli-pass",
+        ],
+    ] {
+        let out = Command::new(cli_bin()).args(&sub).output().unwrap();
+        assert!(
+            !out.status.success(),
+            "expected non-zero exit for missing target in {sub:?}"
+        );
+    }
 }

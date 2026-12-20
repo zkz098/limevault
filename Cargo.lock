@@ -7501,6 +7501,7 @@ dependencies = [
  "vault-media",
  "vault-store",
  "vault-sync",
+ "zeroize",
 ]
 
 [[package]]

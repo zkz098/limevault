@@ -120,8 +120,11 @@ pub fn run_album(action: AlbumAction) -> Result<(), Box<dyn std::error::Error>> 
             password,
         } => {
             let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
-            vault.delete_album(album_id)?;
-            println!("Deleted album {album_id} (files preserved)");
+            if vault.delete_album(album_id)? {
+                println!("Deleted album {album_id} (files preserved)");
+            } else {
+                return Err(format!("album not found: {album_id}").into());
+            }
         }
         AlbumAction::Edit {
             vault_dir,
@@ -134,7 +137,7 @@ pub fn run_album(action: AlbumAction) -> Result<(), Box<dyn std::error::Error>> 
             if let Some(alb) = vault.update_album(album_id, &name, &description)? {
                 println!("Updated album '{}' (desc={:?})", alb.name, alb.description);
             } else {
-                println!("Album not found: {album_id}");
+                return Err(format!("album not found: {album_id}").into());
             }
         }
         AlbumAction::Cover {
@@ -151,7 +154,7 @@ pub fn run_album(action: AlbumAction) -> Result<(), Box<dyn std::error::Error>> 
                     alb.cover_file_id.map(Uuid::from_bytes)
                 );
             } else {
-                println!("Album not found: {album_id}");
+                return Err(format!("album not found: {album_id}").into());
             }
         }
     }

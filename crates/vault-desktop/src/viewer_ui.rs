@@ -1,6 +1,7 @@
 //! Non-destructive image transforms (rotate/flip), animated GIF/WebP playback,
 //! slideshow timer, EXIF loader, RAM-only text/Markdown viewer, and PDF page renderer.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::{
@@ -38,13 +39,16 @@ struct AnimState {
     timer: Timer,
 }
 
+type SharedPdfBytes = Arc<Zeroizing<Vec<u8>>>;
+type PdfBytesSlot = Arc<Mutex<Option<SharedPdfBytes>>>;
+
 struct ViewerInner {
     base_rgba: RefCell<Option<RgbaImageBuf>>,
     rotation_turns: RefCell<u8>,
     flipped_h: RefCell<bool>,
     anim: RefCell<Option<AnimState>>,
     slideshow_timer: Timer,
-    pdf_bytes: Arc<Mutex<Option<Zeroizing<Vec<u8>>>>>,
+    pdf_bytes: PdfBytesSlot,
     pdf_gen: Arc<AtomicU64>,
     aux_gen: Arc<AtomicU64>,
 }
@@ -478,16 +482,12 @@ fn with_active_viewer(f: impl FnOnce(MediaViewerController)) {
     });
 }
 
-fn transform_rgba(buf: &RgbaImageBuf, turns: u8, flipped: bool) -> RgbaImageBuf {
-    let rotated = if !turns.is_multiple_of(4) {
-        rotate_rgba_cw(buf, turns)
-    } else {
-        buf.clone()
-    };
-    if flipped {
-        flip_rgba_horizontal(&rotated)
-    } else {
-        rotated
+fn transform_rgba(buf: &RgbaImageBuf, turns: u8, flipped: bool) -> Cow<'_, RgbaImageBuf> {
+    match (turns % 4, flipped) {
+        (0, false) => Cow::Borrowed(buf),
+        (0, true) => Cow::Owned(flip_rgba_horizontal(buf)),
+        (q, false) => Cow::Owned(rotate_rgba_cw(buf, q)),
+        (q, true) => Cow::Owned(flip_rgba_horizontal(&rotate_rgba_cw(buf, q))),
     }
 }
 
@@ -526,7 +526,7 @@ fn load_pdf_worker(
     index: i32,
     gen_id: u64,
     gen_ref: Arc<AtomicU64>,
-    pdf_slot: Arc<Mutex<Option<Zeroizing<Vec<u8>>>>>,
+    pdf_slot: PdfBytesSlot,
     ui_weak: slint::Weak<MainWindow>,
 ) {
     let Ok(bytes) = vault.read_file_bytes_for_record(&rec) else {
@@ -538,6 +538,7 @@ fn load_pdf_worker(
         });
         return;
     };
+    let bytes = Arc::new(bytes);
     if gen_ref.load(Ordering::SeqCst) != gen_id {
         return;
     }
@@ -553,7 +554,10 @@ fn load_pdf_worker(
         String::new()
     };
     if let Ok(mut g) = pdf_slot.lock() {
-        *g = Some(bytes);
+        if gen_ref.load(Ordering::SeqCst) != gen_id {
+            return;
+        }
+        *g = Some(Arc::clone(&bytes));
     }
 
     let ver = info.pdf_version.unwrap_or_else(|| "1.x".into());

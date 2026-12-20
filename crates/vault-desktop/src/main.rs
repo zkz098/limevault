@@ -566,8 +566,12 @@ fn wire_lightbox_delete(ui: &MainWindow, state: Rc<AppState>) {
         match vault.trash_file(rec.uuid()) {
             Ok(_) => {
                 state.video_player.stop();
+                state.audio_player.stop();
+                state.lightbox_request_id.fetch_add(1, Ordering::SeqCst);
+                state.media_viewer.reset_on_close_or_lock(&ui);
                 ui.set_lightbox_open(false);
                 ui.set_lightbox_image(Image::default());
+                ui.set_video_playing(false);
                 ui.set_status_text(tr_fmt("Moved {} to Trash", &[&rec.name]).into());
                 state.refresh_from_vault(&ui);
             }

@@ -15,6 +15,7 @@ use crate::{
 
 const MIN_FRAME_DELAY_MS: u64 = 20;
 const DEFAULT_FRAME_DELAY_MS: u64 = 100;
+const MAX_ANIMATION_MEMORY_BYTES: usize = 128 * 1024 * 1024;
 
 /// A single decoded frame of an animated GIF or animated WebP image.
 #[derive(Debug, Clone)]
@@ -55,9 +56,16 @@ fn collect_frames(
     max_frames: usize,
 ) -> Result<Option<Vec<AnimatedFrame>>, MediaError> {
     let mut out = Vec::new();
+    let mut total_bytes: usize = 0;
     for frame_res in frames.take(max_frames) {
         let frame = frame_res?;
-        out.push(convert_frame(frame, max_edge)?);
+        let converted = convert_frame(frame, max_edge)?;
+        let next_bytes = total_bytes.saturating_add(converted.rgba.pixels.len());
+        if !out.is_empty() && next_bytes > MAX_ANIMATION_MEMORY_BYTES {
+            break;
+        }
+        total_bytes = next_bytes;
+        out.push(converted);
     }
     if out.len() <= 1 {
         Ok(None)
@@ -81,10 +89,20 @@ fn convert_frame(frame: Frame, max_edge: u32) -> Result<AnimatedFrame, MediaErro
 
     let img = frame.into_buffer();
     let (w, h) = img.dimensions();
+    let expected = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| MediaError::Video("animation frame dimensions overflow".into()))?;
+    let raw = img.into_raw();
+    if raw.len() != expected {
+        return Err(MediaError::Video(
+            "invalid animation frame buffer length".into(),
+        ));
+    }
     let raw_buf = RgbaImageBuf {
         width: w,
         height: h,
-        pixels: img.into_raw(),
+        pixels: raw,
     };
     let rgba = if max_edge > 0 && w.max(h) > max_edge {
         let (tw, th) = fit_dimensions(w, h, max_edge);

@@ -267,3 +267,24 @@ fn run_batch_import_shreds_only_committed_sources_and_preserves_skipped_duplicat
     );
     assert!(vault.verify_all().unwrap().is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn scan_import_sources_breaks_symlink_cycles_safely() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("loop_root");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("note.txt"), b"inside sub").unwrap();
+    std::os::unix::fs::symlink(&root, sub.join("cycle_to_root")).unwrap();
+
+    let scan = scan_import_sources(
+        &[root],
+        ScanOptions {
+            recursive: true,
+            media_only: false,
+        },
+    );
+    assert_eq!(scan.items.len(), 1);
+    assert_eq!(scan.items[0].virtual_path, "/loop_root/sub/note.txt");
+}

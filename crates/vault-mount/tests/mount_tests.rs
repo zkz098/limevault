@@ -222,3 +222,53 @@ fn webdav_mount_rejects_traversal_escapes_xml_and_handles_head_lock() {
 
     srv.unmount();
 }
+
+#[test]
+fn webdav_chunked_put_100_continue_and_oversized_or_unauth_put_guards() {
+    let dir = tempdir().unwrap();
+    let (vault, _) = Vault::init(dir.path(), b"dav-chunk", Argon2Params::fast_for_tests()).unwrap();
+    let vault = Arc::new(vault);
+    let srv =
+        VaultMountServer::start(Arc::clone(&vault), MountConfig::random_ephemeral(false)).unwrap();
+    let auth = b64(&format!("{}:{}", srv.username(), srv.password()));
+
+    // 1. Pre-auth rejection on PUT without sending body
+    let (status, _, _) = send_http(
+        srv.addr(),
+        b"PUT /docs/unauth.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 999999\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(status, 401);
+
+    // 2. Oversized Content-Length rejected with 413 without reading body
+    let (status, _, _) = send_http(
+        srv.addr(),
+        format!(
+            "PUT /docs/huge.bin HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nContent-Length: 999999999999\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(status, 413);
+
+    // 3. Chunked PUT with Expect: 100-continue succeeds and stores exact decoded payload
+    let raw_req = format!(
+        "PUT /docs/chunked.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n6\r\n chunk\r\n0\r\n\r\n"
+    );
+    let mut stream = std::net::TcpStream::connect(srv.addr()).unwrap();
+    std::io::Write::write_all(&mut stream, raw_req.as_bytes()).unwrap();
+    let mut resp = String::new();
+    std::io::Read::read_to_string(&mut stream, &mut resp).unwrap();
+    assert!(resp.contains("100 Continue"), "resp={resp}");
+    assert!(resp.contains("201 Created"), "resp={resp}");
+
+    let (status, _, body) = send_http(
+        srv.addr(),
+        format!(
+            "GET /docs/chunked.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(body, b"hello chunk");
+
+    srv.unmount();
+}

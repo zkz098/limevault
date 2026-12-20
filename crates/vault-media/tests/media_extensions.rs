@@ -135,3 +135,20 @@ fn audio_master_clock_scales_with_playback_speed_and_exif_handles_plain_png() {
     assert_eq!(exif.orientation, 1);
     assert!(!exif.has_details());
 }
+
+#[test]
+fn find_active_cue_binary_search_handles_edges_gaps_and_overlaps() {
+    let cues = parse_srt(
+        "1\n00:00:01,000 --> 00:00:05,000\nBackground\n\n\
+         2\n00:00:02,000 --> 00:00:03,000\nForeground\n\n\
+         3\n00:00:10,000 --> 00:00:12,500\nLater\n",
+    );
+    assert_eq!(find_active_cue(&[], 1000), None);
+    assert_eq!(find_active_cue(&cues, 999), None);
+    assert_eq!(find_active_cue(&cues, 1000), Some("Background"));
+    assert_eq!(find_active_cue(&cues, 2500), Some("Foreground"));
+    assert_eq!(find_active_cue(&cues, 4000), Some("Background"));
+    assert_eq!(find_active_cue(&cues, 7000), None);
+    assert_eq!(find_active_cue(&cues, 12500), Some("Later"));
+    assert_eq!(find_active_cue(&cues, 12501), None);
+}

@@ -85,7 +85,7 @@ pub fn run_trash(action: TrashAction) -> Result<(), Box<dyn std::error::Error>> 
             if vault.trash_file(file_id)? {
                 println!("Moved {file_id} to Trash");
             } else {
-                println!("File not found or already in Trash: {file_id}");
+                return Err(format!("file not found or already in Trash: {file_id}").into());
             }
         }
         TrashAction::Restore {
@@ -97,7 +97,7 @@ pub fn run_trash(action: TrashAction) -> Result<(), Box<dyn std::error::Error>> 
             if vault.restore_file(file_id)? {
                 println!("Restored {file_id} from Trash");
             } else {
-                println!("File not in Trash: {file_id}");
+                return Err(format!("file not in Trash: {file_id}").into());
             }
         }
         TrashAction::Ls {
@@ -192,7 +192,7 @@ pub fn run_keyfile(action: KeyfileAction) -> Result<(), Box<dyn std::error::Erro
             if vault.remove_extra_slot(&slot_id)? {
                 println!("Removed key slot {slot_id_hex}");
             } else {
-                println!("Key slot not found: {slot_id_hex}");
+                return Err(format!("key slot not found: {slot_id_hex}").into());
             }
         }
     }
@@ -218,10 +218,12 @@ pub fn run_rename(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
     match vault.rename_file(file_id, new_name)? {
-        Some(rec) => println!("Renamed {file_id} -> {}", rec.virtual_path),
-        None => println!("File not found: {file_id}"),
+        Some(rec) => {
+            println!("Renamed {file_id} -> {}", rec.virtual_path);
+            Ok(())
+        }
+        None => Err(format!("file not found: {file_id}").into()),
     }
-    Ok(())
 }
 
 pub fn run_note(

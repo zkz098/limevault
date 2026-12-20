@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -7,6 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use foldhash::{HashSet, HashSetExt};
 use vault_crypto::{ChunkSource, CryptoError, VaultKeys, random_bytes_16};
 
 pub use crate::util::encode_hex;
@@ -32,9 +32,17 @@ impl ChunkStore {
     }
 
     pub fn chunk_path(&self, chunk_id: &[u8; 32]) -> PathBuf {
-        let hex = encode_hex(chunk_id);
-        let bucket = &hex[0..2];
-        self.root.join(bucket).join(hex)
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut rel = [0u8; 67];
+        rel[0] = HEX[(chunk_id[0] >> 4) as usize];
+        rel[1] = HEX[(chunk_id[0] & 0x0f) as usize];
+        rel[2] = b'/';
+        for (i, &b) in chunk_id.iter().enumerate() {
+            rel[3 + i * 2] = HEX[(b >> 4) as usize];
+            rel[4 + i * 2] = HEX[(b & 0x0f) as usize];
+        }
+        let rel_str = std::str::from_utf8(&rel).expect("ascii hex");
+        self.root.join(rel_str)
     }
 
     fn ensure_bucket(&self, bucket_byte: u8, parent: &Path) -> Result<(), StoreError> {
@@ -154,11 +162,17 @@ impl ChunkStore {
 
     /// Scan local CAS buckets and return `(chunk_file_count, total_encrypted_bytes)`.
     pub fn disk_usage(&self) -> Result<(u64, u64), StoreError> {
-        let mut count = 0u64;
+        let (ids, total_bytes) = self.local_chunk_inventory()?;
+        Ok((ids.len() as u64, total_bytes))
+    }
+
+    /// Scan local CAS buckets once, returning `(present_chunk_ids, total_encrypted_bytes)`.
+    pub fn local_chunk_inventory(&self) -> Result<(HashSet<[u8; 32]>, u64), StoreError> {
+        let mut ids = HashSet::new();
         let mut total_bytes = 0u64;
         let entries = match fs::read_dir(&self.root) {
             Ok(rd) => rd,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((ids, 0)),
             Err(e) => return Err(StoreError::Io(e)),
         };
         for bucket in entries {
@@ -168,17 +182,21 @@ impl ChunkStore {
             }
             for item in fs::read_dir(bucket.path())? {
                 let item = item?;
-                if item.file_type()?.is_file() {
-                    let name = item.file_name();
-                    if name.to_string_lossy().contains(".tmp.") {
-                        continue;
-                    }
-                    count += 1;
-                    total_bytes = total_bytes.saturating_add(item.metadata()?.len());
+                if !item.file_type()?.is_file() {
+                    continue;
                 }
+                let name = item.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.contains(".tmp.") {
+                    continue;
+                }
+                if let Some(cid) = decode_hex_32(&name_str) {
+                    ids.insert(cid);
+                }
+                total_bytes = total_bytes.saturating_add(item.metadata()?.len());
             }
         }
-        Ok((count, total_bytes))
+        Ok((ids, total_bytes))
     }
 
     pub fn delete_chunk(&self, chunk_id: &[u8; 32]) -> Result<(), StoreError> {
@@ -231,5 +249,28 @@ impl ChunkSource for CasFileChunkSource {
             return Err(CryptoError::AuthenticationFailed);
         }
         Ok(ciphertext)
+    }
+}
+
+fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    let bytes = hex.as_bytes();
+    for i in 0..32 {
+        let hi = hex_nibble(bytes[i * 2])?;
+        let lo = hex_nibble(bytes[i * 2 + 1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }

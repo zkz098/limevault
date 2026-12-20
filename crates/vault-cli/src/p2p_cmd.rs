@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -57,11 +56,7 @@ pub(crate) fn run_p2p(action: P2pAction) -> Result<(), Box<dyn std::error::Error
                     server.local_addr(),
                     !no_mdns
                 );
-                let _ = tokio::task::spawn_blocking(|| {
-                    let mut buf = [0u8; 16];
-                    while std::io::stdin().read(&mut buf).unwrap_or(0) > 0 {}
-                })
-                .await;
+                let _ = crate::mount_cmd::wait_for_stop_signal().await;
                 server.stop();
                 println!("QUIC P2P listener stopped.");
                 Ok::<(), Box<dyn std::error::Error>>(())
