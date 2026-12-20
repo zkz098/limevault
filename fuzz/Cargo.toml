@@ -8,7 +8,9 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
+arbitrary = { version = "1", features = ["derive"] }
 libfuzzer-sys = "0.4"
+uuid = "1"
 vault-crypto = { path = "../crates/vault-crypto" }
 vault-media = { path = "../crates/vault-media" }
 vault-mount = { path = "../crates/vault-mount" }

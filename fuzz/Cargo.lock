@@ -1968,7 +1968,9 @@ dependencies = [
 name = "private-vault-fuzz"
 version = "0.0.0"
 dependencies = [
+ "arbitrary",
  "libfuzzer-sys",
+ "uuid",
  "vault-crypto",
  "vault-media",
  "vault-mount",
