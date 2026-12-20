@@ -21,6 +21,7 @@ mod organize_ui;
 mod p2p_ui;
 mod recent;
 mod scrub_ui;
+mod secrets_qr;
 mod secrets_ui;
 mod security_advanced_ui;
 mod security_ui;

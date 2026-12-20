@@ -68,6 +68,7 @@ lru = "0.13"
 mimalloc = { version = "0.1", default-features = false }
 muda = { version = "0.22", default-features = false, features = ["snapshot"] }
 qrcode = { version = "0.14", default-features = false }
+rqrr = "0.9"
 rayon = "1.10"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030", "renderer-femtovg", "renderer-software"] }

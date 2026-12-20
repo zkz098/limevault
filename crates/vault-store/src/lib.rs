@@ -19,6 +19,7 @@ pub mod perceptual;
 pub mod scrub;
 pub mod secrets;
 pub mod secrets_io;
+pub mod secrets_match;
 pub mod security_api;
 pub mod storage_analysis;
 pub mod stream_io;

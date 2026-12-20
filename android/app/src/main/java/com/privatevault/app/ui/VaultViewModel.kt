@@ -11,6 +11,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
+import com.privatevault.app.autofill.VaultAutofillSessionStore
 import com.privatevault.app.media.createZeroDiskImageLoader
 import com.privatevault.app.security.BiometricKeystore
 import kotlinx.coroutines.Dispatchers
@@ -139,6 +140,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) { createVault(vaultDir, password) }
             }.onSuccess { created ->
                 session = created.session
+                VaultAutofillSessionStore.setSession(created.session)
                 biometricKeystore.clear()
                 _uiState.update {
                     it.copy(
@@ -274,6 +276,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun lockVault() {
         val old = session
         session = null
+        VaultAutofillSessionStore.clear()
         old?.close()
         imageLoader.memoryCache?.clear()
         _uiState.update {
@@ -290,6 +293,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onSessionUnlocked(unlocked: VaultSession) {
         session = unlocked
+        VaultAutofillSessionStore.setSession(unlocked)
         _uiState.update {
             it.copy(
                 hasExistingVault = true,

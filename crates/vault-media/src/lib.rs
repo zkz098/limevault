@@ -17,6 +17,7 @@ pub mod exif_meta;
 pub mod image_pipe;
 pub mod pdf_pipe;
 pub mod perceptual;
+pub mod qr;
 pub mod range_server;
 pub mod subtitles;
 pub mod video;
@@ -58,6 +59,10 @@ pub use pdf_pipe::{
 pub use perceptual::{
     SimilarScanReport, compute_perceptual_hash_bytes, compute_perceptual_hash_rgba,
     scan_similar_photos,
+};
+pub use qr::{
+    decode_otpauth_from_image_bytes, decode_otpauth_from_rgba, decode_qr_from_image_bytes,
+    decode_qr_from_rgba, render_qr_png, render_qr_rgba,
 };
 pub use range_server::EncryptedRangeServer;
 pub use subtitles::{

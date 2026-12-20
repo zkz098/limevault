@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Private Vault Autofill</title>
+  <style>
+    body { width: 300px; margin: 0; padding: 12px; font-family: system-ui, sans-serif; background: #12151a; color: #e8edf2; }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    input { width: 100%; box-sizing: border-box; padding: 7px 8px; margin-bottom: 8px; border-radius: 6px; border: 1px solid #2b3240; background: #1a1f28; color: #e8edf2; }
+    button { padding: 7px 10px; border-radius: 6px; border: none; background: #3b82f6; color: #fff; cursor: pointer; font-size: 12px; }
+    button.sec { background: #262e3d; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding: 8px; margin-top: 6px; border-radius: 8px; background: #1a1f28; border: 1px solid #283040; }
+    .meta { font-size: 11px; color: #94a3b8; }
+    .totp { font-size: 11px; color: #60a5fa; font-weight: 600; }
+    #status { font-size: 11px; color: #94a3b8; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Private Vault Autofill</h1>
+  <div id="unlock-box">
+    <input id="vault-dir" placeholder="Vault directory path" />
+    <input id="vault-pw" type="password" placeholder="Master password" />
+    <button id="btn-unlock">Unlock Vault</button>
+  </div>
+  <div id="unlocked-box" style="display:none;">
+    <div style="display:flex;gap:6px;margin-bottom:8px;">
+      <button id="btn-refresh" class="sec">Refresh</button>
+      <button id="btn-lock" class="sec">Lock</button>
+    </div>
+    <div id="matches"></div>
+  </div>
+  <div id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

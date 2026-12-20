@@ -1,6 +1,8 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod autofill_host;
+mod autofill_reg;
 mod lifecycle_cmd;
 mod mount_cmd;
 mod organize_cmd;
@@ -22,6 +24,7 @@ use vault_store::Vault;
 use vault_sync::{SyncEngine, clone_from_remote, save_remote_config};
 
 use crate::{
+    autofill_host::{AutofillAction, run_autofill},
     lifecycle_cmd::{RemoteAction, StorageAction, run_remote, run_storage},
     mount_cmd::{
         AuditAction, BruteforceAction, Fido2Action, run_audit, run_bruteforce, run_fido2, run_mount,
@@ -227,9 +230,32 @@ enum Command {
         #[command(subcommand)]
         action: PassAction,
     },
+    /// Browser autofill Native Messaging Host and registration
+    Autofill {
+        #[command(subcommand)]
+        action: AutofillAction,
+    },
+}
+
+fn is_native_messaging_launch() -> bool {
+    std::env::args().nth(1).is_some_and(|arg| {
+        arg.starts_with("chrome-extension://")
+            || arg.ends_with("com.privatevault.autofill.json")
+            || arg.ends_with("com.privatevault.autofill.firefox.json")
+    })
 }
 
 fn main() -> ExitCode {
+    if is_native_messaging_launch() {
+        let vault_dir = std::env::var_os("VAULT_DIR").map(PathBuf::from);
+        return match run_autofill(AutofillAction::Host { vault_dir }) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let cli = Cli::parse();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -344,6 +370,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Bruteforce { action } => run_bruteforce(action),
         Command::P2p { action } => run_p2p(action),
         Command::Pass { action } => run_pass(action),
+        Command::Autofill { action } => run_autofill(action),
     }
 }
 

@@ -2018,3 +2018,30 @@ msgstr "Delete"
 
 msgid "Passwords & MFA"
 msgstr "Passwords & MFA"
+
+msgid "Register Autofill"
+msgstr "Register Autofill"
+
+msgid "Scan QR Image"
+msgstr "Scan QR Image"
+
+msgid "Paste QR"
+msgstr "Paste QR"
+
+msgid "Hide QR"
+msgstr "Hide QR"
+
+msgid "Show QR"
+msgstr "Show QR"
+
+msgid "Clipboard does not contain an image."
+msgstr "Clipboard does not contain an image."
+
+msgid "Invalid TOTP secret or URI."
+msgstr "Invalid TOTP secret or URI."
+
+msgid "Registered browser autofill host for {} browser(s)."
+msgstr "Registered browser autofill host for {} browser(s)."
+
+msgid "QR code scanned and TOTP configured."
+msgstr "QR code scanned and TOTP configured."

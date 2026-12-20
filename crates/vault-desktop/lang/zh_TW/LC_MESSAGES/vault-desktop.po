@@ -2018,3 +2018,30 @@ msgstr "刪除"
 
 msgid "Passwords & MFA"
 msgstr "密碼與 MFA"
+
+msgid "Register Autofill"
+msgstr "註冊瀏覽器自動填入"
+
+msgid "Scan QR Image"
+msgstr "掃描圖片匯入"
+
+msgid "Paste QR"
+msgstr "貼上二維碼"
+
+msgid "Hide QR"
+msgstr "隱藏二維碼"
+
+msgid "Show QR"
+msgstr "顯示二維碼"
+
+msgid "Clipboard does not contain an image."
+msgstr "剪貼簿中沒有圖片。"
+
+msgid "Invalid TOTP secret or URI."
+msgstr "無效的 TOTP 金鑰或 URI。"
+
+msgid "Registered browser autofill host for {} browser(s)."
+msgstr "已為 {} 個瀏覽器註冊自動填入宿主。"
+
+msgid "QR code scanned and TOTP configured."
+msgstr "已辨識二維碼並設定 TOTP。"

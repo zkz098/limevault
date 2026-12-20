@@ -15,6 +15,7 @@ use vault_store::{SecretEntry, SecretKind, Vault};
 use crate::{
     MainWindow, SecretItem, SecretsState, clipboard,
     i18n::{tr, tr_fmt},
+    secrets_qr,
 };
 
 /// Keeps the 1-second TOTP countdown timer alive for the lifetime of the desktop window.
@@ -28,6 +29,7 @@ pub fn wire_secrets_callbacks(
 ) -> SecretsRuntime {
     wire_crud_callbacks(ui, Arc::clone(&vault_slot));
     wire_tools_and_io_callbacks(ui, Arc::clone(&vault_slot));
+    wire_qr_and_autofill_callbacks(ui);
 
     let totp_timer = Timer::default();
     let ui_tick = ui.as_weak();
@@ -177,6 +179,46 @@ fn wire_tools_and_io_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc
         secrets.on_export_secrets(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 run_export_dialog(&ui, &vs);
+            }
+        });
+    }
+}
+
+fn wire_qr_and_autofill_callbacks(ui: &MainWindow) {
+    let secrets = ui.global::<SecretsState>();
+    {
+        let ui_weak = ui.as_weak();
+        secrets.on_scan_totp_qr_image(move || {
+            if let Some(ui) = ui_weak.upgrade()
+                && secrets_qr::scan_qr_from_file_dialog(&ui)
+            {
+                refresh_editor_totp(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        secrets.on_scan_totp_qr_clipboard(move || {
+            if let Some(ui) = ui_weak.upgrade()
+                && secrets_qr::scan_qr_from_clipboard(&ui)
+            {
+                refresh_editor_totp(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        secrets.on_toggle_totp_qr(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                secrets_qr::toggle_totp_qr_preview(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        secrets.on_register_browser_autofill(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                secrets_qr::register_desktop_browser_autofill(&ui);
             }
         });
     }
@@ -377,6 +419,7 @@ fn populate_editor(ui: &MainWindow, entry: &SecretEntry) {
             .unwrap_or_default()
             .into(),
     );
+    s.set_show_totp_qr(false);
     s.set_edit_recovery_codes(entry.recovery_codes.join(", ").into());
     s.set_edit_notes(entry.notes.clone().into());
     s.set_edit_strength_label(format_strength(&entry.password).into());
@@ -396,6 +439,7 @@ fn clear_editor(ui: &MainWindow) {
     s.set_edit_totp_input(SharedString::default());
     s.set_edit_totp_code(SharedString::default());
     s.set_edit_totp_remaining(0);
+    s.set_show_totp_qr(false);
     s.set_edit_recovery_codes(SharedString::default());
     s.set_edit_notes(SharedString::default());
     s.set_edit_strength_label(SharedString::default());

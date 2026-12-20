@@ -2018,3 +2018,30 @@ msgstr "删除"
 
 msgid "Passwords & MFA"
 msgstr "密码与 MFA"
+
+msgid "Register Autofill"
+msgstr "注册浏览器自动填充"
+
+msgid "Scan QR Image"
+msgstr "扫码图片导入"
+
+msgid "Paste QR"
+msgstr "粘贴二维码"
+
+msgid "Hide QR"
+msgstr "隐藏二维码"
+
+msgid "Show QR"
+msgstr "显示二维码"
+
+msgid "Clipboard does not contain an image."
+msgstr "剪贴板中没有图片。"
+
+msgid "Invalid TOTP secret or URI."
+msgstr "无效的 TOTP 密钥或 URI。"
+
+msgid "Registered browser autofill host for {} browser(s)."
+msgstr "已为 {} 个浏览器注册自动填充宿主。"
+
+msgid "QR code scanned and TOTP configured."
+msgstr "已识别二维码并配置 TOTP。"

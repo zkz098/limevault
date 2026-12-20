@@ -190,4 +190,51 @@ impl VaultSession {
     pub fn import_secrets_csv(&self, csv: String) -> Result<u32, MobileError> {
         Ok(self.vault_ref().import_secrets_csv(&csv)? as u32)
     }
+
+    pub fn find_secrets_for_origin(
+        &self,
+        origin: String,
+    ) -> Result<Vec<SecretEntryDto>, MobileError> {
+        let entries = self.vault_ref().find_secrets_for_origin(&origin)?;
+        Ok(entries.iter().map(SecretEntryDto::from_entry).collect())
+    }
+
+    pub fn match_android_autofill(
+        &self,
+        package_name: String,
+        web_domain: Option<String>,
+    ) -> Result<Vec<SecretEntryDto>, MobileError> {
+        let entries = self
+            .vault_ref()
+            .match_autofill_secrets(web_domain.as_deref(), Some(package_name.as_str()))?;
+        Ok(entries.iter().map(SecretEntryDto::from_entry).collect())
+    }
+
+    /// Decode an `otpauth://` TOTP/HOTP URI from a QR code image (PNG/JPEG/WebP).
+    pub fn decode_otpauth_qr_image(&self, image_bytes: Vec<u8>) -> Result<String, MobileError> {
+        let (uri, _cfg) =
+            vault_media::decode_otpauth_from_image_bytes(&image_bytes).map_err(|e| {
+                MobileError::InvalidArgument {
+                    reason: e.to_string(),
+                }
+            })?;
+        Ok(uri)
+    }
+
+    /// Render the `otpauth://` QR code of a secret as PNG bytes for easy device transfer.
+    pub fn render_otpauth_qr_png(&self, secret_id: String) -> Result<Vec<u8>, MobileError> {
+        let uuid = Uuid::parse_str(secret_id.trim()).map_err(|_| MobileError::InvalidArgument {
+            reason: format!("invalid secret UUID: {secret_id}"),
+        })?;
+        let Some(entry) = self.vault_ref().get_secret(uuid)? else {
+            return Err(MobileError::NotFound { reason: secret_id });
+        };
+        let otp = entry.totp.as_ref().ok_or_else(|| MobileError::NotFound {
+            reason: "totp".into(),
+        })?;
+        let uri = build_otpauth_uri(otp);
+        vault_media::render_qr_png(&uri, 6).map_err(|e| MobileError::InvalidArgument {
+            reason: e.to_string(),
+        })
+    }
 }

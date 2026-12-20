@@ -39,8 +39,20 @@ pub enum PassAction {
         /// Either an `otpauth://...` URI or a Base32 TOTP secret
         #[arg(long)]
         totp: Option<String>,
+        /// Optional path to a QR code image (PNG/JPG/WebP) containing an `otpauth://` URI
+        #[arg(long)]
+        totp_qr: Option<PathBuf>,
         #[arg(long, default_value = "")]
         notes: String,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Scan a TOTP/HOTP QR code image (PNG/JPG/WebP) and save it directly as an MFA entry
+    ScanQr {
+        vault_dir: PathBuf,
+        image: PathBuf,
+        #[arg(long)]
+        title: Option<String>,
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
     },
@@ -120,11 +132,37 @@ pub fn run_pass(action: PassAction) -> Result<(), Box<dyn std::error::Error>> {
             generate,
             url,
             totp,
+            totp_qr,
             notes,
             password,
-        } => cmd_add(
-            &vault_dir, title, username, secret, generate, url, totp, notes, &password,
-        ),
+        } => {
+            let resolved_totp = match (totp, totp_qr) {
+                (Some(t), _) => Some(t),
+                (None, Some(img_path)) => {
+                    let bytes = fs::read(&img_path)?;
+                    let (uri, _) = vault_media::decode_otpauth_from_image_bytes(&bytes)?;
+                    Some(uri)
+                }
+                (None, None) => None,
+            };
+            cmd_add(
+                &vault_dir,
+                title,
+                username,
+                secret,
+                generate,
+                url,
+                resolved_totp,
+                notes,
+                &password,
+            )
+        }
+        PassAction::ScanQr {
+            vault_dir,
+            image,
+            title,
+            password,
+        } => cmd_scan_qr(&vault_dir, &image, title, &password),
         PassAction::Show {
             vault_dir,
             target,
@@ -364,6 +402,35 @@ fn cmd_import(
         _ => vault.import_secrets_json(&raw)?,
     };
     println!("Imported {count} secret(s) from {}", file.display());
+    Ok(())
+}
+
+fn cmd_scan_qr(
+    vault_dir: &PathBuf,
+    image: &PathBuf,
+    title_override: Option<String>,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = fs::read(image)?;
+    let (_uri, otp) = vault_media::decode_otpauth_from_image_bytes(&bytes)?;
+    let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
+    let title = title_override
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| (!otp.issuer.is_empty()).then(|| otp.issuer.clone()))
+        .or_else(|| (!otp.account_name.is_empty()).then(|| otp.account_name.clone()))
+        .unwrap_or_else(|| "MFA Account".into());
+    let mut entry = SecretEntry::new_login(title, otp.account_name.clone(), String::new());
+    entry.kind = SecretKind::TotpOnly;
+    let code = generate_totp_now(&otp)?;
+    entry.totp = Some(otp);
+    let saved = vault.upsert_secret(entry)?;
+    println!(
+        "Imported TOTP QR '{}' ({}) — live code: {} ({}s remaining)",
+        saved.title,
+        saved.id(),
+        code.code,
+        code.remaining_secs
+    );
     Ok(())
 }
 
