@@ -14,11 +14,13 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-
-        ndk {
-            abiFilters += listOf("arm64-v8a")
-        }
     }
+
+    val requestedAbis = (System.getenv("ANDROID_ABIS") ?: findProperty("androidAbis")?.toString())
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
 
     signingConfigs {
         create("release") {
@@ -33,9 +35,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            ndk {
+                abiFilters += (requestedAbis ?: listOf("arm64-v8a", "x86_64"))
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                abiFilters += (requestedAbis ?: listOf("arm64-v8a"))
+            }
             if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
