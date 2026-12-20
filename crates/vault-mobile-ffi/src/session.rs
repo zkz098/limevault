@@ -177,7 +177,13 @@ impl VaultSession {
             .ok_or_else(|| MobileError::NotFound {
                 reason: format!("file not found: {file_id}"),
             })?;
-        if let Some(prev) = rec.media.as_ref().and_then(|m| m.preview.as_ref()) {
+        let is_animated_format = matches!(
+            rec.mime_type.to_ascii_lowercase().as_str(),
+            "image/gif" | "image/webp"
+        );
+        if !is_animated_format
+            && let Some(prev) = rec.media.as_ref().and_then(|m| m.preview.as_ref())
+        {
             let mut bytes = self.vault.read_asset_bytes(prev)?;
             return Ok(std::mem::take(&mut *bytes));
         }

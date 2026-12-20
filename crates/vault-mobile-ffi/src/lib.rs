@@ -5,6 +5,7 @@
 
 pub mod error;
 pub mod import;
+pub mod media_ops;
 pub mod remote_ops;
 pub mod secrets_ops;
 pub mod security_ops;
@@ -24,15 +25,17 @@ use vault_store::Vault;
 
 pub use crate::error::MobileError;
 pub use crate::import::ImportStreamWriter;
+pub use crate::media_ops::{decode_qr_from_image, decode_thumbhash};
 pub use crate::secrets_ops::{SecretAuditDto, SecretEntryDto, TotpCodeDto};
 pub use crate::session::{RangeStreamHandle, VaultSession};
 pub use crate::stream_io::FileStreamReader;
 pub use crate::sync_ops::clone_remote_vault;
 pub use crate::types::{
-    AlbumItem, AuditLogItem, BruteForcePolicyDto, FileItem, GalleryFilter, KeySlotInfo,
-    LockoutStatusDto, MediaImportMeta, MultiSyncResultDto, OAuthStartDto, P2pPeerInfo,
+    AlbumItem, AuditLogItem, BruteForcePolicyDto, ExifDetailsDto, FileItem, GalleryFilter,
+    KeySlotInfo, LockoutStatusDto, MediaImportMeta, MultiSyncResultDto, OAuthStartDto, P2pPeerInfo,
     RemoteProfileDto, RemoteSyncConfig, RemoteSyncOutcomeDto, SyncPrefsDto, SyncResult,
-    SyncRuntimeEnvDto, TagSummaryItem, TransferPolicyDto, VaultSummary,
+    SyncRuntimeEnvDto, TagSummaryItem, ThumbHashRgbaDto, TransferPolicyDto, VaultSummary,
+    VerifyReportDto,
 };
 
 /// Result returned when initializing a brand-new vault.

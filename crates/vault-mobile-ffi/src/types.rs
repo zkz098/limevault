@@ -300,3 +300,33 @@ pub struct OAuthStartDto {
     pub code_verifier: String,
     pub state: String,
 }
+
+/// Full-vault cryptographic integrity verification report DTO.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VerifyReportDto {
+    pub files_checked: u64,
+    pub chunks_checked: u64,
+    pub failed_count: u64,
+    pub failure_samples: Vec<String>,
+}
+
+/// Structured EXIF & GPS metadata extracted from an image file.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ExifDetailsDto {
+    pub camera: Option<String>,
+    pub lens: Option<String>,
+    pub exposure: Option<String>,
+    pub captured_at: Option<String>,
+    pub software: Option<String>,
+    pub orientation: u32,
+    pub gps_coords: Option<String>,
+    pub has_details: bool,
+}
+
+/// Decoded RGBA bitmap buffer for a ThumbHash placeholder.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ThumbHashRgbaDto {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}

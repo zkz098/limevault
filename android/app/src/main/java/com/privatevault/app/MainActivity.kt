@@ -1,12 +1,15 @@
 package com.privatevault.app
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -29,6 +32,7 @@ import com.privatevault.app.ui.SecuritySettingsSheet
 import com.privatevault.app.ui.SyncDialog
 import com.privatevault.app.ui.VaultViewModel
 import com.privatevault.app.ui.ViewerScreen
+import uniffi.vault_mobile_ffi.FileItem
 import uniffi.vault_mobile_ffi.GalleryFilter
 
 class MainActivity : FragmentActivity() {
@@ -71,6 +75,8 @@ class MainActivity : FragmentActivity() {
                 Surface {
                     val state by viewModel.uiState.collectAsState()
                     var pendingKeyfileLabel by remember { mutableStateOf("Android Keyfile") }
+                    var pendingExportFile by remember { mutableStateOf<FileItem?>(null) }
+                    var pendingBatchExportIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
                     val importLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -96,6 +102,32 @@ class MainActivity : FragmentActivity() {
                         contract = ActivityResultContracts.OpenDocument(),
                     ) { uri -> if (uri != null) viewModel.enrollExistingKeyfile(pendingKeyfileLabel, uri) }
 
+                    val exportSingleLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.CreateDocument("*/*"),
+                    ) { uri ->
+                        val target = pendingExportFile
+                        pendingExportFile = null
+                        if (uri != null && target != null) {
+                            viewModel.exportFileToUri(target.id, uri)
+                        }
+                    }
+
+                    val exportTreeLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.OpenDocumentTree(),
+                    ) { treeUri ->
+                        val ids = pendingBatchExportIds
+                        pendingBatchExportIds = emptySet()
+                        if (treeUri != null && ids.isNotEmpty()) {
+                            viewModel.batchExportFilesToTree(ids, treeUri)
+                        }
+                    }
+
+                    val deleteSourceLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.StartIntentSenderForResult(),
+                    ) { res ->
+                        viewModel.onSourceDeleteResult(res.resultCode == Activity.RESULT_OK)
+                    }
+
                     val activeSession = viewModel.currentSession()
                     val selected = state.selectedFile
 
@@ -116,16 +148,23 @@ class MainActivity : FragmentActivity() {
                             ViewerScreen(
                                 item = selected,
                                 albums = state.albums,
+                                activeAlbumId = state.selectedAlbumId,
                                 isInTrash = state.filter == GalleryFilter.TRASH,
                                 session = activeSession,
                                 imageLoader = viewModel.imageLoader,
                                 onBack = { viewModel.openFile(null) },
                                 onToggleFavorite = { viewModel.toggleFavorite(selected) },
                                 onSaveNote = { note -> viewModel.updateNote(selected.id, note) },
+                                onSaveTextContent = { text -> viewModel.updateTextContent(selected.id, text) },
                                 onRename = { name -> viewModel.renameFile(selected.id, name) },
                                 onAddTag = { tag -> viewModel.addTag(selected.id, tag) },
                                 onRemoveTag = { tag -> viewModel.removeTag(selected.id, tag) },
                                 onAddToAlbum = { aid -> viewModel.addFileToAlbum(aid, selected.id) },
+                                onRemoveFromAlbum = { aid -> viewModel.removeFileFromAlbum(aid, selected.id) },
+                                onExportFile = { file ->
+                                    pendingExportFile = file
+                                    exportSingleLauncher.launch(file.name)
+                                },
                                 onHydrate = { viewModel.hydrateFile(selected.id) },
                                 onSendLanDrop = { url -> viewModel.sendToLanDrop(selected.id, url) },
                                 onTrash = { viewModel.trashFile(selected.id) },
@@ -140,12 +179,37 @@ class MainActivity : FragmentActivity() {
                                 imageLoader = viewModel.imageLoader,
                                 onFilterSelected = viewModel::setFilter,
                                 onAlbumSelected = viewModel::selectAlbum,
-                                onTagSelected = viewModel::selectTag,
+                                onTagToggled = viewModel::toggleTag,
                                 onCreateAlbum = viewModel::createAlbum,
                                 onDeleteAlbum = viewModel::deleteAlbum,
+                                onCreateNote = viewModel::createTextNote,
                                 onEmptyTrash = viewModel::emptyTrash,
                                 onSearchChange = viewModel::setSearchQuery,
                                 onFileClick = viewModel::openFile,
+                                onBatchTrash = viewModel::batchTrashFiles,
+                                onBatchDeletePermanently = viewModel::batchDeletePermanently,
+                                onBatchAddToAlbum = viewModel::batchAddFilesToAlbum,
+                                onBatchRemoveFromAlbum = viewModel::batchRemoveFilesFromAlbum,
+                                onBatchExport = { ids ->
+                                    pendingBatchExportIds = ids
+                                    exportTreeLauncher.launch(null)
+                                },
+                                onRequestDeleteSourceUris = { uris ->
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        runCatching {
+                                            val pi = MediaStore.createDeleteRequest(contentResolver, uris)
+                                            deleteSourceLauncher.launch(
+                                                IntentSenderRequest.Builder(pi.intentSender).build(),
+                                            )
+                                        }.onFailure { viewModel.onSourceDeleteResult(false) }
+                                    } else {
+                                        val deleted = uris.count { uri ->
+                                            runCatching { contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+                                        }
+                                        viewModel.onSourceDeleteResult(deleted > 0)
+                                    }
+                                },
+                                onDismissPendingSourceDelete = viewModel::dismissPendingSourceDelete,
                                 onImportClick = { importLauncher.launch(arrayOf("*/*")) },
                                 onCameraClick = { cameraLauncher.launch(null) },
                                 onSyncClick = { viewModel.openSyncDialog(true) },
@@ -161,6 +225,9 @@ class MainActivity : FragmentActivity() {
                         SyncDialog(
                             initialConfig = state.savedRemoteConfig,
                             initialPrefs = state.syncPrefs,
+                            bgSyncIntervalMinutes = state.bgSyncIntervalMinutes,
+                            bgSyncWifiOnly = state.bgSyncWifiOnly,
+                            bgSyncChargingOnly = state.bgSyncChargingOnly,
                             p2pPeers = state.p2pPeers,
                             p2pDiscovering = state.p2pDiscovering,
                             onDismiss = { viewModel.openSyncDialog(false) },
@@ -169,6 +236,7 @@ class MainActivity : FragmentActivity() {
                                 viewModel.openSyncDialog(false)
                                 viewModel.syncNow()
                             },
+                            onConfigureBackgroundSync = viewModel::configureBackgroundSync,
                             onDiscoverP2p = viewModel::discoverP2pPeers,
                             onSyncP2pPeer = { addr ->
                                 viewModel.openSyncDialog(false)
@@ -182,7 +250,9 @@ class MainActivity : FragmentActivity() {
                             state = state,
                             onDismiss = { viewModel.openSecuritySheet(false) },
                             onEnrollBiometric = { viewModel.enrollBiometrics(this) },
+                            onDisableBiometric = viewModel::disableBiometrics,
                             onAutoLockChange = viewModel::setAutoLockSeconds,
+                            onVerifyAll = viewModel::verifyAllIntegrity,
                             onChangePassword = viewModel::changePassword,
                             onRotateRecovery = viewModel::rotateRecoveryKey,
                             onSplitShamir = viewModel::splitShamirShares,

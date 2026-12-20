@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -26,16 +25,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.privatevault.app.security.SensitiveClipboard
 import uniffi.vault_mobile_ffi.BruteForcePolicyDto
+import java.util.Locale
 
 @Composable
 fun SecuritySettingsSheet(
     state: VaultUiState,
     onDismiss: () -> Unit,
     onEnrollBiometric: () -> Unit,
+    onDisableBiometric: () -> Unit,
     onAutoLockChange: (Int) -> Unit,
+    onVerifyAll: () -> Unit,
     onChangePassword: (String, String) -> Unit,
     onRotateRecovery: (String, (String) -> Unit) -> Unit,
     onSplitShamir: (String, Int, Int, (List<String>) -> Unit) -> Unit,
@@ -47,6 +51,7 @@ fun SecuritySettingsSheet(
     onUpdateBruteForce: (BruteForcePolicyDto) -> Unit,
     onClearAuditLogs: () -> Unit,
 ) {
+    val context = LocalContext.current
     var curPw by remember { mutableStateOf("") }
     var newPw by remember { mutableStateOf("") }
     var rotatedKey by remember { mutableStateOf<String?>(null) }
@@ -54,10 +59,11 @@ fun SecuritySettingsSheet(
     var keyfileLabel by remember { mutableStateOf("Android Keyfile") }
     var duressRealPw by remember { mutableStateOf("") }
     var duressPw by remember { mutableStateOf("") }
+    var clipboardNotice by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("安全中心") },
+        title = { Text("安全中心与存储统计") },
         text = {
             Column(
                 modifier = Modifier
@@ -65,9 +71,59 @@ fun SecuritySettingsSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (state.canBiometricUnlock && !state.isBiometricEnrolled) {
-                    Button(onClick = onEnrollBiometric, modifier = Modifier.fillMaxWidth()) {
-                        Text("启用指纹 / 面容快捷解锁")
+                // Storage stats & full-vault integrity verification
+                state.summary?.let { s ->
+                    Text("存储统计与完整性校验", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "文件：${s.fileCount} 个（回收站 ${s.trashedCount}） · 明文总计：${formatBytes(s.totalPlainBytes.toLong())} · 去重密文块：${s.uniqueChunkCount}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onVerifyAll,
+                        enabled = !state.isVerifying,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (state.isVerifying) "正在校验全库密文与哈希..." else "执行全库完整性校验 (verify_all)")
+                    }
+                    state.verifyReport?.let { rep ->
+                        val color = if (rep.failedCount == 0uL) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                        Text(
+                            text = if (rep.failedCount == 0uL) {
+                                "校验通过：已验证 ${rep.filesChecked} 个文件 / ${rep.chunksChecked} 个块"
+                            } else {
+                                "发现 ${rep.failedCount} 个异常文件（共查 ${rep.filesChecked} 个）"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = color,
+                        )
+                        rep.failureSamples.forEach { sample ->
+                            Text(sample, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    HorizontalDivider()
+                }
+
+                // Biometrics enroll / reset / disable
+                if (state.canBiometricUnlock) {
+                    Text("硬件生物识别解锁", style = MaterialTheme.typography.titleSmall)
+                    if (!state.isBiometricEnrolled) {
+                        Button(onClick = onEnrollBiometric, modifier = Modifier.fillMaxWidth()) {
+                            Text("启用指纹 / 面容快捷解锁")
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onEnrollBiometric, modifier = Modifier.weight(1f)) {
+                                Text("重新录入")
+                            }
+                            OutlinedButton(onClick = onDisableBiometric, modifier = Modifier.weight(1f)) {
+                                Text("关闭生物识别")
+                            }
+                        }
                     }
                 }
 
@@ -112,14 +168,37 @@ fun SecuritySettingsSheet(
                 }
                 rotatedKey?.let { key ->
                     Text(text = "新恢复密钥：$key", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    OutlinedButton(
-                        onClick = { onSplitShamir(key, 2, 3) { shamirShares = it } },
-                    ) { Text("生成 2-of-3 Shamir 分片") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                SensitiveClipboard.copySensitive(context, "Recovery Key", key)
+                                clipboardNotice = "已安全复制恢复密钥（30秒后自动清空）"
+                            },
+                        ) { Text("安全复制") }
+                        OutlinedButton(
+                            onClick = { onSplitShamir(key, 2, 3) { shamirShares = it } },
+                        ) { Text("生成 2-of-3 分片") }
+                    }
                 }
                 if (shamirShares.isNotEmpty()) {
-                    shamirShares.forEach { sh ->
-                        Text(sh, style = MaterialTheme.typography.labelSmall)
+                    shamirShares.forEachIndexed { idx, sh ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(sh, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = {
+                                    SensitiveClipboard.copySensitive(context, "Shamir Share ${idx + 1}", sh)
+                                    clipboardNotice = "已安全复制分片 #${idx + 1}（30秒后自动清空）"
+                                },
+                            ) { Text("复制") }
+                        }
                     }
+                }
+                clipboardNotice?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                 }
 
                 HorizontalDivider()
@@ -221,4 +300,13 @@ fun SecuritySettingsSheet(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
+}
+
+internal fun formatBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KiB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MiB", mb)
+    return String.format(Locale.US, "%.2f GiB", mb / 1024.0)
 }

@@ -1,12 +1,15 @@
 package com.privatevault.app.media
 
 import android.content.Context
+import android.os.Build
 import coil3.ImageLoader
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
@@ -18,11 +21,12 @@ import uniffi.vault_mobile_ffi.VaultSession
 data class VaultImageRequest(
     val fileId: String,
     val fullPreview: Boolean = false,
+    val mimeType: String? = null,
 )
 
 /**
- * Builds a Coil 3 ImageLoader with disk caching strictly disabled so decrypted thumbnails
- * and previews are never written to flash storage.
+ * Builds a Coil 3 ImageLoader with disk caching strictly disabled so decrypted thumbnails,
+ * previews, and animated GIF/WebP frames are never written to flash storage.
  */
 fun createZeroDiskImageLoader(
     context: Context,
@@ -36,6 +40,11 @@ fun createZeroDiskImageLoader(
                 .build()
         }
         .components {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                add(AnimatedImageDecoder.Factory())
+            } else {
+                add(GifDecoder.Factory())
+            }
             add(VaultImageKeyer())
             add(VaultImageFetcherFactory(sessionProvider))
         }
@@ -64,10 +73,14 @@ private class VaultImageFetcherFactory(
             } else {
                 session.readThumbnailBytes(data.fileId)
             }
+            val resolvedMime = when {
+                data.fullPreview && !data.mimeType.isNullOrBlank() -> data.mimeType
+                else -> "image/jpeg"
+            }
             val buffer = Buffer().write(bytes)
             SourceFetchResult(
                 source = ImageSource(source = buffer, fileSystem = FileSystem.SYSTEM),
-                mimeType = "image/jpeg",
+                mimeType = resolvedMime,
                 dataSource = DataSource.MEMORY,
             )
         }

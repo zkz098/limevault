@@ -86,8 +86,13 @@ dependencies {
     // UniFFI Kotlin runtime requires JNA AAR for Android native library loading
     implementation("net.java.dev.jna:jna:5.15.0@aar")
 
-    // Zero-disk-cache in-memory image decoding
+    // Zero-disk-cache in-memory image decoding (+ animated GIF / WebP support)
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")
+    implementation("io.coil-kt.coil3:coil-gif:3.0.4")
+
+    // Background periodic sync with Wi-Fi / charging constraints & foreground progress
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.documentfile:documentfile:1.0.1")
 
     // Media3 ExoPlayer for zero-disk-plaintext video/audio streaming
     implementation("androidx.media3:media3-exoplayer:1.5.1")

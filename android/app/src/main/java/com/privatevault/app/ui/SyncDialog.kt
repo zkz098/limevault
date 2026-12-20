@@ -47,11 +47,15 @@ private enum class RemoteKind(val label: String) {
 fun SyncDialog(
     initialConfig: RemoteSyncConfig?,
     initialPrefs: SyncPrefsDto,
+    bgSyncIntervalMinutes: Long,
+    bgSyncWifiOnly: Boolean,
+    bgSyncChargingOnly: Boolean,
     p2pPeers: List<P2pPeerInfo>,
     p2pDiscovering: Boolean,
     onDismiss: () -> Unit,
     onSaveAndSync: (RemoteSyncConfig, SyncPrefsDto) -> Unit,
     onQuickSync: () -> Unit,
+    onConfigureBackgroundSync: (Long, Boolean, Boolean) -> Unit,
     onDiscoverP2p: () -> Unit,
     onSyncP2pPeer: (String) -> Unit,
 ) {
@@ -279,6 +283,52 @@ fun SyncDialog(
                             label = { Text(label) },
                         )
                     }
+                }
+
+                HorizontalDivider()
+                var bgInterval by remember(bgSyncIntervalMinutes) { mutableStateOf(bgSyncIntervalMinutes) }
+                var wifiOnly by remember(bgSyncWifiOnly) { mutableStateOf(bgSyncWifiOnly) }
+                var chargingOnly by remember(bgSyncChargingOnly) { mutableStateOf(bgSyncChargingOnly) }
+                Text("后台定时同步 (WorkManager)", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0L to "关闭", 15L to "15m", 60L to "1h", 360L to "6h").forEach { (mins, label) ->
+                        FilterChip(
+                            selected = bgInterval == mins,
+                            onClick = {
+                                bgInterval = mins
+                                onConfigureBackgroundSync(bgInterval, wifiOnly, chargingOnly)
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("仅在 Wi-Fi 下后台同步", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        checked = wifiOnly,
+                        onCheckedChange = {
+                            wifiOnly = it
+                            onConfigureBackgroundSync(bgInterval, wifiOnly, chargingOnly)
+                        },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("仅在充电时后台同步", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        checked = chargingOnly,
+                        onCheckedChange = {
+                            chargingOnly = it
+                            onConfigureBackgroundSync(bgInterval, wifiOnly, chargingOnly)
+                        },
+                    )
                 }
 
                 HorizontalDivider()

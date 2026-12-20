@@ -5,7 +5,7 @@ use vault_store::{BruteForcePolicy, Vault, encode_hex};
 
 use crate::error::MobileError;
 use crate::session::VaultSession;
-use crate::types::{AuditLogItem, BruteForcePolicyDto, KeySlotInfo};
+use crate::types::{AuditLogItem, BruteForcePolicyDto, KeySlotInfo, VerifyReportDto};
 
 #[uniffi::export]
 impl VaultSession {
@@ -110,6 +110,24 @@ impl VaultSession {
             max_backoff_secs: policy.max_backoff_secs,
         })?;
         Ok(())
+    }
+
+    /// Cryptographically verify every file and derivative chunk in the vault.
+    pub fn verify_all_integrity(&self) -> Result<VerifyReportDto, MobileError> {
+        let report = self.vault.verify_all()?;
+        let failed_count = report.failures.len() as u64;
+        let failure_samples = report
+            .failures
+            .into_iter()
+            .take(10)
+            .map(|f| format!("{}: {}", f.virtual_path, f.reason))
+            .collect();
+        Ok(VerifyReportDto {
+            files_checked: report.files_checked,
+            chunks_checked: report.chunks_checked,
+            failed_count,
+            failure_samples,
+        })
     }
 }
 

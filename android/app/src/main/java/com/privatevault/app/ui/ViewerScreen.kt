@@ -2,6 +2,8 @@ package com.privatevault.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -25,12 +27,16 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -38,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -51,6 +58,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,38 +80,51 @@ import coil3.compose.AsyncImage
 import com.privatevault.app.media.VaultImageRequest
 import com.privatevault.app.media.VaultMediaDataSource
 import com.privatevault.app.media.VaultPdfProxy
+import com.privatevault.app.security.SensitiveClipboard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.vault_mobile_ffi.AlbumItem
+import uniffi.vault_mobile_ffi.ExifDetailsDto
 import uniffi.vault_mobile_ffi.FileItem
 import uniffi.vault_mobile_ffi.VaultSession
+import uniffi.vault_mobile_ffi.decodeQrFromImage
+import java.io.ByteArrayOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ViewerScreen(
     item: FileItem,
     albums: List<AlbumItem>,
+    activeAlbumId: String?,
     isInTrash: Boolean,
     session: VaultSession,
     imageLoader: ImageLoader,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSaveNote: (String) -> Unit,
+    onSaveTextContent: (String) -> Unit,
     onRename: (String) -> Unit,
     onAddTag: (String) -> Unit,
     onRemoveTag: (String) -> Unit,
     onAddToAlbum: (String) -> Unit,
+    onRemoveFromAlbum: (String) -> Unit,
+    onExportFile: (FileItem) -> Unit,
     onHydrate: () -> Unit,
     onSendLanDrop: (String) -> Unit,
     onTrash: () -> Unit,
     onRestore: () -> Unit,
     onDeletePermanently: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showNoteDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
     var showAlbumDialog by remember { mutableStateOf(false) }
     var showLanDropDialog by remember { mutableStateOf(false) }
+    var showExifDialog by remember { mutableStateOf(false) }
+    var isEditingText by remember(item.id) { mutableStateOf(false) }
     val isHydrated = remember(item.id, item.plainSize) {
         runCatching { session.isFileHydrated(item.id) }.getOrDefault(true)
     }
@@ -124,6 +145,11 @@ fun ViewerScreen(
                         }
                     }
                     if (!isInTrash) {
+                        if (item.isText) {
+                            IconButton(onClick = { isEditingText = !isEditingText }) {
+                                Icon(Icons.Default.Edit, contentDescription = "编辑文本")
+                            }
+                        }
                         IconButton(onClick = onToggleFavorite) {
                             Icon(
                                 imageVector = if (item.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -131,11 +157,17 @@ fun ViewerScreen(
                                 tint = if (item.favorite) Color(0xFFFF5252) else MaterialTheme.colorScheme.onSurface,
                             )
                         }
+                        IconButton(onClick = { showExifDialog = true }) {
+                            Icon(Icons.Default.Info, contentDescription = "详情与 EXIF")
+                        }
+                        IconButton(onClick = { onExportFile(item) }) {
+                            Icon(Icons.Default.Download, contentDescription = "安全导出")
+                        }
                         IconButton(onClick = { showTagDialog = true }) {
                             Icon(Icons.Default.Label, contentDescription = "标签")
                         }
                         IconButton(onClick = { showAlbumDialog = true }) {
-                            Icon(Icons.Default.FolderSpecial, contentDescription = "加入相册")
+                            Icon(Icons.Default.FolderSpecial, contentDescription = "相册")
                         }
                         IconButton(onClick = { showNoteDialog = true }) {
                             Icon(Icons.Default.EditNote, contentDescription = "备注")
@@ -172,10 +204,63 @@ fun ViewerScreen(
                 item.isImage -> ZoomableEncryptedImage(item = item, imageLoader = imageLoader)
                 item.isVideo || item.isAudio -> ZeroDiskMediaPlayer(item = item, session = session)
                 item.isPdf -> ZeroDiskPdfViewer(item = item, session = session)
-                item.isText -> EncryptedTextViewer(item = item, session = session)
+                item.isText -> EncryptedTextViewer(
+                    item = item,
+                    session = session,
+                    isEditing = isEditingText,
+                    onSave = { updated ->
+                        onSaveTextContent(updated)
+                        isEditingText = false
+                    },
+                    onCancelEdit = { isEditingText = false },
+                )
                 else -> Text("暂不支持内联预览此类型：${item.mimeType}", color = Color.White)
             }
         }
+    }
+
+    if (showExifDialog) {
+        var exif by remember(item.id) { mutableStateOf<ExifDetailsDto?>(null) }
+        var loading by remember(item.id) { mutableStateOf(item.isImage) }
+        LaunchedEffect(item.id) {
+            if (item.isImage) {
+                exif = withContext(Dispatchers.IO) {
+                    runCatching { session.extractFileExif(item.id) }.getOrNull()
+                }
+                loading = false
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showExifDialog = false },
+            title = { Text("文件详情与 EXIF 元数据") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("文件名：${item.name}", style = MaterialTheme.typography.bodySmall)
+                    Text("类型：${item.mimeType}", style = MaterialTheme.typography.bodySmall)
+                    Text("大小：${formatBytes(item.plainSize.toLong())}", style = MaterialTheme.typography.bodySmall)
+                    if (item.width > 0u && item.height > 0u) {
+                        Text("分辨率：${item.width} × ${item.height}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (item.isImage) {
+                        Spacer(Modifier.height(4.dp))
+                        when {
+                            loading -> Text("正在解析 EXIF...", style = MaterialTheme.typography.bodySmall)
+                            exif?.hasDetails == true -> {
+                                val e = exif!!
+                                e.camera?.let { Text("相机：$it", style = MaterialTheme.typography.bodySmall) }
+                                e.lens?.let { Text("镜头：$it", style = MaterialTheme.typography.bodySmall) }
+                                e.exposure?.let { Text("曝光：$it", style = MaterialTheme.typography.bodySmall) }
+                                e.capturedAt?.let { Text("拍摄时间：$it", style = MaterialTheme.typography.bodySmall) }
+                                e.software?.let { Text("软件：$it", style = MaterialTheme.typography.bodySmall) }
+                                e.gpsCoords?.let { Text("GPS 坐标：$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                            }
+                            else -> Text("未检测到 EXIF / GPS 元数据", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showExifDialog = false }) { Text("关闭") } },
+        )
     }
 
     if (showNoteDialog) {
@@ -184,12 +269,19 @@ fun ViewerScreen(
             onDismissRequest = { showNoteDialog = false },
             title = { Text("加密备注") },
             text = {
-                OutlinedTextField(
-                    value = noteDraft,
-                    onValueChange = { noteDraft = it },
-                    minLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = noteDraft,
+                        onValueChange = { noteDraft = it },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (noteDraft.isNotBlank()) {
+                        TextButton(
+                            onClick = { SensitiveClipboard.copySensitive(context, "Vault Note", noteDraft) },
+                        ) { Text("安全复制备注（30s 自动清空）") }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = { onSaveNote(noteDraft); showNoteDialog = false }) { Text("保存") }
@@ -265,9 +357,15 @@ fun ViewerScreen(
     if (showAlbumDialog) {
         AlertDialog(
             onDismissRequest = { showAlbumDialog = false },
-            title = { Text("添加到虚拟相册") },
+            title = { Text("虚拟相册管理") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (activeAlbumId != null) {
+                        OutlinedButton(
+                            onClick = { onRemoveFromAlbum(activeAlbumId); showAlbumDialog = false },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("从当前相册移除此文件") }
+                    }
                     if (albums.isEmpty()) {
                         Text("暂无虚拟相册，请在图库页面先创建相册。")
                     } else {
@@ -275,7 +373,7 @@ fun ViewerScreen(
                             TextButton(
                                 onClick = { onAddToAlbum(alb.id); showAlbumDialog = false },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("${alb.name} (${alb.itemCount})") }
+                            ) { Text("加入：${alb.name} (${alb.itemCount})") }
                         }
                     }
                 }
@@ -288,12 +386,47 @@ fun ViewerScreen(
 
     if (showLanDropDialog) {
         var dropUrl by remember { mutableStateOf("http://") }
+        var scanStatus by remember { mutableStateOf<String?>(null) }
+        val qrCameraLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.TakePicturePreview(),
+        ) { bmp ->
+            if (bmp != null) {
+                scope.launch {
+                    scanStatus = "正在离线解码二维码..."
+                    val decoded = withContext(Dispatchers.IO) {
+                        val bytes = ByteArrayOutputStream().use { out ->
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                            out.toByteArray()
+                        }
+                        runCatching { decodeQrFromImage(bytes) }.getOrDefault(emptyList())
+                    }
+                    val found = decoded.firstOrNull { it.startsWith("http://") && it.contains('#') }
+                        ?: decoded.firstOrNull()
+                    if (found != null) {
+                        dropUrl = found
+                        scanStatus = "已识别 LAN Drop 链接"
+                    } else {
+                        scanStatus = "未识别到有效二维码，请对准桌面端 LAN Drop 二维码重试"
+                    }
+                }
+            }
+        }
         AlertDialog(
             onDismissRequest = { showLanDropDialog = false },
             title = { Text("局域网加密发送到桌面端") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("粘贴桌面端 LAN Drop 显示的完整 URL（含 #密钥片段）：", style = MaterialTheme.typography.bodySmall)
+                    Text("扫码或粘贴桌面端 LAN Drop 显示的完整 URL（含 #密钥片段）：", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        onClick = { qrCameraLauncher.launch(null) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                        Text(" 拍照扫描桌面端二维码")
+                    }
+                    scanStatus?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
                     OutlinedTextField(
                         value = dropUrl,
                         onValueChange = { dropUrl = it },
@@ -321,7 +454,11 @@ private fun ZoomableEncryptedImage(item: FileItem, imageLoader: ImageLoader) {
         offset = if (scale > 1f) offset + panChange else Offset.Zero
     }
     AsyncImage(
-        model = VaultImageRequest(fileId = item.id, fullPreview = true),
+        model = VaultImageRequest(
+            fileId = item.id,
+            fullPreview = true,
+            mimeType = item.mimeType,
+        ),
         imageLoader = imageLoader,
         contentDescription = item.name,
         contentScale = ContentScale.Fit,
@@ -416,22 +553,54 @@ private fun ZeroDiskPdfViewer(item: FileItem, session: VaultSession) {
 }
 
 @Composable
-private fun EncryptedTextViewer(item: FileItem, session: VaultSession) {
-    var content by remember(item.id) { mutableStateOf("正在解密...") }
-    LaunchedEffect(item.id) {
-        content = withContext(Dispatchers.IO) {
+private fun EncryptedTextViewer(
+    item: FileItem,
+    session: VaultSession,
+    isEditing: Boolean,
+    onSave: (String) -> Unit,
+    onCancelEdit: () -> Unit,
+) {
+    var content by remember(item.id, item.plainSize) { mutableStateOf("正在解密...") }
+    var draft by remember(item.id, item.plainSize) { mutableStateOf("") }
+    LaunchedEffect(item.id, item.plainSize) {
+        val loaded = withContext(Dispatchers.IO) {
             runCatching { session.readDisplayBytes(item.id).toString(Charsets.UTF_8) }
                 .getOrElse { "读取失败：${it.message}" }
         }
+        content = loaded
+        draft = loaded
     }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
-            .verticalScroll(rememberScrollState())
             .padding(16.dp),
     ) {
-        Text(text = content, style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(24.dp))
+        if (isEditing) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = { draft = content; onCancelEdit() }) { Text("取消") }
+                TextButton(onClick = { onSave(draft) }) { Text("加密保存") }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(text = content, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(24.dp))
+            }
+        }
     }
 }

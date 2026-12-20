@@ -154,39 +154,103 @@ fun LockScreen(
 
         when {
             !state.hasExistingVault && activeTab == LockTab.CLONE -> {
+                var cloneBackend by remember { mutableStateOf("webdav") }
+                var s3Region by remember { mutableStateOf("auto") }
+                var s3Bucket by remember { mutableStateOf("") }
+                var accessKey by remember { mutableStateOf("") }
+                var secretKey by remember { mutableStateOf("") }
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    listOf("webdav" to "WebDAV", "s3" to "S3 / R2", "oss" to "阿里云 OSS").forEachIndexed { idx, (id, label) ->
+                        SegmentedButton(
+                            selected = cloneBackend == id,
+                            onClick = { cloneBackend = id },
+                            shape = SegmentedButtonDefaults.itemShape(idx, 3),
+                        ) { Text(label) }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = endpoint,
                     onValueChange = { endpoint = it },
-                    label = { Text("WebDAV 服务器地址") },
+                    label = {
+                        Text(
+                            when (cloneBackend) {
+                                "s3" -> "S3 / R2 Endpoint URL"
+                                "oss" -> "OSS Endpoint (如 https://oss-cn-hangzhou.aliyuncs.com)"
+                                else -> "WebDAV 服务器地址"
+                            }
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
+                if (cloneBackend == "s3" || cloneBackend == "oss") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = s3Bucket,
+                            onValueChange = { s3Bucket = it },
+                            label = { Text("Bucket") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (cloneBackend == "s3") {
+                            OutlinedTextField(
+                                value = s3Region,
+                                onValueChange = { s3Region = it },
+                                label = { Text("Region") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = accessKey,
+                            onValueChange = { accessKey = it },
+                            label = { Text("Access Key ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = secretKey,
+                            onValueChange = { secretKey = it },
+                            label = { Text("Secret Key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it },
+                            label = { Text("用户名") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = remotePassword,
+                            onValueChange = { remotePassword = it },
+                            label = { Text("服务密码") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 OutlinedTextField(
                     value = remoteRoot,
                     onValueChange = { remoteRoot = it },
-                    label = { Text("远端目录") },
+                    label = { Text("远端目录 / 前缀") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it },
-                        label = { Text("用户名") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = remotePassword,
-                        onValueChange = { remotePassword = it },
-                        label = { Text("服务密码") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = password,
@@ -199,12 +263,15 @@ fun LockScreen(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = {
-                        onCloneRemote(
-                            password,
-                            RemoteSyncConfig.WebDav(endpoint, username, remotePassword, remoteRoot),
-                        )
+                        val cfg = when (cloneBackend) {
+                            "s3" -> RemoteSyncConfig.S3(endpoint, s3Region, s3Bucket, accessKey, secretKey, remoteRoot)
+                            "oss" -> RemoteSyncConfig.Oss(endpoint, s3Bucket, accessKey, secretKey, remoteRoot)
+                            else -> RemoteSyncConfig.WebDav(endpoint, username, remotePassword, remoteRoot)
+                        }
+                        onCloneRemote(password, cfg)
                     },
-                    enabled = !state.isBusy && password.isNotEmpty() && endpoint.isNotBlank(),
+                    enabled = !state.isBusy && password.isNotEmpty() && endpoint.isNotBlank() &&
+                        (cloneBackend == "webdav" || s3Bucket.isNotBlank()),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.CloudDownload, contentDescription = null)

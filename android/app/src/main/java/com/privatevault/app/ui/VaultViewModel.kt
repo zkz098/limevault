@@ -7,13 +7,16 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
 import com.privatevault.app.autofill.VaultAutofillSessionStore
+import com.privatevault.app.media.ThumbHashCache
 import com.privatevault.app.media.createZeroDiskImageLoader
 import com.privatevault.app.security.BiometricKeystore
+import com.privatevault.app.sync.VaultBackgroundSyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +38,7 @@ import uniffi.vault_mobile_ffi.SyncPrefsDto
 import uniffi.vault_mobile_ffi.TagSummaryItem
 import uniffi.vault_mobile_ffi.VaultSession
 import uniffi.vault_mobile_ffi.VaultSummary
+import uniffi.vault_mobile_ffi.VerifyReportDto
 import uniffi.vault_mobile_ffi.cloneVaultFromRemote
 import uniffi.vault_mobile_ffi.combineShamirShares
 import uniffi.vault_mobile_ffi.createVault
@@ -66,7 +70,7 @@ data class VaultUiState(
     val summary: VaultSummary? = null,
     val filter: GalleryFilter = GalleryFilter.ALL,
     val selectedAlbumId: String? = null,
-    val selectedTag: String? = null,
+    val selectedTags: Set<String> = emptySet(),
     val searchQuery: String = "",
     val files: List<FileItem> = emptyList(),
     val albums: List<AlbumItem> = emptyList(),
@@ -76,13 +80,19 @@ data class VaultUiState(
     val showSecuritySheet: Boolean = false,
     val savedRemoteConfig: RemoteSyncConfig? = null,
     val syncPrefs: SyncPrefsDto = SyncPrefsDto(false, 0u, 0u),
+    val bgSyncIntervalMinutes: Long = 0L,
+    val bgSyncWifiOnly: Boolean = true,
+    val bgSyncChargingOnly: Boolean = false,
     val p2pPeers: List<P2pPeerInfo> = emptyList(),
     val p2pDiscovering: Boolean = false,
     val extraSlots: List<KeySlotInfo> = emptyList(),
     val auditLogs: List<AuditLogItem> = emptyList(),
     val bruteForcePolicy: BruteForcePolicyDto? = null,
+    val verifyReport: VerifyReportDto? = null,
+    val isVerifying: Boolean = false,
     val autoLockSeconds: Int = 60,
     val pendingShareCount: Int = 0,
+    val pendingSourceDeleteUris: List<Uri> = emptyList(),
 )
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -104,6 +114,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             canBiometricUnlock = biometricKeystore.canUseBiometrics(),
             isBiometricEnrolled = biometricKeystore.isEnrolled(),
             autoLockSeconds = prefs.getInt("auto_lock_secs", 60),
+            bgSyncIntervalMinutes = prefs.getLong("bg_sync_interval_min", 0L),
+            bgSyncWifiOnly = prefs.getBoolean("bg_sync_wifi_only", true),
+            bgSyncChargingOnly = prefs.getBoolean("bg_sync_charging_only", false),
         )
     )
     val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
@@ -259,6 +272,30 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun disableBiometrics() {
+        biometricKeystore.clear()
+        _uiState.update { it.copy(isBiometricEnrolled = false, statusMessage = "已关闭并清除生物识别密钥") }
+    }
+
+    fun verifyAllIntegrity() {
+        val active = session ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isVerifying = true, errorMessage = null) }
+            runCatching { withContext(Dispatchers.IO) { active.verifyAllIntegrity() } }
+                .onSuccess { rep ->
+                    val msg = if (rep.failedCount == 0uL) {
+                        "全库完整性校验通过：${rep.filesChecked} 个文件 / ${rep.chunksChecked} 个密文块"
+                    } else {
+                        "完整性校验发现 ${rep.failedCount} 个异常文件"
+                    }
+                    _uiState.update { it.copy(isVerifying = false, verifyReport = rep, statusMessage = msg) }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isVerifying = false, errorMessage = err.message ?: "完整性校验失败") }
+                }
+        }
+    }
+
     fun cloneFromRemote(password: String, config: RemoteSyncConfig) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
@@ -279,6 +316,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         VaultAutofillSessionStore.clear()
         old?.close()
         imageLoader.memoryCache?.clear()
+        ThumbHashCache.clear()
         _uiState.update {
             VaultUiState(
                 hasExistingVault = vaultExists(vaultDir),
@@ -287,6 +325,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 canBiometricUnlock = biometricKeystore.canUseBiometrics(),
                 isBiometricEnrolled = biometricKeystore.isEnrolled(),
                 autoLockSeconds = prefs.getInt("auto_lock_secs", 60),
+                bgSyncIntervalMinutes = prefs.getLong("bg_sync_interval_min", 0L),
+                bgSyncWifiOnly = prefs.getBoolean("bg_sync_wifi_only", true),
+                bgSyncChargingOnly = prefs.getBoolean("bg_sync_charging_only", false),
             )
         }
     }
@@ -327,17 +368,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setFilter(filter: GalleryFilter) {
-        _uiState.update { it.copy(filter = filter, selectedAlbumId = null, selectedTag = null) }
+        _uiState.update { it.copy(filter = filter, selectedAlbumId = null, selectedTags = emptySet()) }
         refreshLibrary()
     }
 
     fun selectAlbum(albumId: String?) {
-        _uiState.update { it.copy(selectedAlbumId = albumId, selectedTag = null, filter = GalleryFilter.ALL) }
+        _uiState.update { it.copy(selectedAlbumId = albumId, selectedTags = emptySet(), filter = GalleryFilter.ALL) }
         refreshLibrary()
     }
 
-    fun selectTag(tagNorm: String?) {
-        _uiState.update { it.copy(selectedTag = tagNorm, selectedAlbumId = null, filter = GalleryFilter.ALL) }
+    fun toggleTag(tagNorm: String) {
+        _uiState.update { cur ->
+            val next = if (tagNorm in cur.selectedTags) cur.selectedTags - tagNorm else cur.selectedTags + tagNorm
+            cur.copy(selectedTags = next, selectedAlbumId = null, filter = GalleryFilter.ALL)
+        }
         refreshLibrary()
     }
 
@@ -366,8 +410,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 withContext(Dispatchers.IO) {
                     val summary = active.summary()
-                    val files = if (state.selectedTag != null) {
-                        active.listFilesForTag(state.selectedTag)
+                    val files = if (state.selectedTags.isNotEmpty()) {
+                        active.listFilesForTags(state.selectedTags.toList())
                     } else {
                         active.listFiles(
                             filter = state.filter,
@@ -454,6 +498,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             var imported = 0
+            val importedMediaUris = mutableListOf<Uri>()
             runCatching {
                 withContext(Dispatchers.IO) {
                     for (uri in uris) {
@@ -475,10 +520,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             streamImportUri(active, uri, resolvedName, mime, meta)
                         }
                         imported++
+                        if (uri.scheme == "content" && uri.authority?.contains("media") == true) {
+                            importedMediaUris.add(uri)
+                        }
                     }
                 }
             }.onSuccess {
-                _uiState.update { it.copy(isBusy = false, statusMessage = "已加密导入 $imported 个文件") }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = "已加密导入 $imported 个文件",
+                        pendingSourceDeleteUris = importedMediaUris,
+                    )
+                }
                 refreshLibrary()
             }.onFailure { err ->
                 _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "导入失败") }
@@ -576,6 +630,232 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     refreshLibrary()
                 }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun removeFileFromAlbum(albumId: String, fileId: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { active.removeFileFromAlbum(albumId, fileId) } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "已从相册移除") }
+                    refreshLibrary()
+                }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+        }
+    }
+
+    fun dismissPendingSourceDelete() {
+        _uiState.update { it.copy(pendingSourceDeleteUris = emptyList()) }
+    }
+
+    fun onSourceDeleteResult(deleted: Boolean) {
+        _uiState.update {
+            it.copy(
+                pendingSourceDeleteUris = emptyList(),
+                statusMessage = if (deleted) "已清理系统原始明文文件" else "已保留系统原件",
+            )
+        }
+    }
+
+    fun createTextNote(title: String, content: String) {
+        val active = session ?: return
+        val cleanTitle = title.trim().ifEmpty { "note_${System.currentTimeMillis()}" }
+        val fileName = if (cleanTitle.contains('.')) cleanTitle else "$cleanTitle.md"
+        val mime = if (fileName.endsWith(".txt", ignoreCase = true)) "text/plain" else "text/markdown"
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    active.importBytes(fileName, mime, content.toByteArray(Charsets.UTF_8), null)
+                }
+            }.onSuccess { created ->
+                _uiState.update { it.copy(isBusy = false, statusMessage = "已新建加密笔记：${created.name}") }
+                refreshLibrary()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "创建笔记失败") }
+            }
+        }
+    }
+
+    fun updateTextContent(fileId: String, content: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) { active.updateTextContent(fileId, content) }
+            }.onSuccess { updated ->
+                _uiState.update { it.copy(isBusy = false, selectedFile = updated, statusMessage = "文本内容已加密保存") }
+                refreshLibrary()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "保存文本失败") }
+            }
+        }
+    }
+
+    fun batchTrashFiles(fileIds: Collection<String>) {
+        val active = session ?: return
+        if (fileIds.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    fileIds.count { id -> active.trashFile(id) }
+                }
+            }.onSuccess { n ->
+                _uiState.update { it.copy(isBusy = false, statusMessage = "已将 $n 个文件移入回收站") }
+                refreshLibrary()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun batchDeletePermanently(fileIds: Collection<String>) {
+        val active = session ?: return
+        if (fileIds.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    fileIds.count { id -> active.deleteFilePermanently(id) }
+                }
+            }.onSuccess { n ->
+                _uiState.update { it.copy(isBusy = false, statusMessage = "已彻底删除 $n 个文件") }
+                refreshLibrary()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun batchAddFilesToAlbum(albumId: String, fileIds: Collection<String>) {
+        val active = session ?: return
+        if (fileIds.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    fileIds.forEach { id -> active.addFileToAlbum(albumId, id) }
+                }
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false, statusMessage = "已将 ${fileIds.size} 个文件加入相册") }
+                refreshLibrary()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun batchRemoveFilesFromAlbum(albumId: String, fileIds: Collection<String>) {
+        val active = session ?: return
+        if (fileIds.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    fileIds.forEach { id -> active.removeFileFromAlbum(albumId, id) }
+                }
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false, statusMessage = "已从相册移除 ${fileIds.size} 个文件") }
+                refreshLibrary()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun exportFileToUri(fileId: String, destUri: Uri) {
+        val active = session ?: return
+        val resolver = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    streamDecryptToUri(active, fileId, destUri, resolver)
+                }
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false, statusMessage = "已安全解密导出至系统目录") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "导出失败") }
+            }
+        }
+    }
+
+    fun batchExportFilesToTree(fileIds: Collection<String>, treeUri: Uri) {
+        val active = session ?: return
+        if (fileIds.isEmpty()) return
+        val app = getApplication<Application>()
+        val resolver = app.contentResolver
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = DocumentFile.fromTreeUri(app, treeUri)
+                        ?: throw IllegalStateException("无法访问所选目录")
+                    var exported = 0
+                    for (id in fileIds) {
+                        val item = active.getFile(id)
+                        val target = dir.createFile(item.mimeType.ifBlank { "application/octet-stream" }, item.name)
+                            ?: continue
+                        streamDecryptToUri(active, id, target.uri, resolver)
+                        exported++
+                    }
+                    exported
+                }
+            }.onSuccess { count ->
+                _uiState.update { it.copy(isBusy = false, statusMessage = "已批量解密导出 $count 个文件") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "批量导出失败") }
+            }
+        }
+    }
+
+    private fun streamDecryptToUri(
+        active: VaultSession,
+        fileId: String,
+        destUri: Uri,
+        resolver: android.content.ContentResolver,
+    ) {
+        val reader = active.openFileReader(fileId)
+        try {
+            val total = reader.plainSize().toLong()
+            val out = resolver.openOutputStream(destUri)
+                ?: throw IllegalStateException("无法打开导出目标流")
+            out.use { stream ->
+                var offset = 0L
+                val chunkSize = STREAM_CHUNK_BYTES.toUInt()
+                while (offset < total) {
+                    val bytes = reader.readAt(offset.toULong(), chunkSize)
+                    if (bytes.isEmpty()) break
+                    stream.write(bytes)
+                    offset += bytes.size
+                }
+            }
+        } finally {
+            reader.close()
+        }
+    }
+
+    fun configureBackgroundSync(intervalMinutes: Long, wifiOnly: Boolean, chargingOnly: Boolean) {
+        prefs.edit()
+            .putLong("bg_sync_interval_min", intervalMinutes)
+            .putBoolean("bg_sync_wifi_only", wifiOnly)
+            .putBoolean("bg_sync_charging_only", chargingOnly)
+            .apply()
+        VaultBackgroundSyncWorker.schedulePeriodicSync(
+            context = getApplication(),
+            intervalMinutes = intervalMinutes,
+            wifiOnly = wifiOnly,
+            chargingOnly = chargingOnly,
+        )
+        _uiState.update {
+            it.copy(
+                bgSyncIntervalMinutes = intervalMinutes,
+                bgSyncWifiOnly = wifiOnly,
+                bgSyncChargingOnly = chargingOnly,
+                statusMessage = if (intervalMinutes > 0L) "后台定时同步已启用（每 ${intervalMinutes} 分钟）" else "后台定时同步已关闭",
+            )
         }
     }
 
