@@ -235,33 +235,41 @@ impl Vault {
             ));
         }
 
-        let Some(mut record) = self.get_file(file_id)? else {
-            return Ok(None);
-        };
-
-        let parent = record
-            .virtual_path
-            .rsplit_once('/')
-            .map(|(dir, _)| dir)
-            .unwrap_or("");
-        let new_vpath = if parent.is_empty() {
-            format!("/{sanitized}")
-        } else {
-            normalize_virtual_path(&format!("{parent}/{sanitized}"))
-        };
-
-        record.name = sanitized;
-        record.virtual_path = new_vpath;
-
-        let encoded =
-            postcard::to_allocvec(&record).map_err(|e| StoreError::Serialization(e.to_string()))?;
         let write_txn = self.db.begin_write()?;
-        {
+        let updated = {
             let mut files = write_txn.open_table(FILES_TABLE)?;
+            let existing = files
+                .get(file_id.as_bytes())?
+                .map(|val| {
+                    postcard::from_bytes::<FileRecord>(val.value())
+                        .map_err(|e| StoreError::Serialization(e.to_string()))
+                })
+                .transpose()?;
+            let Some(mut record) = existing else {
+                return Ok(None);
+            };
+
+            let parent = record
+                .virtual_path
+                .rsplit_once('/')
+                .map(|(dir, _)| dir)
+                .unwrap_or("");
+            let new_vpath = if parent.is_empty() {
+                format!("/{sanitized}")
+            } else {
+                normalize_virtual_path(&format!("{parent}/{sanitized}"))
+            };
+
+            record.name = sanitized;
+            record.virtual_path = new_vpath;
+
+            let encoded = postcard::to_allocvec(&record)
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
             files.insert(&record.file_id, encoded.as_slice())?;
-        }
+            record
+        };
         write_txn.commit()?;
-        Ok(Some(record))
+        Ok(Some(updated))
     }
 
     /// Replace a stored file's plaintext payload in-place with freshly encrypted chunks
@@ -271,26 +279,43 @@ impl Vault {
         file_id: Uuid,
         new_bytes: &[u8],
     ) -> Result<Option<FileRecord>, StoreError> {
-        let Some(old_record) = self.get_file(file_id)? else {
+        if self.get_file(file_id)?.is_none() {
             return Ok(None);
-        };
-        let blob = self.encrypt_stream_to_cas(old_record.file_id, new_bytes, true)?;
-        let mut updated = old_record.clone();
-        updated.plain_size = blob.plain_size;
-        updated.plain_blake3 = blob.plain_blake3;
-        updated.chunk_size = blob.chunk_size;
-        updated.dek = *blob.dek.as_bytes();
-        updated.nonce_prefix = blob.nonce_prefix;
-        updated.chunks = blob.chunks;
+        }
+        let blob = self.encrypt_stream_to_cas(*file_id.as_bytes(), new_bytes, false)?;
+        self.chunks.sync_chunks(&blob.chunks)?;
 
-        let encoded = postcard::to_allocvec(&updated)
-            .map_err(|e| StoreError::Serialization(e.to_string()))?;
-        let new_chunks = updated.chunks.clone();
         let mut chunks_to_delete = Vec::new();
-
+        let new_chunks = blob.chunks.clone();
         let write_txn = self.db.begin_write()?;
-        {
+        let updated = {
             let mut files = write_txn.open_table(FILES_TABLE)?;
+            let existing = files
+                .get(file_id.as_bytes())?
+                .map(|val| {
+                    postcard::from_bytes::<FileRecord>(val.value())
+                        .map_err(|e| StoreError::Serialization(e.to_string()))
+                })
+                .transpose()?;
+            let Some(old_record) = existing else {
+                drop(files);
+                drop(write_txn);
+                for cid in &new_chunks {
+                    let _ = self.chunks.delete_chunk(cid);
+                }
+                return Ok(None);
+            };
+
+            let mut updated = old_record.clone();
+            updated.plain_size = blob.plain_size;
+            updated.plain_blake3 = blob.plain_blake3;
+            updated.chunk_size = blob.chunk_size;
+            updated.dek = *blob.dek.as_bytes();
+            updated.nonce_prefix = blob.nonce_prefix;
+            updated.chunks = blob.chunks;
+
+            let encoded = postcard::to_allocvec(&updated)
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
             files.insert(&updated.file_id, encoded.as_slice())?;
 
             let mut refs = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
@@ -307,12 +332,13 @@ impl Vault {
                     refs.insert(cid, cur - 1)?;
                 }
             }
-        }
+            updated
+        };
         write_txn.commit()?;
 
         for cid in chunks_to_delete {
             if !new_chunks.contains(&cid) {
-                self.chunks.delete_chunk(&cid)?;
+                let _ = self.chunks.delete_chunk(&cid);
             }
         }
         Ok(Some(updated))

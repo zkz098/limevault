@@ -9,16 +9,25 @@ use uuid::Uuid;
 use crate::{
     error::StoreError,
     model::{AlbumRecord, FileAnnotation, FileRecord},
-    organize::normalize_tag,
     tables::{
-        ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, CHUNK_REFCOUNT_TABLE, FAVORITES_TABLE,
+        ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, CHUNK_REFCOUNT_TABLE,
         FILE_ALBUMS_TABLE, FILES_TABLE, SYNC_META_TABLE, SYNC_PEER_CURSOR_TABLE, TAG_FILES_TABLE,
-        TIMELINE_TABLE, TRASH_TABLE, cleanup_file_org_in_txn,
+        TIMELINE_TABLE, TRASH_TABLE, cleanup_file_org_in_txn, load_annotation_in_txn,
+        lookup_neg_ts_in_txn, write_annotation_in_txn,
     },
+    util::normalize_tag_inner,
     vault::Vault,
 };
 
 const KEY_CRDT_SNAPSHOT: &str = "crdt_snapshot";
+
+/// A CAS-prepared [`FileRecord`] bundled with optional album & tag assignments for
+/// single-transaction atomic batch commit via [`Vault::commit_batch_entries`].
+pub struct BatchCommitEntry<'a> {
+    pub record: &'a FileRecord,
+    pub album_id: Option<Uuid>,
+    pub tags: &'a [(String, String)],
+}
 
 /// Converged CRDT state to apply atomically to the local encrypted `redb` database.
 pub struct SyncedProjection<'a> {
@@ -96,7 +105,7 @@ impl Vault {
 
     /// Add a tag to a batch of files inside a single write transaction.
     pub fn batch_add_tag(&self, file_ids: &[Uuid], tag: &str) -> Result<usize, StoreError> {
-        let Some((norm, display)) = normalize_tag(tag) else {
+        let Some((norm, display)) = normalize_tag_inner(tag) else {
             return Ok(0);
         };
         if file_ids.is_empty() {
@@ -189,69 +198,86 @@ impl Vault {
         }
         Ok(counts)
     }
+
+    /// Atomically commit a batch of CAS-prepared [`FileRecord`]s together with their
+    /// album memberships and tag annotations in a single `redb` write transaction.
+    pub fn commit_batch_entries(&self, entries: &[BatchCommitEntry<'_>]) -> Result<(), StoreError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let all_chunk_ids: Vec<[u8; 32]> = entries
+            .iter()
+            .flat_map(|e| e.record.all_chunk_ids())
+            .collect();
+        self.chunks.sync_chunks(&all_chunk_ids)?;
+
+        let encoded_records: Vec<Vec<u8>> = entries
+            .iter()
+            .map(|e| {
+                postcard::to_allocvec(e.record)
+                    .map_err(|err| StoreError::Serialization(err.to_string()))
+            })
+            .collect::<Result<_, _>>()?;
+        let encoded_anns: Vec<Option<Vec<u8>>> = entries
+            .iter()
+            .map(|e| encode_batch_tags(e.tags))
+            .collect::<Result<_, _>>()?;
+
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut files = write_txn.open_table(FILES_TABLE)?;
+            let mut timeline = write_txn.open_table(TIMELINE_TABLE)?;
+            let mut refs = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
+            let mut file_albums = write_txn.open_table(FILE_ALBUMS_TABLE)?;
+            let mut album_items = write_txn.open_table(ALBUM_ITEMS_TABLE)?;
+            let mut anns = write_txn.open_table(ANNOTATIONS_TABLE)?;
+            let mut tag_files = write_txn.open_table(TAG_FILES_TABLE)?;
+
+            for ((entry, rec_bytes), ann_bytes) in entries
+                .iter()
+                .zip(encoded_records.iter())
+                .zip(encoded_anns.iter())
+            {
+                let fid = &entry.record.file_id;
+                let neg_ts = entry.record.sort_timestamp().saturating_neg();
+
+                files.insert(fid, rec_bytes.as_slice())?;
+                timeline.insert((neg_ts, fid), ())?;
+                for cid in entry.record.all_chunk_ids() {
+                    let prev = refs.get(&cid)?.map(|v| v.value()).unwrap_or(0);
+                    refs.insert(&cid, prev + 1)?;
+                }
+
+                if let Some(aid) = entry.album_id {
+                    let aid_bytes = aid.as_bytes();
+                    file_albums.insert((fid, aid_bytes), ())?;
+                    album_items.insert((aid_bytes, neg_ts, fid), ())?;
+                }
+
+                if let Some(bytes) = ann_bytes {
+                    anns.insert(fid, bytes.as_slice())?;
+                    for (norm, _) in entry.tags {
+                        tag_files.insert((norm.as_str(), neg_ts, fid), ())?;
+                    }
+                }
+            }
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
 }
 
-fn lookup_neg_ts_in_txn(
-    write_txn: &WriteTransaction,
-    file_id: Uuid,
-) -> Result<Option<i64>, StoreError> {
-    let files = write_txn.open_table(FILES_TABLE)?;
-    let Some(val) = files.get(file_id.as_bytes())? else {
+fn encode_batch_tags(tags: &[(String, String)]) -> Result<Option<Vec<u8>>, StoreError> {
+    if tags.is_empty() {
         return Ok(None);
-    };
-    let rec: FileRecord =
-        postcard::from_bytes(val.value()).map_err(|e| StoreError::Serialization(e.to_string()))?;
-    Ok(Some(-rec.sort_timestamp()))
-}
-
-fn load_annotation_in_txn(
-    write_txn: &WriteTransaction,
-    file_id: Uuid,
-) -> Result<FileAnnotation, StoreError> {
-    let anns = write_txn.open_table(ANNOTATIONS_TABLE)?;
-    let Some(val) = anns.get(file_id.as_bytes())? else {
-        return Ok(FileAnnotation::default());
-    };
-    postcard::from_bytes(val.value()).map_err(|e| StoreError::Serialization(e.to_string()))
-}
-
-fn write_annotation_in_txn(
-    write_txn: &WriteTransaction,
-    file_id: Uuid,
-    neg_ts: i64,
-    prev: &FileAnnotation,
-    next: &FileAnnotation,
-) -> Result<(), StoreError> {
-    let fid = file_id.as_bytes();
-    let mut anns = write_txn.open_table(ANNOTATIONS_TABLE)?;
-    let mut favs = write_txn.open_table(FAVORITES_TABLE)?;
-    let mut tag_files = write_txn.open_table(TAG_FILES_TABLE)?;
-
-    if prev.favorite && !next.favorite {
-        favs.remove((neg_ts, fid))?;
-    } else if !prev.favorite && next.favorite {
-        favs.insert((neg_ts, fid), ())?;
     }
-
-    for old_tag in prev.tags.keys() {
-        if !next.tags.contains_key(old_tag) {
-            tag_files.remove((old_tag.as_str(), neg_ts, fid))?;
-        }
+    let mut ann = FileAnnotation::default();
+    for (norm, display) in tags {
+        ann.tags.insert(norm.clone(), display.clone());
     }
-    for new_tag in next.tags.keys() {
-        if !prev.tags.contains_key(new_tag) {
-            tag_files.insert((new_tag.as_str(), neg_ts, fid), ())?;
-        }
-    }
-
-    if next.is_empty() {
-        anns.remove(fid)?;
-    } else {
-        let encoded =
-            postcard::to_allocvec(next).map_err(|e| StoreError::Serialization(e.to_string()))?;
-        anns.insert(fid, encoded.as_slice())?;
-    }
-    Ok(())
+    let bytes =
+        postcard::to_allocvec(&ann).map_err(|e| StoreError::Serialization(e.to_string()))?;
+    Ok(Some(bytes))
 }
 
 fn write_sync_meta_in_txn(
@@ -418,8 +444,8 @@ fn apply_synced_albums_in_txn(
         albums_tbl.remove(aid_bytes)?;
         let to_remove: Vec<(i64, [u8; 16])> = album_items
             .range((aid_bytes, i64::MIN, &[0u8; 16])..=(aid_bytes, i64::MAX, &[0xffu8; 16]))?
-            .filter_map(|e| e.ok().map(|(k, _)| (k.value().1, *k.value().2)))
-            .collect();
+            .map(|e| e.map(|(k, _)| (k.value().1, *k.value().2)))
+            .collect::<Result<_, _>>()?;
         for (neg_ts, fid) in to_remove {
             album_items.remove((aid_bytes, neg_ts, &fid))?;
             file_albums.remove((&fid, aid_bytes))?;

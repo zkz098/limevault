@@ -227,16 +227,16 @@ impl Vault {
             ));
         }
         let label = label.into();
-        let mut header = self.current_header()?;
-        let slot_id = header.add_fido2_slot(
-            self.keys.vmk(),
-            &label,
-            rp_id,
-            credential_id,
-            salt,
-            hmac_secret,
-        )?;
-        self.persist_header(header)?;
+        let slot_id = self.update_header(|header| {
+            Ok(header.add_fido2_slot(
+                self.keys.vmk(),
+                &label,
+                rp_id,
+                credential_id,
+                salt,
+                hmac_secret,
+            )?)
+        })?;
         let _ = self.record_audit(
             AuditEvent::KeySlotAdded,
             "user",

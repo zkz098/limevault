@@ -1,5 +1,5 @@
 use core::fmt;
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::Path;
 use std::sync::RwLock;
@@ -9,10 +9,11 @@ use redb::StorageBackend;
 use vault_crypto::{LocalDbKey, random_bytes_32, random_nonce_24};
 use zeroize::Zeroizing;
 
-const DB_MAGIC: &[u8; 8] = b"PVDB\x01\x00\x00\x00";
-const HEADER_BODY_LEN: usize = 8 + 32 + 8; // magic(8) + db_salt(32) + logical_len(8)
-const HEADER_MAC_LEN: usize = 32;
-pub const HEADER_SIZE: u64 = (HEADER_BODY_LEN + HEADER_MAC_LEN) as u64; // 80 bytes
+pub use crate::encrypted_backend_io::{HEADER_SIZE, V1_HEADER_SIZE, V2_SLOT_LEN};
+use crate::encrypted_backend_io::{
+    read_and_verify_header, read_exact_at, write_all_at, write_v1_header, write_v2_slot,
+};
+use crate::util::sync_dir;
 
 pub const PAGE_SIZE: usize = 4096;
 const NONCE_SIZE: usize = 24;
@@ -20,19 +21,29 @@ const TAG_SIZE: usize = 16;
 pub const SLOT_SIZE: usize = NONCE_SIZE + PAGE_SIZE + TAG_SIZE; // 4136 bytes
 const IO_BATCH_PAGES: usize = 64;
 
+#[derive(Debug, Clone, Copy)]
+struct BackendLenState {
+    logical_len: u64,
+    generation: u64,
+    size_dirty: bool,
+}
+
 /// Pure-Rust page-level AEAD-encrypted `redb::StorageBackend`.
 ///
 /// Every logical 4 KiB page is stored on disk as an independent 4136-byte slot:
 /// `random_nonce(24B) || XChaCha20-Poly1305(page_plain, AAD = "PVDB1" || db_salt || page_index)`.
 ///
-/// Uses a cached cipher with in-place AEAD (zero heap allocation per page), positional
-/// `pread`/`pwrite` I/O, batched multi-page transfers, and `RwLock` for concurrent readers.
+/// Uses a dual-slot ping-pong header (`PVDB\x02`), exclusive OS file locking, `sync_all`
+/// size-change barriers, cached cipher with in-place AEAD, positional `pread`/`pwrite` I/O,
+/// batched multi-page transfers, and `RwLock` for concurrent readers.
 pub struct EncryptedPageBackend {
     key: LocalDbKey,
     cipher: XChaCha20Poly1305,
     db_salt: [u8; 32],
+    header_size: u64,
+    is_v2: bool,
     file: File,
-    logical_len: RwLock<u64>,
+    state: RwLock<BackendLenState>,
 }
 
 impl fmt::Debug for EncryptedPageBackend {
@@ -46,24 +57,45 @@ impl fmt::Debug for EncryptedPageBackend {
 impl EncryptedPageBackend {
     /// Open an existing encrypted database file or initialize a new one if empty/missing.
     pub fn open_or_create(path: impl AsRef<Path>, key: LocalDbKey) -> io::Result<Self> {
+        let path_ref = path.as_ref();
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(path)?;
+            .open(path_ref)?;
+
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "vault database is locked by another process",
+                ));
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
 
         let phys_len = file.metadata()?.len();
-        let (db_salt, logical_len) = if phys_len == 0 {
+        let (db_salt, logical_len, generation, header_size, is_v2) = if phys_len == 0 {
             let db_salt = random_bytes_32();
-            write_header(&file, &key, &db_salt, 0)?;
+            write_v2_slot(&file, &key, &db_salt, 0, 0)?;
+            write_v2_slot(&file, &key, &db_salt, 0, 1)?;
             file.sync_all()?;
-            (db_salt, 0u64)
+            if let Some(parent) = path_ref.parent() {
+                sync_dir(parent)?;
+            }
+            (db_salt, 0u64, 1u64, HEADER_SIZE, true)
         } else {
-            let (db_salt, logical_len) = read_and_verify_header(&file, &key)?;
+            let (db_salt, logical_len, generation, header_size, is_v2) =
+                read_and_verify_header(&file, &key, phys_len)?;
             let expected_pages = logical_len.div_ceil(PAGE_SIZE as u64);
-            let expected_phys = HEADER_SIZE + expected_pages * (SLOT_SIZE as u64);
-            if phys_len != expected_phys {
+            let expected_phys = header_size + expected_pages * (SLOT_SIZE as u64);
+            if phys_len > expected_phys && (phys_len - header_size).is_multiple_of(SLOT_SIZE as u64)
+            {
+                file.set_len(expected_phys)?;
+                file.sync_all()?;
+            } else if phys_len != expected_phys {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -71,7 +103,7 @@ impl EncryptedPageBackend {
                     ),
                 ));
             }
-            (db_salt, logical_len)
+            (db_salt, logical_len, generation, header_size, is_v2)
         };
 
         let cipher = XChaCha20Poly1305::new(key.as_bytes().into());
@@ -79,8 +111,14 @@ impl EncryptedPageBackend {
             key,
             cipher,
             db_salt,
+            header_size,
+            is_v2,
             file,
-            logical_len: RwLock::new(logical_len),
+            state: RwLock::new(BackendLenState {
+                logical_len,
+                generation,
+                size_dirty: false,
+            }),
         })
     }
 
@@ -141,7 +179,7 @@ impl EncryptedPageBackend {
     }
 
     fn read_single_page(&self, page_index: u64) -> io::Result<Zeroizing<[u8; PAGE_SIZE]>> {
-        let phys_offset = HEADER_SIZE + page_index * (SLOT_SIZE as u64);
+        let phys_offset = self.header_size + page_index * (SLOT_SIZE as u64);
         let mut slot = Zeroizing::new([0u8; SLOT_SIZE]);
         read_exact_at(&self.file, &mut *slot, phys_offset)?;
         self.decrypt_slot_in_place(page_index, &mut *slot)?;
@@ -154,7 +192,7 @@ impl EncryptedPageBackend {
     fn write_single_page(&self, page_index: u64, plain: &[u8; PAGE_SIZE]) -> io::Result<()> {
         let mut slot = [0u8; SLOT_SIZE];
         self.encrypt_into_slot(page_index, plain, &mut slot)?;
-        let phys_offset = HEADER_SIZE + page_index * (SLOT_SIZE as u64);
+        let phys_offset = self.header_size + page_index * (SLOT_SIZE as u64);
         write_all_at(&self.file, &slot, phys_offset)
     }
 
@@ -172,15 +210,30 @@ impl EncryptedPageBackend {
                 let slot = &mut slice[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
                 self.encrypt_into_slot(cur + i as u64, &zeros, slot)?;
             }
-            let phys_offset = HEADER_SIZE + cur * (SLOT_SIZE as u64);
+            let phys_offset = self.header_size + cur * (SLOT_SIZE as u64);
             write_all_at(&self.file, slice, phys_offset)?;
             cur += count as u64;
         }
         Ok(())
     }
 
-    fn set_len_locked(&self, logical_len: &mut u64, new_len: u64) -> io::Result<()> {
-        let old_len = *logical_len;
+    fn write_active_header(&self, state: &mut BackendLenState) -> io::Result<()> {
+        if self.is_v2 {
+            state.generation = state.generation.saturating_add(1);
+            write_v2_slot(
+                &self.file,
+                &self.key,
+                &self.db_salt,
+                state.logical_len,
+                state.generation,
+            )
+        } else {
+            write_v1_header(&self.file, &self.key, &self.db_salt, state.logical_len)
+        }
+    }
+
+    fn set_len_locked(&self, state: &mut BackendLenState, new_len: u64) -> io::Result<()> {
+        let old_len = state.logical_len;
         if new_len == old_len {
             return Ok(());
         }
@@ -191,7 +244,13 @@ impl EncryptedPageBackend {
         if new_len > old_len {
             if new_pages > old_pages {
                 self.write_zero_pages(old_pages, new_pages)?;
+                self.file.sync_all()?;
             }
+            state.logical_len = new_len;
+            state.size_dirty = true;
+            self.write_active_header(state)?;
+            self.file.sync_all()?;
+            state.size_dirty = false;
         } else {
             let rem = (new_len % (PAGE_SIZE as u64)) as usize;
             if rem != 0 {
@@ -200,12 +259,15 @@ impl EncryptedPageBackend {
                 page[rem..].fill(0);
                 self.write_single_page(last_page_idx, &page)?;
             }
-            let new_phys_len = HEADER_SIZE + new_pages * (SLOT_SIZE as u64);
+            state.logical_len = new_len;
+            state.size_dirty = true;
+            self.write_active_header(state)?;
+            self.file.sync_all()?;
+            let new_phys_len = self.header_size + new_pages * (SLOT_SIZE as u64);
             self.file.set_len(new_phys_len)?;
+            self.file.sync_all()?;
+            state.size_dirty = false;
         }
-
-        *logical_len = new_len;
-        write_header(&self.file, &self.key, &self.db_salt, new_len)?;
         Ok(())
     }
 
@@ -233,7 +295,7 @@ impl EncryptedPageBackend {
             let count = remaining_pages.min(batch_cap);
             let buf = &mut raw[..count * SLOT_SIZE];
 
-            let phys_offset = HEADER_SIZE + start_page * (SLOT_SIZE as u64);
+            let phys_offset = self.header_size + start_page * (SLOT_SIZE as u64);
             read_exact_at(&self.file, buf, phys_offset)?;
 
             for i in 0..count {
@@ -271,7 +333,7 @@ impl EncryptedPageBackend {
                 self.encrypt_into_slot(start_page + (written_pages + i) as u64, plain, slot)?;
             }
             let phys_offset =
-                HEADER_SIZE + (start_page + written_pages as u64) * (SLOT_SIZE as u64);
+                self.header_size + (start_page + written_pages as u64) * (SLOT_SIZE as u64);
             write_all_at(&self.file, slice, phys_offset)?;
             written_pages += count;
         }
@@ -281,30 +343,30 @@ impl EncryptedPageBackend {
 
 impl StorageBackend for EncryptedPageBackend {
     fn len(&self) -> Result<u64, io::Error> {
-        let len = self
-            .logical_len
+        let state = self
+            .state
             .read()
             .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
-        Ok(*len)
+        Ok(state.logical_len)
     }
 
     fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>, io::Error> {
         if len == 0 {
             return Ok(Vec::new());
         }
-        let logical_len = self
-            .logical_len
+        let state = self
+            .state
             .read()
             .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
         let end = offset
             .checked_add(len as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "read offset overflow"))?;
-        if end > *logical_len {
+        if end > state.logical_len {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 format!(
                     "read [{offset}..{end}) exceeds logical length {}",
-                    *logical_len
+                    state.logical_len
                 ),
             ));
         }
@@ -315,18 +377,28 @@ impl StorageBackend for EncryptedPageBackend {
     }
 
     fn set_len(&self, len: u64) -> Result<(), io::Error> {
-        let mut logical_len = self
-            .logical_len
+        let mut state = self
+            .state
             .write()
             .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
-        self.set_len_locked(&mut logical_len, len)
+        self.set_len_locked(&mut state, len)
     }
 
     fn sync_data(&self, _eventual: bool) -> Result<(), io::Error> {
-        let _guard = self
-            .logical_len
+        let size_dirty = self
+            .state
             .read()
-            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
+            .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?
+            .size_dirty;
+        if size_dirty {
+            let mut state = self
+                .state
+                .write()
+                .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
+            self.file.sync_all()?;
+            state.size_dirty = false;
+            return Ok(());
+        }
         self.file.sync_data()
     }
 
@@ -334,16 +406,16 @@ impl StorageBackend for EncryptedPageBackend {
         if data.is_empty() {
             return Ok(());
         }
-        let mut logical_len = self
-            .logical_len
+        let mut state = self
+            .state
             .write()
             .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
 
         let end = offset
             .checked_add(data.len() as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write offset overflow"))?;
-        if end > *logical_len {
-            self.set_len_locked(&mut logical_len, end)?;
+        if end > state.logical_len {
+            self.set_len_locked(&mut state, end)?;
         }
 
         let mut cursor = 0usize;
@@ -381,116 +453,4 @@ impl StorageBackend for EncryptedPageBackend {
         }
         Ok(())
     }
-}
-
-#[cfg(unix)]
-fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
-    use std::os::unix::fs::FileExt;
-    file.read_exact_at(buf, offset)
-}
-
-#[cfg(unix)]
-fn write_all_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
-    use std::os::unix::fs::FileExt;
-    file.write_all_at(buf, offset)
-}
-
-#[cfg(windows)]
-fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
-    use std::os::windows::fs::FileExt;
-    while !buf.is_empty() {
-        match file.seek_read(buf, offset) {
-            Ok(0) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "failed to fill whole buffer",
-                ));
-            }
-            Ok(n) => {
-                buf = &mut buf[n..];
-                offset += n as u64;
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn write_all_at(file: &File, mut buf: &[u8], mut offset: u64) -> io::Result<()> {
-    use std::os::windows::fs::FileExt;
-    while !buf.is_empty() {
-        match file.seek_write(buf, offset) {
-            Ok(0) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "failed to write whole buffer",
-                ));
-            }
-            Ok(n) => {
-                buf = &buf[n..];
-                offset += n as u64;
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
-}
-
-fn header_mac(key: &LocalDbKey, body: &[u8; HEADER_BODY_LEN]) -> blake3::Hash {
-    blake3::keyed_hash(key.as_bytes(), body)
-}
-
-fn write_header(
-    file: &File,
-    key: &LocalDbKey,
-    db_salt: &[u8; 32],
-    logical_len: u64,
-) -> io::Result<()> {
-    let mut body = [0u8; HEADER_BODY_LEN];
-    body[0..8].copy_from_slice(DB_MAGIC);
-    body[8..40].copy_from_slice(db_salt);
-    body[40..48].copy_from_slice(&logical_len.to_le_bytes());
-
-    let mac = header_mac(key, &body);
-    let mut buf = [0u8; HEADER_BODY_LEN + HEADER_MAC_LEN];
-    buf[..HEADER_BODY_LEN].copy_from_slice(&body);
-    buf[HEADER_BODY_LEN..].copy_from_slice(mac.as_bytes());
-
-    write_all_at(file, &buf, 0)
-}
-
-fn read_and_verify_header(file: &File, key: &LocalDbKey) -> io::Result<([u8; 32], u64)> {
-    let mut buf = [0u8; HEADER_BODY_LEN + HEADER_MAC_LEN];
-    read_exact_at(file, &mut buf, 0)?;
-
-    let body: &[u8; HEADER_BODY_LEN] = buf[..HEADER_BODY_LEN]
-        .try_into()
-        .expect("fixed slice length");
-    let stored_mac_bytes: [u8; 32] = buf[HEADER_BODY_LEN..]
-        .try_into()
-        .expect("fixed slice length");
-
-    let expected_mac = header_mac(key, body);
-    // `blake3::Hash::eq` performs constant-time comparison.
-    if expected_mac != blake3::Hash::from(stored_mac_bytes) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "encrypted DB header MAC verification failed (wrong key or tampered file)",
-        ));
-    }
-
-    if &body[0..8] != DB_MAGIC {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid encrypted DB magic",
-        ));
-    }
-
-    let mut db_salt = [0u8; 32];
-    db_salt.copy_from_slice(&body[8..40]);
-    let logical_len = u64::from_le_bytes(body[40..48].try_into().expect("8 bytes"));
-    Ok((db_salt, logical_len))
 }

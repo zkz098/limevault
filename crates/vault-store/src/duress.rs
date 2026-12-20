@@ -23,7 +23,7 @@ use crate::{
     audit::AuditEvent,
     error::StoreError,
     tables::init_all_tables,
-    vault::{Vault, derive_decoy_db_filename, load_header, open_encrypted_db},
+    vault::{Vault, derive_decoy_db_filename, open_encrypted_db},
 };
 
 const DURESS_META_KEY: &str = "duress_config_v1";
@@ -77,41 +77,50 @@ impl Vault {
             )));
         }
 
-        let mut header = load_header(&self.root)?;
-        let verified = header.unlock_with_password(current_real_password)?;
-        if verified.vmk().as_bytes() != self.keys.vmk().as_bytes() {
-            return Err(StoreError::Crypto(CryptoError::AuthenticationFailed));
-        }
-
-        // Remove any previous decoy slot & DB before creating the replacement
-        if let Some(old) = self.load_duress_meta()? {
-            header.remove_extra_slot(&old.slot_id);
-            let old_path = self.root.join(&old.db_filename);
-            if old_path.exists() {
-                let _ = fs::remove_file(old_path);
-            }
-        }
-
-        // Reject if duress_password already unlocks the real vault
-        if header.unlock_with_password(duress_password).is_ok() {
-            return Err(StoreError::Crypto(CryptoError::InvalidHeader(
-                "duress password must differ from existing vault passwords".into(),
-            )));
-        }
-
         // Generate an independent DecoyVMK and initialize its encrypted DB
         let decoy_vmk = VaultMasterKey::generate();
         let decoy_keys = VaultKeys::derive_from_vmk(decoy_vmk.clone());
         let db_filename = derive_decoy_db_filename(decoy_keys.local_db_key());
         let decoy_db_path: PathBuf = self.root.join(&db_filename);
-        let decoy_db = open_encrypted_db(decoy_db_path, decoy_keys.local_db_key().clone())?;
+        let decoy_db = open_encrypted_db(decoy_db_path.clone(), decoy_keys.local_db_key().clone())?;
         init_all_tables(&decoy_db)?;
         drop(decoy_db);
 
-        // Wrap DecoyVMK as an indistinguishable v2 ExtraSlotKind::Password slot
-        let slot_id =
-            header.add_password_slot(&decoy_vmk, INNOCUOUS_SLOT_LABEL, duress_password, argon2)?;
-        self.persist_header(header)?;
+        let old_meta = self.load_duress_meta()?;
+        let slot_id = match self.update_header(|header| {
+            let verified = header.unlock_with_password(current_real_password)?;
+            if verified.vmk().as_bytes() != self.keys.vmk().as_bytes() {
+                return Err(StoreError::Crypto(CryptoError::AuthenticationFailed));
+            }
+            if let Some(old) = &old_meta {
+                header.remove_extra_slot(&old.slot_id);
+            }
+            // Reject if duress_password already unlocks the real vault
+            if header.unlock_with_password(duress_password).is_ok() {
+                return Err(StoreError::Crypto(CryptoError::InvalidHeader(
+                    "duress password must differ from existing vault passwords".into(),
+                )));
+            }
+            Ok(header.add_password_slot(
+                &decoy_vmk,
+                INNOCUOUS_SLOT_LABEL,
+                duress_password,
+                argon2,
+            )?)
+        }) {
+            Ok(id) => id,
+            Err(e) => {
+                let _ = fs::remove_file(&decoy_db_path);
+                return Err(e);
+            }
+        };
+
+        if let Some(old) = old_meta {
+            let old_path = self.root.join(&old.db_filename);
+            if old_path.exists() {
+                let _ = fs::remove_file(old_path);
+            }
+        }
 
         let meta = DuressMeta {
             slot_id,
@@ -137,9 +146,10 @@ impl Vault {
             return Ok(false);
         };
 
-        let mut header = self.current_header()?;
-        header.remove_extra_slot(&meta.slot_id);
-        self.persist_header(header)?;
+        self.update_header(|header| {
+            header.remove_extra_slot(&meta.slot_id);
+            Ok(())
+        })?;
 
         let decoy_path = self.root.join(&meta.db_filename);
         if decoy_path.exists() {

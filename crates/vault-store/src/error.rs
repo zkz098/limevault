@@ -49,6 +49,9 @@ pub enum StoreError {
 
     #[error("hardware security key error: {0}")]
     HardwareKey(String),
+
+    #[error("vault is already open in another process: {0}")]
+    VaultLocked(String),
 }
 
 impl From<redb::DatabaseError> for StoreError {

@@ -43,6 +43,7 @@ where
             let Some(ui) = ui_weak.upgrade() else { return };
             match res {
                 Ok(chunks) => {
+                    crate::gallery_model::mark_active_gallery_hydrated(file_id);
                     ui.set_status_text(
                         tr_fmt("Downloaded {} encrypted chunk(s) on demand", &[&chunks]).into(),
                     );

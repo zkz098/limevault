@@ -230,7 +230,7 @@ impl Vault {
         reader: R,
         options: ImportOptions,
     ) -> Result<FileRecord, StoreError> {
-        let record = self.prepare_reader_inner(virtual_path, mime_type, reader, options, true)?;
+        let record = self.prepare_reader_inner(virtual_path, mime_type, reader, options, false)?;
         self.commit_file_records(std::slice::from_ref(&record))?;
         Ok(record)
     }
@@ -486,14 +486,26 @@ impl Vault {
     /// Delete a file record (plus its derivative thumbnails/previews) and garbage-collect
     /// any chunks whose refcount drops to 0 in a single atomic `redb` write transaction.
     pub fn delete_file(&self, file_id: Uuid) -> Result<bool, StoreError> {
-        let Some(record) = self.get_file(file_id)? else {
-            return Ok(false);
-        };
-        let neg_ts = -record.sort_timestamp();
-        let all_chunk_ids = record.all_chunk_ids();
         let mut chunks_to_delete = Vec::new();
         let write_txn = self.db.begin_write()?;
-        {
+        let existed = {
+            let fid = file_id.as_bytes();
+            let existing = {
+                let files = write_txn.open_table(FILES_TABLE)?;
+                files
+                    .get(fid)?
+                    .map(|val| {
+                        postcard::from_bytes::<FileRecord>(val.value())
+                            .map_err(|e| StoreError::Serialization(e.to_string()))
+                    })
+                    .transpose()?
+            };
+            let Some(record) = existing else {
+                return Ok(false);
+            };
+            let neg_ts = record.sort_timestamp().saturating_neg();
+            let all_chunk_ids = record.all_chunk_ids();
+
             cleanup_file_org_in_txn(&write_txn, file_id, neg_ts)?;
             let mut files = write_txn.open_table(FILES_TABLE)?;
             files.remove(&record.file_id)?;
@@ -511,13 +523,14 @@ impl Vault {
                     refs.insert(cid, cur - 1)?;
                 }
             }
-        }
+            true
+        };
         write_txn.commit()?;
 
         for cid in chunks_to_delete {
-            self.chunks.delete_chunk(&cid)?;
+            let _ = self.chunks.delete_chunk(&cid);
         }
-        Ok(true)
+        Ok(existed)
     }
 
     /// Fast O(1) count of unique CAS chunks tracked in the encrypted index.
@@ -565,7 +578,13 @@ pub(crate) fn open_encrypted_db(
     path: PathBuf,
     key: vault_crypto::LocalDbKey,
 ) -> Result<Database, StoreError> {
-    let backend = EncryptedPageBackend::open_or_create(path, key)?;
+    let backend = match EncryptedPageBackend::open_or_create(&path, key) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            return Err(StoreError::VaultLocked(path.display().to_string()));
+        }
+        Err(e) => return Err(e.into()),
+    };
     Ok(Database::builder().create_with_backend(backend)?)
 }
 

@@ -33,7 +33,7 @@ pub(crate) fn desired_chunks_for_mode(rec: &FileRecord, mode: SyncMode) -> Vec<[
 }
 
 pub(crate) async fn upload_missing_chunks<F>(
-    vault: &Vault,
+    vault: &Arc<Vault>,
     op: &Operator,
     chunk_ids: Vec<[u8; 32]>,
     cancel: &Option<Arc<AtomicBool>>,
@@ -43,12 +43,17 @@ pub(crate) async fn upload_missing_chunks<F>(
 where
     F: Fn(SyncProgress) + Send + Sync + 'static,
 {
-    let unique_chunks: Vec<[u8; 32]> = chunk_ids
-        .into_iter()
-        .filter(|cid| vault.chunk_store().has_chunk(cid))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    let v_filter = Arc::clone(vault);
+    let unique_chunks: Vec<[u8; 32]> = tokio::task::spawn_blocking(move || {
+        chunk_ids
+            .into_iter()
+            .filter(|cid| v_filter.chunk_store().has_chunk(cid))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("chunk filter task panicked: {e}")))?;
 
     let total = unique_chunks.len() as u64;
     let done_counter = Arc::new(AtomicU64::new(0));
@@ -63,6 +68,7 @@ where
 
     let uploaded: Vec<u64> = stream::iter(unique_chunks)
         .map(|cid| {
+            let v = Arc::clone(vault);
             let cancel = cancel.clone();
             let on_progress = Arc::clone(on_progress);
             let done_counter = Arc::clone(&done_counter);
@@ -73,7 +79,11 @@ where
                 let res = if op.exists(&path).await? {
                     0u64
                 } else {
-                    let data = vault.chunk_store().get_chunk(&cid)?;
+                    let data = tokio::task::spawn_blocking(move || v.chunk_store().get_chunk(&cid))
+                        .await
+                        .map_err(|e| {
+                            SyncError::Config(format!("chunk read task panicked: {e}"))
+                        })??;
                     let len = data.len() as u64;
                     op.write(&path, data).await?;
                     bytes_counter.fetch_add(len, Ordering::Relaxed);
@@ -97,7 +107,7 @@ where
 }
 
 pub(crate) async fn download_missing_chunks<F>(
-    vault: &Vault,
+    vault: &Arc<Vault>,
     op: &Operator,
     chunk_ids: Vec<[u8; 32]>,
     cancel: &Option<Arc<AtomicBool>>,
@@ -116,8 +126,9 @@ where
         bytes_transferred: bytes_counter.load(Ordering::Relaxed),
     });
 
-    let downloaded: Vec<u64> = stream::iter(chunk_ids)
+    let downloaded: Vec<Option<[u8; 32]>> = stream::iter(chunk_ids)
         .map(|cid| {
+            let v = Arc::clone(vault);
             let cancel = cancel.clone();
             let on_progress = Arc::clone(on_progress);
             let done_counter = Arc::clone(&done_counter);
@@ -126,17 +137,22 @@ where
                 check_cancelled(&cancel)?;
                 let path = remote_chunk_path(&cid);
                 let data = op.read(&path).await?.to_vec();
-                let actual_id = vault.keys().compute_chunk_id(&data);
-                if actual_id != cid {
-                    return Err(SyncError::Integrity(format!(
-                        "remote chunk {} failed keyed BLAKE3 hash check",
-                        encode_hex(&cid)
-                    )));
-                }
-                bytes_counter.fetch_add(data.len() as u64, Ordering::Relaxed);
-                let stored = vault
-                    .chunk_store()
-                    .put_chunk_with_sync(&cid, &data, false)?;
+                let data_len = data.len() as u64;
+                let stored_cid = tokio::task::spawn_blocking(move || {
+                    let actual_id = v.keys().compute_chunk_id(&data);
+                    if actual_id != cid {
+                        return Err(SyncError::Integrity(format!(
+                            "remote chunk {} failed keyed BLAKE3 hash check",
+                            encode_hex(&cid)
+                        )));
+                    }
+                    let stored = v.chunk_store().put_chunk_with_sync(&cid, &data, false)?;
+                    Ok::<Option<[u8; 32]>, SyncError>(stored.then_some(cid))
+                })
+                .await
+                .map_err(|e| SyncError::Config(format!("chunk store task panicked: {e}")))??;
+
+                bytes_counter.fetch_add(data_len, Ordering::Relaxed);
                 let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(SyncProgress {
                     phase: SyncPhase::Downloading,
@@ -144,14 +160,22 @@ where
                     total,
                     bytes_transferred: bytes_counter.load(Ordering::Relaxed),
                 });
-                Ok::<u64, SyncError>(u64::from(stored))
+                Ok::<Option<[u8; 32]>, SyncError>(stored_cid)
             }
         })
         .buffer_unordered(CHUNK_TRANSFER_CONCURRENCY)
         .try_collect()
         .await?;
 
-    Ok(downloaded.into_iter().sum())
+    let stored_ids: Vec<[u8; 32]> = downloaded.into_iter().flatten().collect();
+    let count = stored_ids.len() as u64;
+    if !stored_ids.is_empty() {
+        let v_sync = Arc::clone(vault);
+        tokio::task::spawn_blocking(move || v_sync.chunk_store().sync_chunks(&stored_ids))
+            .await
+            .map_err(|e| SyncError::Config(format!("chunk fsync task panicked: {e}")))??;
+    }
+    Ok(count)
 }
 
 /// Evict local cold original chunks while strictly protecting any file not yet present in

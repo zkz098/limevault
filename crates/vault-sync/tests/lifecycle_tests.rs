@@ -2,6 +2,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 
 use tempfile::tempdir;
 use vault_crypto::Argon2Params;
@@ -48,15 +49,28 @@ async fn remote_log_compaction_and_orphan_chunk_gc_preserve_live_data() {
     assert!(compact.snapshot_bytes > 0);
     assert!(tmp.path().join("remote-maint/meta/snapshot.enc").exists());
 
-    // Dry-run GC detects exactly 1 orphan chunk without deleting it
-    let gc_dry = eng_a.gc_remote_orphan_chunks(true).await.unwrap();
+    // Default grace-window GC protects fresh chunks (< 24h old)
+    let gc_guarded = eng_a.gc_remote_orphan_chunks(false).await.unwrap();
+    assert_eq!(gc_guarded.scanned_chunks, 2);
+    assert_eq!(gc_guarded.live_chunks, 1);
+    assert_eq!(gc_guarded.orphan_chunks, 0);
+    assert_eq!(gc_guarded.deleted_chunks, 0);
+
+    // Dry-run GC with zero min_age detects exactly 1 orphan chunk without deleting it
+    let gc_dry = eng_a
+        .gc_remote_orphan_chunks_with_min_age(true, Duration::ZERO)
+        .await
+        .unwrap();
     assert_eq!(gc_dry.scanned_chunks, 2);
     assert_eq!(gc_dry.live_chunks, 1);
     assert_eq!(gc_dry.orphan_chunks, 1);
     assert_eq!(gc_dry.deleted_chunks, 0);
 
-    // Real GC removes the 1 orphan chunk and preserves f1's chunk
-    let gc_real = eng_a.gc_remote_orphan_chunks(false).await.unwrap();
+    // Real GC with zero min_age removes the 1 orphan chunk and preserves f1's chunk
+    let gc_real = eng_a
+        .gc_remote_orphan_chunks_with_min_age(false, Duration::ZERO)
+        .await
+        .unwrap();
     assert_eq!(gc_real.orphan_chunks, 1);
     assert_eq!(gc_real.deleted_chunks, 1);
     assert!(gc_real.reclaimed_bytes > 0);
@@ -202,4 +216,38 @@ async fn sync_progress_and_cooperative_cancellation() {
     assert!(seen.contains(&SyncPhase::Uploading));
     assert!(seen.contains(&SyncPhase::Done));
     assert!(!AtomicBool::new(false).load(Ordering::Relaxed));
+}
+
+#[tokio::test]
+async fn concurrent_sync_calls_on_same_vault_serialize_cleanly() {
+    let tmp = tempdir().unwrap();
+    let remote_cfg = RemoteConfig::Fs {
+        root: tmp.path().join("remote-concurrent-sync"),
+    };
+
+    let (vault, _) = Vault::init(
+        tmp.path().join("dev-a"),
+        b"conc-sync-pw",
+        Argon2Params::fast_for_tests(),
+    )
+    .unwrap();
+    let vault = Arc::new(vault);
+    for i in 0..4 {
+        vault
+            .import_reader(
+                format!("/file_{i}.bin"),
+                "application/octet-stream",
+                format!("payload-{i}").as_bytes(),
+            )
+            .unwrap();
+    }
+
+    let eng1 = SyncEngine::from_config(Arc::clone(&vault), &remote_cfg).unwrap();
+    let eng2 = SyncEngine::from_config(Arc::clone(&vault), &remote_cfg).unwrap();
+
+    let (r1, r2) = tokio::join!(eng1.sync(), eng2.sync());
+    let rep1 = r1.unwrap();
+    let rep2 = r2.unwrap();
+    assert_eq!(rep1.pushed_logs + rep2.pushed_logs, 1);
+    assert_eq!(vault.local_sync_seq().unwrap(), 1);
 }

@@ -133,6 +133,7 @@ fn main() -> Result<(), slint::PlatformError> {
         cache,
         gallery_model,
         generation,
+        hydration_scan_gen: Arc::new(AtomicU64::new(0)),
         lightbox_request_id: Arc::new(AtomicU64::new(0)),
         video_player: VideoPlayerController::new(),
         audio_player: AudioPlayerController::new(),
@@ -284,6 +285,7 @@ fn wire_lock_callback(
         state.video_player.stop();
         state.audio_player.stop();
         state.generation.fetch_add(1, Ordering::SeqCst);
+        state.hydration_scan_gen.fetch_add(1, Ordering::SeqCst);
         state.lightbox_request_id.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = state.vault.lock() {
             *guard = None;
@@ -299,6 +301,7 @@ fn wire_lock_callback(
         state.selected_files.borrow_mut().clear();
         state.gallery_model.set_selected(HashSet::new());
         state.gallery_model.set_favorites(HashSet::new());
+        state.gallery_model.set_cloud_only_ids(HashSet::new());
         state.gallery_model.set_records(Vec::new());
 
         if let Some(ui) = ui_weak.upgrade() {
@@ -515,7 +518,12 @@ fn wire_lightbox_export(ui: &MainWindow, state: Rc<AppState>) {
                 if needs_hydrate {
                     hydrate_file_async(Arc::clone(&vault), file_id).await?;
                 }
-                vault.export_file(file_id, &dest).map_err(|e| e.to_string())
+                let v_export = Arc::clone(&vault);
+                let dest_export = dest.clone();
+                tokio::task::spawn_blocking(move || v_export.export_file(file_id, &dest_export))
+                    .await
+                    .map_err(|e| format!("Export worker failed: {e}"))?
+                    .map_err(|e| e.to_string())
             }
             .await;
             let _ = slint::invoke_from_event_loop(move || {

@@ -5,17 +5,37 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use vault_crypto::random_bytes_16;
 
-use crate::cas::encode_hex;
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        if !dir.as_os_str().is_empty() {
+            let dir_file = File::open(dir)?;
+            dir_file.sync_all()?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
 
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let tmp_suffix = encode_hex(&random_bytes_16());
     let tmp_path = path.with_extension(format!("tmp.{tmp_suffix}"));
     {
         let mut file = File::create(&tmp_path)?;
-        file.write_all(data)?;
-        file.sync_all()?;
+        if let Err(err) = file.write_all(data).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
     }
-    fs::rename(&tmp_path, path)?;
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Some(parent) = path.parent() {
+        sync_dir(parent)?;
+    }
     Ok(())
 }
 
@@ -58,6 +78,24 @@ pub(crate) fn unix_now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+pub(crate) fn normalize_tag_inner(raw: &str) -> Option<(String, String)> {
+    let display = raw.trim();
+    if display.is_empty() {
+        return None;
+    }
+    Some((display.to_lowercase(), display.to_string()))
+}
+
+pub fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
 }
 
 /// Infer MIME type from file extension for media pipeline & gallery categorization.

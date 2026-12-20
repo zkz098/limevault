@@ -1,6 +1,11 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
-use opendal::{Operator, services};
+use opendal::{
+    Operator,
+    layers::{RetryLayer, TimeoutLayer},
+    services,
+};
 use serde::{Deserialize, Serialize};
 use vault_store::Vault;
 
@@ -119,21 +124,21 @@ impl RemoteConfig {
                 let builder = services::Gdrive::default()
                     .access_token(access_token)
                     .root(normalize_remote_root(root));
-                Ok(Operator::new(builder)?.finish())
+                Ok(apply_network_layers(Operator::new(builder)?.finish()))
             }
             Self::OneDrive { access_token, root } => {
                 require_non_empty(access_token, "OneDrive access token")?;
                 let builder = services::Onedrive::default()
                     .access_token(access_token)
                     .root(normalize_remote_root(root));
-                Ok(Operator::new(builder)?.finish())
+                Ok(apply_network_layers(Operator::new(builder)?.finish()))
             }
             Self::Dropbox { access_token, root } => {
                 require_non_empty(access_token, "Dropbox access token")?;
                 let builder = services::Dropbox::default()
                     .access_token(access_token)
                     .root(normalize_remote_root(root));
-                Ok(Operator::new(builder)?.finish())
+                Ok(apply_network_layers(Operator::new(builder)?.finish()))
             }
             Self::B2 {
                 application_key_id,
@@ -149,7 +154,7 @@ impl RemoteConfig {
                     .bucket(bucket)
                     .bucket_id(bucket_id)
                     .root(normalize_remote_root(root));
-                Ok(Operator::new(builder)?.finish())
+                Ok(apply_network_layers(Operator::new(builder)?.finish()))
             }
             Self::Oss {
                 endpoint,
@@ -166,7 +171,7 @@ impl RemoteConfig {
                     .access_key_id(access_key_id)
                     .access_key_secret(access_key_secret)
                     .root(normalize_remote_root(root));
-                Ok(Operator::new(builder)?.finish())
+                Ok(apply_network_layers(Operator::new(builder)?.finish()))
             }
         }
     }
@@ -247,6 +252,21 @@ fn require_non_empty(value: &str, field: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
+fn apply_network_layers(op: Operator) -> Operator {
+    op.layer(
+        TimeoutLayer::new()
+            .with_timeout(Duration::from_secs(30))
+            .with_io_timeout(Duration::from_secs(120)),
+    )
+    .layer(
+        RetryLayer::new()
+            .with_max_times(4)
+            .with_min_delay(Duration::from_millis(250))
+            .with_max_delay(Duration::from_secs(10))
+            .with_jitter(),
+    )
+}
+
 fn build_webdav_operator(
     endpoint: &str,
     username: &str,
@@ -263,7 +283,7 @@ fn build_webdav_operator(
     if !password.is_empty() {
         builder = builder.password(password);
     }
-    Ok(Operator::new(builder)?.finish())
+    Ok(apply_network_layers(Operator::new(builder)?.finish()))
 }
 
 fn build_s3_operator(
@@ -292,7 +312,7 @@ fn build_s3_operator(
     if !secret_access_key.is_empty() {
         builder = builder.secret_access_key(secret_access_key);
     }
-    Ok(Operator::new(builder)?.finish())
+    Ok(apply_network_layers(Operator::new(builder)?.finish()))
 }
 
 #[cfg(test)]

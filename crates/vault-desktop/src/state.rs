@@ -14,7 +14,8 @@ use vault_store::{FileAnnotation, FileRecord, Vault};
 use crate::{
     AlbumEntry, LightboxAlbumEntry, MainWindow, MediaViewerState, TagEntry, VaultExtras,
     album_banner::{
-        configure_lightbox_header, load_image_tier, matches_filter, refresh_active_album_banner,
+        configure_lightbox_header, intersect_opt, load_image_tier, matches_filter,
+        pick_target_tier, refresh_active_album_banner,
     },
     audio_ui::AudioPlayerController,
     cache::{CacheKey, ImageTier, RgbaCache, rgba_buf_to_pixel_buffer},
@@ -39,6 +40,7 @@ pub struct AppState {
     pub cache: Arc<RgbaCache>,
     pub gallery_model: Rc<GalleryRowModel>,
     pub generation: Arc<AtomicU64>,
+    pub hydration_scan_gen: Arc<AtomicU64>,
     pub lightbox_request_id: Arc<AtomicU64>,
     pub video_player: VideoPlayerController,
     pub audio_player: AudioPlayerController,
@@ -70,6 +72,7 @@ impl AppState {
                 let file_count = raw_records.len() as u64;
                 let total_plain_bytes: u64 = raw_records.iter().map(|r| r.plain_size).sum();
                 let records: Vec<Arc<FileRecord>> = raw_records.into_iter().map(Arc::new).collect();
+                let records_for_hydration = records.clone();
                 *self.all_records.borrow_mut() = records;
 
                 let mut ann_map = HashMap::new();
@@ -103,6 +106,11 @@ impl AppState {
                 let query = ui.get_search_query().to_string();
                 let filter = if in_trash { 0 } else { ui.get_media_filter() };
                 self.apply_filter_inner(ui, &query, filter, Some(fav_ids));
+                crate::gallery_model::schedule_hydration_scan(
+                    Arc::clone(&vault),
+                    records_for_hydration,
+                    Arc::clone(&self.hydration_scan_gen),
+                );
                 if ui.get_lightbox_open() {
                     self.refresh_lightbox_org(ui);
                 }
@@ -550,26 +558,6 @@ impl AppState {
                 }
             });
         }
-    }
-}
-
-fn intersect_opt(prev: Option<HashSet<Uuid>>, next: HashSet<Uuid>) -> HashSet<Uuid> {
-    match prev {
-        None => next,
-        Some(p) => p.intersection(&next).copied().collect(),
-    }
-}
-
-fn pick_target_tier(rec: &FileRecord, load_original: bool) -> ImageTier {
-    let has_preview = rec
-        .media
-        .as_ref()
-        .and_then(|m| m.preview.as_ref())
-        .is_some();
-    if load_original || !has_preview {
-        ImageTier::Original
-    } else {
-        ImageTier::Preview
     }
 }
 

@@ -9,7 +9,7 @@ use std::sync::{
 
 use foldhash::HashSet;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinHandle;
 use vault_crypto::random_bytes_32;
 use vault_store::{SyncedProjection, Vault, encode_hex};
@@ -18,7 +18,8 @@ use crate::{
     config::{SyncMode, load_sync_preferences},
     crdt::{ConvergedVaultState, VaultCrdt},
     crypto_log::{decrypt_snapshot_blob, encrypt_snapshot_blob},
-    engine::{SyncReport, collect_local_state_from_vault},
+    engine::SyncReport,
+    engine_ops::{collect_local_state_from_vault, vault_sync_mutex},
     error::SyncError,
     p2p_auth::{
         P2P_TLS_BINDING_LABEL, build_quic_client_config, build_quic_server_config,
@@ -30,6 +31,7 @@ use crate::{
 };
 
 const CHUNK_STREAMS: usize = 4;
+const MAX_CONCURRENT_P2P_PEERS: usize = 8;
 
 /// Active QUIC P2P listener (plus optional mDNS LAN advertiser) for an unlocked `Vault`.
 pub struct P2pServerHandle {
@@ -70,14 +72,20 @@ impl P2pServerHandle {
         let stop_loop = Arc::clone(&stop);
         let ep_loop = endpoint.clone();
         let vault_loop = Arc::clone(&vault);
+        let conn_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_P2P_PEERS));
 
         let accept_task = tokio::spawn(async move {
             while !stop_loop.load(Ordering::Acquire) {
+                let Ok(permit) = Arc::clone(&conn_sem).acquire_owned().await else {
+                    break;
+                };
                 let Some(incoming) = ep_loop.accept().await else {
+                    drop(permit);
                     break;
                 };
                 let v = Arc::clone(&vault_loop);
                 tokio::spawn(async move {
+                    let _permit = permit;
                     if let Ok(conn) = incoming.await {
                         let _ = handle_server_connection(v, conn).await;
                     }
@@ -194,6 +202,7 @@ async fn run_client_session(vault: Arc<Vault>, conn: &Connection) -> Result<Sync
         return Err(SyncError::VaultMismatch);
     }
 
+    let _sync_guard = vault_sync_mutex(vault.root()).lock_owned().await;
     exchange_crdt_and_chunks(vault, conn, &mut send, &mut recv, &device_id, true).await
 }
 
@@ -248,7 +257,10 @@ async fn handle_server_connection(
     )
     .await?;
 
-    let res = exchange_crdt_and_chunks(vault, &conn, &mut send, &mut recv, &device_id, false).await;
+    let res = {
+        let _sync_guard = vault_sync_mutex(vault.root()).lock_owned().await;
+        exchange_crdt_and_chunks(vault, &conn, &mut send, &mut recv, &device_id, false).await
+    };
     if res.is_ok() {
         let _ = send.finish();
         let _ = conn.closed().await;
@@ -267,16 +279,23 @@ async fn exchange_crdt_and_chunks(
     is_client: bool,
 ) -> Result<SyncReport, SyncError> {
     let mut report = SyncReport::default();
-    let crdt = VaultCrdt::open(device_id, vault.load_crdt_snapshot()?.as_deref())?;
-    let local_state = collect_local_state_from_vault(&vault)?;
-    let _ = crdt.reconcile_local_and_export_delta_with_chunks(&local_state)?;
-    let my_snapshot = crdt.export_snapshot()?;
-    let enc_snap = encrypt_snapshot_blob(
-        vault.keys().meta_log_key(),
-        &vault.vault_id(),
-        0,
-        &my_snapshot,
-    )?;
+    let v_prep = Arc::clone(&vault);
+    let dev = *device_id;
+    let (crdt, enc_snap) = tokio::task::spawn_blocking(move || {
+        let crdt = VaultCrdt::open(&dev, v_prep.load_crdt_snapshot()?.as_deref())?;
+        let local_state = collect_local_state_from_vault(&v_prep)?;
+        let _ = crdt.reconcile_local_and_export_delta_with_chunks(&local_state)?;
+        let my_snapshot = crdt.export_snapshot()?;
+        let enc_snap = encrypt_snapshot_blob(
+            v_prep.keys().meta_log_key(),
+            &v_prep.vault_id(),
+            0,
+            &my_snapshot,
+        )?;
+        Ok::<_, SyncError>((Arc::new(crdt), enc_snap))
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("P2P snapshot prep panicked: {e}")))??;
 
     let peer_enc_snap = if is_client {
         write_frame(
@@ -299,16 +318,23 @@ async fn exchange_crdt_and_chunks(
         s
     };
 
-    let (_epoch, peer_plain) = decrypt_snapshot_blob(
-        vault.keys().meta_log_key(),
-        &vault.vault_id(),
-        &peer_enc_snap,
-    )?;
-    crdt.import_delta(&peer_plain)?;
-    let merged_snapshot = crdt.export_snapshot()?;
-    let converged = crdt.extract_state()?;
-    let prefs = load_sync_preferences(&vault)?;
-    let my_wants = collect_missing_chunks(&vault, &converged, prefs.mode);
+    let v_merge = Arc::clone(&vault);
+    let c_merge = Arc::clone(&crdt);
+    let (merged_snapshot, converged, my_wants) = tokio::task::spawn_blocking(move || {
+        let (_epoch, peer_plain) = decrypt_snapshot_blob(
+            v_merge.keys().meta_log_key(),
+            &v_merge.vault_id(),
+            &peer_enc_snap,
+        )?;
+        c_merge.import_delta(&peer_plain)?;
+        let merged_snapshot = c_merge.export_snapshot()?;
+        let converged = c_merge.extract_state()?;
+        let prefs = load_sync_preferences(&v_merge)?;
+        let my_wants = collect_missing_chunks(&v_merge, &converged, prefs.mode);
+        Ok::<_, SyncError>((merged_snapshot, converged, my_wants))
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("P2P CRDT merge panicked: {e}")))??;
 
     let peer_wants = if is_client {
         write_frame(
@@ -338,15 +364,20 @@ async fn exchange_crdt_and_chunks(
     report.uploaded_chunks = uploaded;
     report.downloaded_chunks = downloaded;
 
-    let counts = vault.apply_synced_projection(&SyncedProjection {
-        files: &converged.files,
-        albums: &converged.albums,
-        album_members: &converged.album_members,
-        annotations: &converged.annotations,
-        trashed: &converged.trashed,
-        crdt_snapshot: Some(&merged_snapshot),
-        peer_cursors: &BTreeMap::new(),
-    })?;
+    let v_proj = Arc::clone(&vault);
+    let counts = tokio::task::spawn_blocking(move || {
+        v_proj.apply_synced_projection(&SyncedProjection {
+            files: &converged.files,
+            albums: &converged.albums,
+            album_members: &converged.album_members,
+            annotations: &converged.annotations,
+            trashed: &converged.trashed,
+            crdt_snapshot: Some(&merged_snapshot),
+            peer_cursors: &BTreeMap::new(),
+        })
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("P2P projection panicked: {e}")))??;
     report.upserted_files = counts.upserted_files;
     report.deleted_files = counts.deleted_files;
     if report.upserted_files > 0 || report.deleted_files > 0 {
@@ -370,10 +401,15 @@ async fn send_requested_chunks(
     control_send: &mut SendStream,
     peer_wants: Vec<[u8; 32]>,
 ) -> Result<u64, SyncError> {
-    let available: Vec<[u8; 32]> = peer_wants
-        .into_iter()
-        .filter(|cid| vault.chunk_store().has_chunk(cid))
-        .collect();
+    let v_filter = Arc::clone(&vault);
+    let available: Vec<[u8; 32]> = tokio::task::spawn_blocking(move || {
+        peer_wants
+            .into_iter()
+            .filter(|cid| v_filter.chunk_store().has_chunk(cid))
+            .collect()
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("P2P chunk filter panicked: {e}")))?;
     if available.is_empty() {
         write_frame(control_send, &P2pFrame::Done { streams_sent: 0 }).await?;
         return Ok(0);
@@ -391,7 +427,13 @@ async fn send_requested_chunks(
         handles.push(tokio::spawn(async move {
             let mut count = 0u64;
             for cid in ids {
-                let ciphertext = v.chunk_store().get_chunk(&cid)?;
+                let v_read = Arc::clone(&v);
+                let ciphertext =
+                    tokio::task::spawn_blocking(move || v_read.chunk_store().get_chunk(&cid))
+                        .await
+                        .map_err(|e| {
+                            SyncError::Config(format!("P2P chunk read panicked: {e}"))
+                        })??;
                 write_frame(
                     &mut uni,
                     &P2pFrame::ChunkData {
@@ -443,32 +485,47 @@ async fn receive_requested_chunks(
                     let Ok(mut uni) = res else { break };
                     let v = Arc::clone(&v_bg);
                     stream_tasks.push(tokio::spawn(async move {
-                        let mut stored_count = 0u64;
+                        let mut stored_ids = Vec::new();
                         while let Some(frame) = read_frame_opt(&mut uni).await? {
                             if let P2pFrame::ChunkData { chunk_id, ciphertext } = frame {
-                                if v.keys().compute_chunk_id(&ciphertext) != chunk_id {
-                                    return Err(SyncError::Integrity(format!(
-                                        "P2P chunk {} failed BLAKE3 check",
-                                        encode_hex(&chunk_id)
-                                    )));
-                                }
-                                if v.chunk_store().put_chunk_with_sync(&chunk_id, &ciphertext, false)? {
-                                    stored_count += 1;
+                                let v_put = Arc::clone(&v);
+                                let stored = tokio::task::spawn_blocking(move || {
+                                    if v_put.keys().compute_chunk_id(&ciphertext) != chunk_id {
+                                        return Err(SyncError::Integrity(format!(
+                                            "P2P chunk {} failed BLAKE3 check",
+                                            encode_hex(&chunk_id)
+                                        )));
+                                    }
+                                    Ok::<bool, SyncError>(
+                                        v_put.chunk_store().put_chunk_with_sync(&chunk_id, &ciphertext, false)?,
+                                    )
+                                })
+                                .await
+                                .map_err(|e| SyncError::Config(format!("P2P chunk write panicked: {e}")))??;
+                                if stored {
+                                    stored_ids.push(chunk_id);
                                 }
                             }
                         }
-                        Ok::<u64, SyncError>(stored_count)
+                        Ok::<Vec<[u8; 32]>, SyncError>(stored_ids)
                     }));
                 }
             }
         }
-        let mut total = 0u64;
+        let mut all_stored = Vec::new();
         for t in stream_tasks {
-            total += t
-                .await
-                .map_err(|e| SyncError::Config(format!("chunk receiver panicked: {e}")))??;
+            all_stored.extend(
+                t.await
+                    .map_err(|e| SyncError::Config(format!("chunk receiver panicked: {e}")))??,
+            );
         }
-        Ok::<u64, SyncError>(total)
+        let count = all_stored.len() as u64;
+        if !all_stored.is_empty() {
+            tokio::task::spawn_blocking(move || v_bg.chunk_store().sync_chunks(&all_stored))
+                .await
+                .map_err(|e| SyncError::Config(format!("P2P chunk fsync panicked: {e}")))??;
+        }
+        Ok::<u64, SyncError>(count)
     });
 
     let expected_streams = read_done_frame(control_recv).await?;

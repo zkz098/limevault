@@ -124,6 +124,7 @@ proptest! {
         }
 
         let mut raw = fs::read(&path).unwrap();
+        let header_size = vault_store::encrypted_backend::HEADER_SIZE as usize;
         let idx = corrupt_index % raw.len();
         raw[idx] ^= 1u8 << corrupt_bit;
         fs::write(&path, &raw).unwrap();
@@ -134,8 +135,13 @@ proptest! {
                 // Header MAC or physical length verification failed immediately
             }
             Ok(backend) => {
-                // Corruption landed inside a page slot: reading all pages must fail AEAD auth
-                prop_assert!(backend.read(0, payload.len()).is_err());
+                if idx >= header_size {
+                    // Corruption landed inside a page slot: reading all pages must fail AEAD auth
+                    prop_assert!(backend.read(0, payload.len()).is_err());
+                } else if let Ok(read_back) = backend.read(0, payload.len()) {
+                    // Corruption landed in the inactive ping-pong header slot; active slot recovered intact
+                    prop_assert_eq!(read_back, payload);
+                }
             }
         }
     }

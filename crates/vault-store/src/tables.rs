@@ -1,7 +1,10 @@
 use redb::{Database, ReadableTable, TableDefinition, WriteTransaction};
 use uuid::Uuid;
 
-use crate::{error::StoreError, model::FileAnnotation};
+use crate::{
+    error::StoreError,
+    model::{FileAnnotation, FileRecord},
+};
 
 /// `file_id (16B) -> postcard(FileRecord)`
 pub(crate) const FILES_TABLE: TableDefinition<&[u8; 16], &[u8]> = TableDefinition::new("files");
@@ -92,8 +95,8 @@ pub(crate) fn cleanup_file_org_in_txn(
     let mut file_albums = write_txn.open_table(FILE_ALBUMS_TABLE)?;
     let album_ids: Vec<[u8; 16]> = file_albums
         .range((fid, &[0u8; 16])..=(fid, &[0xffu8; 16]))?
-        .filter_map(|e| e.ok().map(|(k, _)| *k.value().1))
-        .collect();
+        .map(|e| e.map(|(k, _)| *k.value().1))
+        .collect::<Result<_, _>>()?;
     if !album_ids.is_empty() {
         let mut album_items = write_txn.open_table(ALBUM_ITEMS_TABLE)?;
         for aid in &album_ids {
@@ -105,5 +108,68 @@ pub(crate) fn cleanup_file_org_in_txn(
     trash.remove(fid)?;
     let mut phash = write_txn.open_table(PERCEPTUAL_HASH_TABLE)?;
     phash.remove(fid)?;
+    Ok(())
+}
+
+pub(crate) fn lookup_neg_ts_in_txn(
+    write_txn: &WriteTransaction,
+    file_id: Uuid,
+) -> Result<Option<i64>, StoreError> {
+    let files = write_txn.open_table(FILES_TABLE)?;
+    let Some(val) = files.get(file_id.as_bytes())? else {
+        return Ok(None);
+    };
+    let rec: FileRecord =
+        postcard::from_bytes(val.value()).map_err(|e| StoreError::Serialization(e.to_string()))?;
+    Ok(Some(rec.sort_timestamp().saturating_neg()))
+}
+
+pub(crate) fn load_annotation_in_txn(
+    write_txn: &WriteTransaction,
+    file_id: Uuid,
+) -> Result<FileAnnotation, StoreError> {
+    let anns = write_txn.open_table(ANNOTATIONS_TABLE)?;
+    let Some(val) = anns.get(file_id.as_bytes())? else {
+        return Ok(FileAnnotation::default());
+    };
+    postcard::from_bytes(val.value()).map_err(|e| StoreError::Serialization(e.to_string()))
+}
+
+pub(crate) fn write_annotation_in_txn(
+    write_txn: &WriteTransaction,
+    file_id: Uuid,
+    neg_ts: i64,
+    prev: &FileAnnotation,
+    next: &FileAnnotation,
+) -> Result<(), StoreError> {
+    let fid = file_id.as_bytes();
+    let mut anns = write_txn.open_table(ANNOTATIONS_TABLE)?;
+    let mut favs = write_txn.open_table(FAVORITES_TABLE)?;
+    let mut tag_files = write_txn.open_table(TAG_FILES_TABLE)?;
+
+    if prev.favorite && !next.favorite {
+        favs.remove((neg_ts, fid))?;
+    } else if !prev.favorite && next.favorite {
+        favs.insert((neg_ts, fid), ())?;
+    }
+
+    for old_tag in prev.tags.keys() {
+        if !next.tags.contains_key(old_tag) {
+            tag_files.remove((old_tag.as_str(), neg_ts, fid))?;
+        }
+    }
+    for new_tag in next.tags.keys() {
+        if !prev.tags.contains_key(new_tag) {
+            tag_files.insert((new_tag.as_str(), neg_ts, fid), ())?;
+        }
+    }
+
+    if next.is_empty() {
+        anns.remove(fid)?;
+    } else {
+        let encoded =
+            postcard::to_allocvec(next).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        anns.insert(fid, encoded.as_slice())?;
+    }
     Ok(())
 }

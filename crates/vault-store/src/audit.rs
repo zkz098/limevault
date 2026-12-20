@@ -1,6 +1,6 @@
 //! Encrypted local security audit log stored inside `redb`.
 
-use redb::{Database, ReadableTable};
+use redb::{Database, ReadableTable, ReadableTableMetadata};
 use serde::{Deserialize, Serialize};
 
 use crate::{error::StoreError, tables::AUDIT_LOG_TABLE, util::unix_now};
@@ -90,14 +90,14 @@ pub(crate) fn record_audit_in_db(
             postcard::to_allocvec(&entry).map_err(|e| StoreError::Serialization(e.to_string()))?;
         table.insert(next_seq, bytes.as_slice())?;
 
-        let count = table.iter()?.count();
+        let count = table.len()? as usize;
         if count > MAX_AUDIT_ENTRIES {
             let excess = count - MAX_AUDIT_ENTRIES;
             let old_keys: Vec<u64> = table
                 .iter()?
                 .take(excess)
-                .filter_map(|res| res.ok().map(|(k, _)| k.value()))
-                .collect();
+                .map(|res| res.map(|(k, _)| k.value()))
+                .collect::<Result<_, _>>()?;
             for k in old_keys {
                 table.remove(k)?;
             }
@@ -134,8 +134,8 @@ pub(crate) fn clear_audit_logs_in_db(db: &Database) -> Result<u64, StoreError> {
             let mut table = write_txn.open_table(AUDIT_LOG_TABLE)?;
             let keys: Vec<u64> = table
                 .iter()?
-                .filter_map(|res| res.ok().map(|(k, _)| k.value()))
-                .collect();
+                .map(|res| res.map(|(k, _)| k.value()))
+                .collect::<Result<_, _>>()?;
             let count = keys.len() as u64;
             for k in keys {
                 table.remove(k)?;

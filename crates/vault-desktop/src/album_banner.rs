@@ -198,3 +198,26 @@ pub fn configure_lightbox_header(ui: &MainWindow, rec: &FileRecord, index: i32) 
         .into(),
     );
 }
+
+pub(crate) fn intersect_opt(
+    prev: Option<foldhash::HashSet<uuid::Uuid>>,
+    next: foldhash::HashSet<uuid::Uuid>,
+) -> foldhash::HashSet<uuid::Uuid> {
+    match prev {
+        None => next,
+        Some(p) => p.intersection(&next).copied().collect(),
+    }
+}
+
+pub(crate) fn pick_target_tier(rec: &FileRecord, load_original: bool) -> ImageTier {
+    let has_preview = rec
+        .media
+        .as_ref()
+        .and_then(|m| m.preview.as_ref())
+        .is_some();
+    if load_original || !has_preview {
+        ImageTier::Original
+    } else {
+        ImageTier::Preview
+    }
+}

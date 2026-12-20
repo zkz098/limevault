@@ -5,13 +5,14 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use uuid::Uuid;
-use vault_crypto::EncryptedChunkStream;
+use vault_crypto::{EncryptedChunkStream, random_bytes_16};
 use zeroize::Zeroizing;
 
 use crate::{
-    cas::CasFileChunkSource,
+    cas::{CasFileChunkSource, encode_hex},
     error::StoreError,
     model::{EncryptedAssetRef, FileRecord},
+    util::sync_dir,
     vault::Vault,
 };
 
@@ -96,28 +97,49 @@ impl Vault {
             fs::create_dir_all(parent)?;
         }
 
-        let mut out = File::create(dest)?;
-        let mut hasher = blake3::Hasher::new();
-        let mut buf = Zeroizing::new(vec![0u8; 64 * 1024]);
-        let mut total = 0u64;
+        let tmp_suffix = encode_hex(&random_bytes_16());
+        let tmp_path = dest.with_extension(format!("tmp.{tmp_suffix}"));
 
-        loop {
-            let n = stream.read(&mut buf)?;
-            if n == 0 {
-                break;
+        let write_result = (|| -> Result<u64, StoreError> {
+            let mut out = File::create(&tmp_path)?;
+            let mut hasher = blake3::Hasher::new();
+            let mut buf = Zeroizing::new(vec![0u8; 64 * 1024]);
+            let mut total = 0u64;
+
+            loop {
+                let n = stream.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                out.write_all(&buf[..n])?;
+                total += n as u64;
             }
-            hasher.update(&buf[..n]);
-            out.write_all(&buf[..n])?;
-            total += n as u64;
-        }
-        out.sync_all()?;
+            out.sync_all()?;
 
-        if total != record.plain_size || hasher.finalize().as_bytes() != &record.plain_blake3 {
-            let _ = fs::remove_file(dest);
-            return Err(StoreError::Integrity(format!(
-                "exported file {} failed plaintext BLAKE3 verification",
-                record.uuid()
-            )));
+            if total != record.plain_size || hasher.finalize().as_bytes() != &record.plain_blake3 {
+                return Err(StoreError::Integrity(format!(
+                    "exported file {} failed plaintext BLAKE3 verification",
+                    record.uuid()
+                )));
+            }
+            Ok(total)
+        })();
+
+        let total = match write_result {
+            Ok(n) => n,
+            Err(err) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+        };
+
+        if let Err(err) = fs::rename(&tmp_path, dest) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
+        if let Some(parent) = dest.parent() {
+            sync_dir(parent)?;
         }
         Ok(total)
     }

@@ -56,13 +56,20 @@ impl Vault {
             .map_err(|_| StoreError::Serialization("header lock poisoned".into()))
     }
 
-    pub(crate) fn persist_header(&self, updated: VaultHeader) -> Result<(), StoreError> {
+    pub(crate) fn update_header<F, R>(&self, mutate: F) -> Result<R, StoreError>
+    where
+        F: FnOnce(&mut VaultHeader) -> Result<R, StoreError>,
+    {
+        let mut guard = self
+            .header
+            .write()
+            .map_err(|_| StoreError::Serialization("header lock poisoned".into()))?;
+        let mut updated = guard.clone();
+        let res = mutate(&mut updated)?;
         let bytes = updated.to_bytes()?;
         write_atomic(&self.root.join(HEADER_FILENAME), &bytes)?;
-        if let Ok(mut guard) = self.header.write() {
-            *guard = updated;
-        }
-        Ok(())
+        *guard = updated;
+        Ok(res)
     }
 
     /// Return the current `vault.header` format version (`1` or `2`).
@@ -96,9 +103,8 @@ impl Vault {
                 vault_crypto::CryptoError::AuthenticationFailed,
             ));
         }
-        let mut header = self.current_header()?;
-        let new_recovery = header.rotate_recovery_key(self.keys.vmk())?;
-        self.persist_header(header)?;
+        let new_recovery =
+            self.update_header(|header| Ok(header.rotate_recovery_key(self.keys.vmk())?))?;
         let _ = self.record_audit(AuditEvent::RecoveryRotated, "user", "Recovery key rotated");
         Ok(new_recovery)
     }
@@ -113,10 +119,10 @@ impl Vault {
                 vault_crypto::CryptoError::AuthenticationFailed,
             ));
         }
-        let mut header = load_header(&self.root)?;
-        let _ = header.unlock_with_password(current_password)?;
-        let new_recovery = header.rotate_recovery_key(self.keys.vmk())?;
-        self.persist_header(header)?;
+        let new_recovery = self.update_header(|header| {
+            let _ = header.unlock_with_password(current_password)?;
+            Ok(header.rotate_recovery_key(self.keys.vmk())?)
+        })?;
         let _ = self.record_audit(AuditEvent::RecoveryRotated, "user", "Recovery key rotated");
         Ok(new_recovery)
     }
@@ -133,9 +139,9 @@ impl Vault {
             ));
         }
         let label = label.into();
-        let mut header = self.current_header()?;
-        let slot_id = header.add_keyfile_slot(self.keys.vmk(), &label, keyfile_bytes)?;
-        self.persist_header(header)?;
+        let slot_id = self.update_header(|header| {
+            Ok(header.add_keyfile_slot(self.keys.vmk(), &label, keyfile_bytes)?)
+        })?;
         let _ = self.record_audit(
             AuditEvent::KeySlotAdded,
             "user",
@@ -157,9 +163,9 @@ impl Vault {
             ));
         }
         let label = label.into();
-        let mut header = self.current_header()?;
-        let slot_id = header.add_password_slot(self.keys.vmk(), &label, password, argon2)?;
-        self.persist_header(header)?;
+        let slot_id = self.update_header(|header| {
+            Ok(header.add_password_slot(self.keys.vmk(), &label, password, argon2)?)
+        })?;
         let _ = self.record_audit(
             AuditEvent::KeySlotAdded,
             "user",
@@ -175,11 +181,10 @@ impl Vault {
                 vault_crypto::CryptoError::AuthenticationFailed,
             ));
         }
-        let mut header = self.current_header()?;
-        if !header.remove_extra_slot(slot_id) {
+        let removed = self.update_header(|header| Ok(header.remove_extra_slot(slot_id)))?;
+        if !removed {
             return Ok(false);
         }
-        self.persist_header(header)?;
         let _ = record_audit_in_db(
             &self.db,
             AuditEvent::KeySlotRemoved,
@@ -200,9 +205,10 @@ impl Vault {
                 vault_crypto::CryptoError::AuthenticationFailed,
             ));
         }
-        let mut updated = self.current_header()?;
-        updated.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
-        self.persist_header(updated)?;
+        self.update_header(|header| {
+            header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
+            Ok(())
+        })?;
         let _ = record_audit_in_db(
             &self.db,
             AuditEvent::PasswordChanged,
@@ -225,10 +231,11 @@ impl Vault {
                 vault_crypto::CryptoError::AuthenticationFailed,
             ));
         }
-        let mut header = load_header(&self.root)?;
-        let _ = header.unlock_with_password(current_password)?;
-        header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
-        self.persist_header(header)?;
+        self.update_header(|header| {
+            let _ = header.unlock_with_password(current_password)?;
+            header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
+            Ok(())
+        })?;
         let _ = record_audit_in_db(
             &self.db,
             AuditEvent::PasswordChanged,

@@ -141,24 +141,30 @@ impl Vault {
     /// Atomically upsert a remotely synced `FileRecord` into the local encrypted index,
     /// maintaining timeline ordering and chunk reference counts. Returns `true` if changed.
     pub fn upsert_synced_record(&self, record: &FileRecord) -> Result<bool, StoreError> {
-        let existing = self.get_file(record.uuid())?;
-        if existing.as_ref() == Some(record) {
-            return Ok(false);
-        }
-
         let encoded =
             postcard::to_allocvec(record).map_err(|e| StoreError::Serialization(e.to_string()))?;
         let new_chunks = record.all_chunk_ids();
         let mut chunks_to_delete = Vec::new();
 
         let write_txn = self.db.begin_write()?;
-        {
+        let changed = {
             let mut files = write_txn.open_table(FILES_TABLE)?;
+            let existing = files
+                .get(&record.file_id)?
+                .map(|val| {
+                    postcard::from_bytes::<FileRecord>(val.value())
+                        .map_err(|e| StoreError::Serialization(e.to_string()))
+                })
+                .transpose()?;
+            if existing.as_ref() == Some(record) {
+                return Ok(false);
+            }
+
             let mut timeline = write_txn.open_table(TIMELINE_TABLE)?;
             let mut refs = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
 
             if let Some(old) = &existing {
-                timeline.remove((-old.sort_timestamp(), &old.file_id))?;
+                timeline.remove((old.sort_timestamp().saturating_neg(), &old.file_id))?;
                 for cid in old.all_chunk_ids() {
                     let cur = refs.get(&cid)?.map(|v| v.value()).unwrap_or(0);
                     if cur <= 1 {
@@ -171,20 +177,24 @@ impl Vault {
             }
 
             files.insert(&record.file_id, encoded.as_slice())?;
-            timeline.insert((-record.sort_timestamp(), &record.file_id), ())?;
+            timeline.insert(
+                (record.sort_timestamp().saturating_neg(), &record.file_id),
+                (),
+            )?;
 
             for cid in &new_chunks {
                 let prev = refs.get(cid)?.map(|v| v.value()).unwrap_or(0);
                 refs.insert(cid, prev + 1)?;
             }
-        }
+            true
+        };
         write_txn.commit()?;
 
         for cid in chunks_to_delete {
             if !new_chunks.contains(&cid) {
-                self.chunks.delete_chunk(&cid)?;
+                let _ = self.chunks.delete_chunk(&cid);
             }
         }
-        Ok(true)
+        Ok(changed)
     }
 }

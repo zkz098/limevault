@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,8 @@ use std::sync::{
 
 use vault_crypto::{ChunkSource, CryptoError, VaultKeys, random_bytes_16};
 
-use crate::error::StoreError;
+pub use crate::util::encode_hex;
+use crate::{error::StoreError, util::sync_dir};
 
 /// Local content-addressed storage for immutable encrypted chunks.
 ///
@@ -78,9 +80,13 @@ impl ChunkStore {
                 }
                 Err(e) => return Err(e.into()),
             };
-            file.write_all(ciphertext)?;
-            if sync_file {
-                file.sync_all()?;
+            if let Err(err) = file
+                .write_all(ciphertext)
+                .and_then(|()| if sync_file { file.sync_all() } else { Ok(()) })
+            {
+                drop(file);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err.into());
             }
         }
         if let Err(err) = fs::rename(&tmp_path, &dst) {
@@ -90,7 +96,43 @@ impl ChunkStore {
             }
             return Err(err.into());
         }
+        if sync_file && let Some(parent) = dst.parent() {
+            sync_dir(parent)?;
+        }
         Ok(true)
+    }
+
+    /// Ensure all specified CAS chunks and their bucket directories are synced to disk
+    /// before an index commit references them.
+    pub fn sync_chunks(&self, chunk_ids: &[[u8; 32]]) -> Result<(), StoreError> {
+        if chunk_ids.is_empty() {
+            return Ok(());
+        }
+        let mut seen = HashSet::with_capacity(chunk_ids.len());
+        let mut touched_buckets = [false; 256];
+        for cid in chunk_ids {
+            if !seen.insert(*cid) {
+                continue;
+            }
+            let path = self.chunk_path(cid);
+            match File::open(&path) {
+                Ok(f) => {
+                    f.sync_all()?;
+                    touched_buckets[cid[0] as usize] = true;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        for (bucket_byte, touched) in touched_buckets.iter().enumerate() {
+            if *touched {
+                let bucket_dir = self.root.join(format!("{bucket_byte:02x}"));
+                if bucket_dir.exists() {
+                    sync_dir(&bucket_dir)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Read raw ciphertext bytes for `chunk_id`.
@@ -190,14 +232,4 @@ impl ChunkSource for CasFileChunkSource {
         }
         Ok(ciphertext)
     }
-}
-
-pub fn encode_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
 }

@@ -8,28 +8,17 @@ use crate::{
     error::StoreError,
     model::{AlbumRecord, FileAnnotation, FileRecord, TagSummary},
     tables::{
-        ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, CHUNK_REFCOUNT_TABLE, FAVORITES_TABLE,
-        FILE_ALBUMS_TABLE, FILES_TABLE, TAG_FILES_TABLE, TIMELINE_TABLE, TRASH_TABLE,
+        ALBUM_ITEMS_TABLE, ALBUMS_TABLE, ANNOTATIONS_TABLE, FAVORITES_TABLE, FILE_ALBUMS_TABLE,
+        FILES_TABLE, TAG_FILES_TABLE, TRASH_TABLE, load_annotation_in_txn, lookup_neg_ts_in_txn,
+        write_annotation_in_txn,
     },
-    util::unix_now,
+    util::{normalize_tag_inner, unix_now},
     vault::Vault,
 };
 
-/// A CAS-prepared [`FileRecord`] bundled with optional album & tag assignments for
-/// single-transaction atomic batch commit via [`Vault::commit_batch_entries`].
-pub struct BatchCommitEntry<'a> {
-    pub record: &'a FileRecord,
-    pub album_id: Option<Uuid>,
-    pub tags: &'a [(String, String)],
-}
-
 /// Normalize a user-entered tag into `(normalized_lowercase, display_label)`.
 pub fn normalize_tag(raw: &str) -> Option<(String, String)> {
-    let display = raw.trim();
-    if display.is_empty() {
-        return None;
-    }
-    Some((display.to_lowercase(), display.to_string()))
+    normalize_tag_inner(raw)
 }
 
 impl Vault {
@@ -62,13 +51,29 @@ impl Vault {
         if trimmed.is_empty() {
             return Ok(false);
         }
-        let Some(mut album) = self.get_album(album_id)? else {
-            return Ok(false);
+        let aid = album_id.as_bytes();
+        let write_txn = self.db.begin_write()?;
+        let updated = {
+            let mut table = write_txn.open_table(ALBUMS_TABLE)?;
+            let existing = table
+                .get(aid)?
+                .map(|val| {
+                    postcard::from_bytes::<AlbumRecord>(val.value())
+                        .map_err(|e| StoreError::Serialization(e.to_string()))
+                })
+                .transpose()?;
+            let Some(mut album) = existing else {
+                return Ok(false);
+            };
+            album.name = trimmed.to_string();
+            album.updated_at_unix = unix_now();
+            let encoded = postcard::to_allocvec(&album)
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
+            table.insert(aid, encoded.as_slice())?;
+            true
         };
-        album.name = trimmed.to_string();
-        album.updated_at_unix = unix_now();
-        self.upsert_synced_album(&album)?;
-        Ok(true)
+        write_txn.commit()?;
+        Ok(updated)
     }
 
     /// Update an album's name and description atomically.
@@ -84,13 +89,29 @@ impl Vault {
                 "album name cannot be empty".into(),
             ));
         }
-        let Some(mut album) = self.get_album(album_id)? else {
-            return Ok(None);
+        let aid = album_id.as_bytes();
+        let write_txn = self.db.begin_write()?;
+        let album = {
+            let mut table = write_txn.open_table(ALBUMS_TABLE)?;
+            let existing = table
+                .get(aid)?
+                .map(|val| {
+                    postcard::from_bytes::<AlbumRecord>(val.value())
+                        .map_err(|e| StoreError::Serialization(e.to_string()))
+                })
+                .transpose()?;
+            let Some(mut album) = existing else {
+                return Ok(None);
+            };
+            album.name = trimmed_name.to_string();
+            album.description = description.trim().to_string();
+            album.updated_at_unix = unix_now();
+            let encoded = postcard::to_allocvec(&album)
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
+            table.insert(aid, encoded.as_slice())?;
+            album
         };
-        album.name = trimmed_name.to_string();
-        album.description = description.trim().to_string();
-        album.updated_at_unix = unix_now();
-        self.upsert_synced_album(&album)?;
+        write_txn.commit()?;
         Ok(Some(album))
     }
 
@@ -100,17 +121,34 @@ impl Vault {
         album_id: Uuid,
         cover_file_id: Option<Uuid>,
     ) -> Result<Option<AlbumRecord>, StoreError> {
-        let Some(mut album) = self.get_album(album_id)? else {
-            return Ok(None);
+        let aid = album_id.as_bytes();
+        let write_txn = self.db.begin_write()?;
+        let album = {
+            if let Some(fid) = cover_file_id {
+                let files = write_txn.open_table(FILES_TABLE)?;
+                if files.get(fid.as_bytes())?.is_none() {
+                    return Err(StoreError::FileNotFound(fid.to_string()));
+                }
+            }
+            let mut table = write_txn.open_table(ALBUMS_TABLE)?;
+            let existing = table
+                .get(aid)?
+                .map(|val| {
+                    postcard::from_bytes::<AlbumRecord>(val.value())
+                        .map_err(|e| StoreError::Serialization(e.to_string()))
+                })
+                .transpose()?;
+            let Some(mut album) = existing else {
+                return Ok(None);
+            };
+            album.cover_file_id = cover_file_id.map(|u| *u.as_bytes());
+            album.updated_at_unix = unix_now();
+            let encoded = postcard::to_allocvec(&album)
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
+            table.insert(aid, encoded.as_slice())?;
+            album
         };
-        if let Some(fid) = cover_file_id
-            && self.get_file(fid)?.is_none()
-        {
-            return Err(StoreError::FileNotFound(fid.to_string()));
-        }
-        album.cover_file_id = cover_file_id.map(|u| *u.as_bytes());
-        album.updated_at_unix = unix_now();
-        self.upsert_synced_album(&album)?;
+        write_txn.commit()?;
         Ok(Some(album))
     }
 
@@ -127,28 +165,28 @@ impl Vault {
 
     /// Delete a virtual album and its membership links (never deletes underlying files).
     pub fn delete_album(&self, album_id: Uuid) -> Result<bool, StoreError> {
-        if self.get_album(album_id)?.is_none() {
-            return Ok(false);
-        }
         let aid = album_id.as_bytes();
         let write_txn = self.db.begin_write()?;
-        {
+        let removed = {
             let mut albums = write_txn.open_table(ALBUMS_TABLE)?;
-            albums.remove(aid)?;
+            if albums.remove(aid)?.is_none() {
+                return Ok(false);
+            }
 
             let mut album_items = write_txn.open_table(ALBUM_ITEMS_TABLE)?;
             let mut file_albums = write_txn.open_table(FILE_ALBUMS_TABLE)?;
             let to_remove: Vec<(i64, [u8; 16])> = album_items
                 .range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
-                .filter_map(|e| e.ok().map(|(k, _)| (k.value().1, *k.value().2)))
-                .collect();
+                .map(|e| e.map(|(k, _)| (k.value().1, *k.value().2)))
+                .collect::<Result<_, _>>()?;
             for (neg_ts, fid) in to_remove {
                 album_items.remove((aid, neg_ts, &fid))?;
                 file_albums.remove((&fid, aid))?;
             }
-        }
+            true
+        };
         write_txn.commit()?;
-        Ok(true)
+        Ok(removed)
     }
 
     /// List all albums along with their current active (non-trashed) member counts.
@@ -164,15 +202,15 @@ impl Vault {
             let rec: AlbumRecord = postcard::from_bytes(val.value())
                 .map_err(|e| StoreError::Serialization(e.to_string()))?;
             let aid = &rec.album_id;
-            let count = album_items
-                .range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
-                .filter(|e| {
-                    e.as_ref()
-                        .ok()
-                        .and_then(|(k, _)| trash.get(k.value().2).ok())
-                        .is_none_or(|v| v.is_none())
-                })
-                .count() as u64;
+            let mut count = 0u64;
+            for item in
+                album_items.range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
+            {
+                let (k, _) = item?;
+                if trash.get(k.value().2)?.is_none() {
+                    count += 1;
+                }
+            }
             out.push((rec, count));
         }
         out.sort_by_key(|a| a.0.name.to_lowercase());
@@ -180,18 +218,20 @@ impl Vault {
     }
 
     pub fn add_file_to_album(&self, album_id: Uuid, file_id: Uuid) -> Result<bool, StoreError> {
-        if self.get_album(album_id)?.is_none() {
-            return Ok(false);
-        }
-        let Some(file) = self.get_file(file_id)? else {
-            return Ok(false);
-        };
         let aid = album_id.as_bytes();
         let fid = file_id.as_bytes();
-        let neg_ts = -file.sort_timestamp();
 
         let write_txn = self.db.begin_write()?;
         let inserted = {
+            {
+                let albums = write_txn.open_table(ALBUMS_TABLE)?;
+                if albums.get(aid)?.is_none() {
+                    return Ok(false);
+                }
+            }
+            let Some(neg_ts) = lookup_neg_ts_in_txn(&write_txn, file_id)? else {
+                return Ok(false);
+            };
             let mut file_albums = write_txn.open_table(FILE_ALBUMS_TABLE)?;
             let existed = file_albums.get((fid, aid))?.is_some();
             if !existed {
@@ -220,20 +260,22 @@ impl Vault {
                 let mut album_items = write_txn.open_table(ALBUM_ITEMS_TABLE)?;
                 let mut removed_direct = false;
                 let files = write_txn.open_table(FILES_TABLE)?;
-                if let Some(val) = files.get(fid)?
-                    && let Ok(rec) = postcard::from_bytes::<FileRecord>(val.value())
-                {
-                    let neg_ts = -rec.sort_timestamp();
+                if let Some(val) = files.get(fid)? {
+                    let rec: FileRecord = postcard::from_bytes(val.value())
+                        .map_err(|e| StoreError::Serialization(e.to_string()))?;
+                    let neg_ts = rec.sort_timestamp().saturating_neg();
                     removed_direct = album_items.remove((aid, neg_ts, fid))?.is_some();
                 }
                 if !removed_direct {
-                    let keys: Vec<i64> = album_items
+                    let mut keys = Vec::new();
+                    for entry in album_items
                         .range((aid, i64::MIN, &[0u8; 16])..=(aid, i64::MAX, &[0xffu8; 16]))?
-                        .filter_map(|e| {
-                            let (k, _) = e.ok()?;
-                            (k.value().2 == fid).then_some(k.value().1)
-                        })
-                        .collect();
+                    {
+                        let (k, _) = entry?;
+                        if k.value().2 == fid {
+                            keys.push(k.value().1);
+                        }
+                    }
                     for neg_ts in keys {
                         album_items.remove((aid, neg_ts, fid))?;
                     }
@@ -299,13 +341,21 @@ impl Vault {
     }
 
     pub fn set_favorite(&self, file_id: Uuid, favorite: bool) -> Result<bool, StoreError> {
-        if self.get_file(file_id)?.is_none() {
-            return Ok(false);
-        }
-        let mut ann = self.get_annotation(file_id)?;
-        ann.favorite = favorite;
-        self.upsert_synced_annotation(file_id, &ann)?;
-        Ok(true)
+        let write_txn = self.db.begin_write()?;
+        let updated = {
+            let Some(neg_ts) = lookup_neg_ts_in_txn(&write_txn, file_id)? else {
+                return Ok(false);
+            };
+            let prev = load_annotation_in_txn(&write_txn, file_id)?;
+            if prev.favorite != favorite {
+                let mut next = prev.clone();
+                next.favorite = favorite;
+                write_annotation_in_txn(&write_txn, file_id, neg_ts, &prev, &next)?;
+            }
+            true
+        };
+        write_txn.commit()?;
+        Ok(updated)
     }
 
     pub fn set_note(
@@ -313,29 +363,63 @@ impl Vault {
         file_id: Uuid,
         note: impl Into<String>,
     ) -> Result<FileAnnotation, StoreError> {
-        let mut ann = self.get_annotation(file_id)?;
-        ann.note = note.into().trim().to_string();
-        self.upsert_synced_annotation(file_id, &ann)?;
-        Ok(ann)
+        let trimmed = note.into().trim().to_string();
+        let write_txn = self.db.begin_write()?;
+        let next = {
+            let Some(neg_ts) = lookup_neg_ts_in_txn(&write_txn, file_id)? else {
+                return Ok(FileAnnotation::default());
+            };
+            let prev = load_annotation_in_txn(&write_txn, file_id)?;
+            let mut next = prev.clone();
+            next.note = trimmed;
+            if prev != next {
+                write_annotation_in_txn(&write_txn, file_id, neg_ts, &prev, &next)?;
+            }
+            next
+        };
+        write_txn.commit()?;
+        Ok(next)
     }
 
     pub fn add_tag(&self, file_id: Uuid, tag: &str) -> Result<FileAnnotation, StoreError> {
-        let mut ann = self.get_annotation(file_id)?;
-        if let Some((norm, display)) = normalize_tag(tag) {
-            ann.tags.insert(norm, display);
-            self.upsert_synced_annotation(file_id, &ann)?;
-        }
-        Ok(ann)
+        let Some((norm, display)) = normalize_tag(tag) else {
+            return self.get_annotation(file_id);
+        };
+        let write_txn = self.db.begin_write()?;
+        let next = {
+            let Some(neg_ts) = lookup_neg_ts_in_txn(&write_txn, file_id)? else {
+                return Ok(FileAnnotation::default());
+            };
+            let prev = load_annotation_in_txn(&write_txn, file_id)?;
+            let mut next = prev.clone();
+            next.tags.insert(norm, display);
+            if prev != next {
+                write_annotation_in_txn(&write_txn, file_id, neg_ts, &prev, &next)?;
+            }
+            next
+        };
+        write_txn.commit()?;
+        Ok(next)
     }
 
     pub fn remove_tag(&self, file_id: Uuid, tag: &str) -> Result<FileAnnotation, StoreError> {
-        let mut ann = self.get_annotation(file_id)?;
-        if let Some((norm, _)) = normalize_tag(tag)
-            && ann.tags.remove(&norm).is_some()
-        {
-            self.upsert_synced_annotation(file_id, &ann)?;
-        }
-        Ok(ann)
+        let Some((norm, _)) = normalize_tag(tag) else {
+            return self.get_annotation(file_id);
+        };
+        let write_txn = self.db.begin_write()?;
+        let next = {
+            let Some(neg_ts) = lookup_neg_ts_in_txn(&write_txn, file_id)? else {
+                return Ok(FileAnnotation::default());
+            };
+            let prev = load_annotation_in_txn(&write_txn, file_id)?;
+            let mut next = prev.clone();
+            if next.tags.remove(&norm).is_some() {
+                write_annotation_in_txn(&write_txn, file_id, neg_ts, &prev, &next)?;
+            }
+            next
+        };
+        write_txn.commit()?;
+        Ok(next)
     }
 
     pub fn list_favorite_ids(&self) -> Result<Vec<Uuid>, StoreError> {
@@ -453,19 +537,26 @@ impl Vault {
 
     /// Upsert an album record (used locally and during CRDT sync projection).
     pub fn upsert_synced_album(&self, album: &AlbumRecord) -> Result<bool, StoreError> {
-        let existing = self.get_album(album.uuid())?;
-        if existing.as_ref() == Some(album) {
-            return Ok(false);
-        }
         let encoded =
             postcard::to_allocvec(album).map_err(|e| StoreError::Serialization(e.to_string()))?;
         let write_txn = self.db.begin_write()?;
-        {
+        let changed = {
             let mut table = write_txn.open_table(ALBUMS_TABLE)?;
+            let existing = table
+                .get(&album.album_id)?
+                .map(|val| {
+                    postcard::from_bytes::<AlbumRecord>(val.value())
+                        .map_err(|e| StoreError::Serialization(e.to_string()))
+                })
+                .transpose()?;
+            if existing.as_ref() == Some(album) {
+                return Ok(false);
+            }
             table.insert(&album.album_id, encoded.as_slice())?;
-        }
+            true
+        };
         write_txn.commit()?;
-        Ok(true)
+        Ok(changed)
     }
 
     /// Upsert a file's annotation & rebuild its secondary tag/favorite indices atomically.
@@ -474,119 +565,19 @@ impl Vault {
         file_id: Uuid,
         ann: &FileAnnotation,
     ) -> Result<bool, StoreError> {
-        let Some(file) = self.get_file(file_id)? else {
-            return Ok(false);
+        let write_txn = self.db.begin_write()?;
+        let changed = {
+            let Some(neg_ts) = lookup_neg_ts_in_txn(&write_txn, file_id)? else {
+                return Ok(false);
+            };
+            let prev = load_annotation_in_txn(&write_txn, file_id)?;
+            if &prev == ann {
+                return Ok(false);
+            }
+            write_annotation_in_txn(&write_txn, file_id, neg_ts, &prev, ann)?;
+            true
         };
-        let prev = self.get_annotation(file_id)?;
-        if &prev == ann {
-            return Ok(false);
-        }
-
-        let fid = file_id.as_bytes();
-        let neg_ts = -file.sort_timestamp();
-        let encoded =
-            postcard::to_allocvec(ann).map_err(|e| StoreError::Serialization(e.to_string()))?;
-
-        let write_txn = self.db.begin_write()?;
-        {
-            let mut anns = write_txn.open_table(ANNOTATIONS_TABLE)?;
-            let mut favs = write_txn.open_table(FAVORITES_TABLE)?;
-            let mut tag_files = write_txn.open_table(TAG_FILES_TABLE)?;
-
-            if prev.favorite {
-                favs.remove((neg_ts, fid))?;
-            }
-            for old_tag in prev.tags.keys() {
-                tag_files.remove((old_tag.as_str(), neg_ts, fid))?;
-            }
-
-            if ann.is_empty() {
-                anns.remove(fid)?;
-            } else {
-                anns.insert(fid, encoded.as_slice())?;
-                if ann.favorite {
-                    favs.insert((neg_ts, fid), ())?;
-                }
-                for new_tag in ann.tags.keys() {
-                    tag_files.insert((new_tag.as_str(), neg_ts, fid), ())?;
-                }
-            }
-        }
         write_txn.commit()?;
-        Ok(true)
+        Ok(changed)
     }
-
-    /// Atomically commit a batch of CAS-prepared [`FileRecord`]s together with their
-    /// album memberships and tag annotations in a single `redb` write transaction.
-    pub fn commit_batch_entries(&self, entries: &[BatchCommitEntry<'_>]) -> Result<(), StoreError> {
-        if entries.is_empty() {
-            return Ok(());
-        }
-        let encoded_records: Vec<Vec<u8>> = entries
-            .iter()
-            .map(|e| {
-                postcard::to_allocvec(e.record)
-                    .map_err(|err| StoreError::Serialization(err.to_string()))
-            })
-            .collect::<Result<_, _>>()?;
-        let encoded_anns: Vec<Option<Vec<u8>>> = entries
-            .iter()
-            .map(|e| encode_batch_tags(e.tags))
-            .collect::<Result<_, _>>()?;
-
-        let write_txn = self.db.begin_write()?;
-        {
-            let mut files = write_txn.open_table(FILES_TABLE)?;
-            let mut timeline = write_txn.open_table(TIMELINE_TABLE)?;
-            let mut refs = write_txn.open_table(CHUNK_REFCOUNT_TABLE)?;
-            let mut file_albums = write_txn.open_table(FILE_ALBUMS_TABLE)?;
-            let mut album_items = write_txn.open_table(ALBUM_ITEMS_TABLE)?;
-            let mut anns = write_txn.open_table(ANNOTATIONS_TABLE)?;
-            let mut tag_files = write_txn.open_table(TAG_FILES_TABLE)?;
-
-            for ((entry, rec_bytes), ann_bytes) in entries
-                .iter()
-                .zip(encoded_records.iter())
-                .zip(encoded_anns.iter())
-            {
-                let fid = &entry.record.file_id;
-                let neg_ts = -entry.record.sort_timestamp();
-
-                files.insert(fid, rec_bytes.as_slice())?;
-                timeline.insert((neg_ts, fid), ())?;
-                for cid in entry.record.all_chunk_ids() {
-                    let prev = refs.get(&cid)?.map(|v| v.value()).unwrap_or(0);
-                    refs.insert(&cid, prev + 1)?;
-                }
-
-                if let Some(aid) = entry.album_id {
-                    let aid_bytes = aid.as_bytes();
-                    file_albums.insert((fid, aid_bytes), ())?;
-                    album_items.insert((aid_bytes, neg_ts, fid), ())?;
-                }
-
-                if let Some(bytes) = ann_bytes {
-                    anns.insert(fid, bytes.as_slice())?;
-                    for (norm, _) in entry.tags {
-                        tag_files.insert((norm.as_str(), neg_ts, fid), ())?;
-                    }
-                }
-            }
-        }
-        write_txn.commit()?;
-        Ok(())
-    }
-}
-
-fn encode_batch_tags(tags: &[(String, String)]) -> Result<Option<Vec<u8>>, StoreError> {
-    if tags.is_empty() {
-        return Ok(None);
-    }
-    let mut ann = FileAnnotation::default();
-    for (norm, display) in tags {
-        ann.tags.insert(norm.clone(), display.clone());
-    }
-    let bytes =
-        postcard::to_allocvec(&ann).map_err(|e| StoreError::Serialization(e.to_string()))?;
-    Ok(Some(bytes))
 }

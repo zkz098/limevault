@@ -83,6 +83,7 @@ pub struct GalleryRowModel {
     index_by_id: RefCell<HashMap<Uuid, usize>>,
     favorites: RefCell<HashSet<Uuid>>,
     selected: RefCell<HashSet<Uuid>>,
+    cloud_only_ids: RefCell<HashSet<Uuid>>,
     columns: RefCell<usize>,
     notify: ModelNotify,
     cache: Arc<RgbaCache>,
@@ -104,6 +105,7 @@ impl GalleryRowModel {
             index_by_id: RefCell::new(HashMap::new()),
             favorites: RefCell::new(HashSet::new()),
             selected: RefCell::new(HashSet::new()),
+            cloud_only_ids: RefCell::new(HashSet::new()),
             columns: RefCell::new(5),
             notify: ModelNotify::default(),
             cache,
@@ -155,6 +157,26 @@ impl GalleryRowModel {
     pub fn set_selected(&self, selected: HashSet<Uuid>) {
         *self.selected.borrow_mut() = selected;
         self.notify.reset();
+    }
+
+    pub fn set_cloud_only_ids(&self, ids: HashSet<Uuid>) {
+        let mut guard = self.cloud_only_ids.borrow_mut();
+        if guard.is_empty() && ids.is_empty() {
+            return;
+        }
+        *guard = ids;
+        drop(guard);
+        self.notify.reset();
+    }
+
+    pub fn mark_hydrated(&self, file_id: Uuid) {
+        if !self.cloud_only_ids.borrow_mut().remove(&file_id) {
+            return;
+        }
+        let cols = (*self.columns.borrow()).max(1);
+        if let Some(&idx) = self.index_by_id.borrow().get(&file_id) {
+            self.notify.row_changed(idx / cols);
+        }
     }
 
     /// Update selection state for a single item and notify only its owning row.
@@ -313,6 +335,47 @@ fn flush_active_gallery_model() {
     });
 }
 
+pub fn mark_active_gallery_hydrated(file_id: Uuid) {
+    ACTIVE_GALLERY_MODEL.with(|slot| {
+        if let Some(rc) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
+            rc.mark_hydrated(file_id);
+        }
+    });
+}
+
+/// Scan local chunk hydration off the UI thread and update the active `GalleryRowModel`.
+pub fn schedule_hydration_scan(
+    vault: Arc<Vault>,
+    records: Vec<Arc<FileRecord>>,
+    gen_ref: Arc<AtomicU64>,
+) {
+    let scan_gen = gen_ref.fetch_add(1, Ordering::SeqCst) + 1;
+    workers::spawn_io(move || {
+        let mut cloud_only = HashSet::new();
+        for rec in &records {
+            if gen_ref.load(Ordering::SeqCst) != scan_gen {
+                return;
+            }
+            if !vault.is_record_hydrated(rec) {
+                cloud_only.insert(rec.uuid());
+            }
+        }
+        if gen_ref.load(Ordering::SeqCst) != scan_gen {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if gen_ref.load(Ordering::SeqCst) != scan_gen {
+                return;
+            }
+            ACTIVE_GALLERY_MODEL.with(|slot| {
+                if let Some(rc) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
+                    rc.set_cloud_only_ids(cloud_only);
+                }
+            });
+        });
+    });
+}
+
 fn decrypt_and_decode_thumb(vault: &Vault, rec: &FileRecord) -> Result<RgbaImageBuf, String> {
     if let Some(thumb_asset) = rec.media.as_ref().and_then(|m| m.thumbnail.as_ref()) {
         let bytes = vault
@@ -347,7 +410,7 @@ impl Model for GalleryRowModel {
 
         let favorites = self.favorites.borrow();
         let selected = self.selected.borrow();
-        let vault_opt = self.vault.lock().ok().and_then(|g| g.clone());
+        let cloud_only_ids = self.cloud_only_ids.borrow();
         let mut items = Vec::with_capacity(end - start);
 
         for (offset, rec) in records[start..end].iter().enumerate() {
@@ -381,9 +444,7 @@ impl Model for GalleryRowModel {
                 (Image::default(), true)
             };
 
-            let cloud_only = vault_opt
-                .as_ref()
-                .is_some_and(|v| !v.is_record_hydrated(rec));
+            let cloud_only = cloud_only_ids.contains(&file_id);
 
             items.push(GalleryItem {
                 index: idx as i32,
