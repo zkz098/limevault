@@ -160,3 +160,66 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #[test]
+    fn bruteforce_backoff_monotonic_capped_and_overflow_safe(
+        enabled in any::<bool>(),
+        max_attempts in any::<u32>(),
+        base_backoff_secs in any::<u64>(),
+        max_backoff_secs in any::<u64>(),
+        a1 in 0u32..100,
+        delta in 0u32..50,
+    ) {
+        use vault_store::bruteforce::{BruteForcePolicy, compute_backoff_secs};
+
+        let policy = BruteForcePolicy {
+            enabled,
+            max_attempts,
+            base_backoff_secs,
+            max_backoff_secs,
+        };
+        let norm = policy.normalized();
+        prop_assert!((2..=50).contains(&norm.max_attempts));
+        prop_assert!((5..=3600).contains(&norm.base_backoff_secs));
+        prop_assert!(norm.max_backoff_secs >= norm.base_backoff_secs);
+        prop_assert!(norm.max_backoff_secs <= 86_400);
+
+        let a2 = a1.saturating_add(delta);
+        let b1 = compute_backoff_secs(policy, a1);
+        let b2 = compute_backoff_secs(policy, a2);
+        prop_assert!(b1 <= b2);
+        prop_assert!(b2 <= norm.max_backoff_secs);
+        if !enabled || a1 < norm.max_attempts {
+            prop_assert_eq!(b1, 0);
+        } else {
+            prop_assert!(b1 >= norm.base_backoff_secs);
+        }
+    }
+
+    #[test]
+    fn perceptual_hash_metric_and_bytes_roundtrip(
+        a_d in any::<u64>(),
+        a_p in any::<u64>(),
+        b_d in any::<u64>(),
+        b_p in any::<u64>(),
+        c_d in any::<u64>(),
+        c_p in any::<u64>(),
+    ) {
+        use vault_store::PerceptualHash;
+
+        let a = PerceptualHash { dhash: a_d, phash: a_p };
+        let b = PerceptualHash { dhash: b_d, phash: b_p };
+        let c = PerceptualHash { dhash: c_d, phash: c_p };
+
+        prop_assert_eq!(PerceptualHash::from_bytes(&a.to_bytes()), a);
+        prop_assert_eq!(a.dhash_distance(a), 0);
+        prop_assert_eq!(a.phash_distance(a), 0);
+        prop_assert_eq!(a.dhash_distance(b), b.dhash_distance(a));
+        prop_assert_eq!(a.phash_distance(b), b.phash_distance(a));
+        prop_assert!(a.dhash_distance(b) <= 64);
+        prop_assert!(a.phash_distance(b) <= 64);
+        prop_assert!(a.dhash_distance(c) <= a.dhash_distance(b) + b.dhash_distance(c));
+        prop_assert!(a.phash_distance(c) <= a.phash_distance(b) + b.phash_distance(c));
+    }
+}

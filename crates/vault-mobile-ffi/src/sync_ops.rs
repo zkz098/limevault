@@ -418,3 +418,51 @@ fn decode_b64url_32(input: &str) -> Result<[u8; 32], MobileError> {
         reason: "LAN Drop key must be 32 bytes".into(),
     })
 }
+
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn lan_drop_url_and_decoders_never_panic_and_roundtrip(
+            sid in any::<[u8; 16]>(),
+            key in any::<[u8; 32]>(),
+            port in 1024u16..65535,
+            raw in ".*",
+        ) {
+            let sid_hex: String = sid.iter().map(|b| format!("{b:02x}")).collect();
+            prop_assert_eq!(decode_hex_16(&sid_hex).unwrap(), sid);
+
+            const URL_SAFE: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let mut key_b64 = String::new();
+            for chunk in key.chunks(3) {
+                let b0 = chunk[0] as usize;
+                let b1 = chunk.get(1).copied().unwrap_or(0) as usize;
+                let b2 = chunk.get(2).copied().unwrap_or(0) as usize;
+                let t = (b0 << 16) | (b1 << 8) | b2;
+                key_b64.push(URL_SAFE[(t >> 18) & 0x3f] as char);
+                key_b64.push(URL_SAFE[(t >> 12) & 0x3f] as char);
+                if chunk.len() > 1 {
+                    key_b64.push(URL_SAFE[(t >> 6) & 0x3f] as char);
+                }
+                if chunk.len() > 2 {
+                    key_b64.push(URL_SAFE[t & 0x3f] as char);
+                }
+            }
+            prop_assert_eq!(decode_b64url_32(&key_b64).unwrap(), key);
+
+            let url = format!("http://192.168.1.5:{port}/?s={sid_hex}#{key_b64}");
+            let (hp, got_sid, got_key) = parse_lan_drop_url(&url).unwrap();
+            prop_assert_eq!(hp, format!("192.168.1.5:{port}"));
+            prop_assert_eq!(got_sid, sid_hex);
+            prop_assert_eq!(got_key, key_b64);
+
+            let _ = parse_lan_drop_url(&raw);
+            let _ = decode_hex_16(&raw);
+            let _ = decode_b64url_32(&raw);
+        }
+    }
+}

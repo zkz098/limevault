@@ -349,4 +349,88 @@ mod tests {
         assert!(kf_session.remove_extra_slot(slot_hex).unwrap());
         assert!(!peek_has_keyfile_slots(path));
     }
+
+    #[test]
+    fn mobile_ffi_p2p_decoy_and_extended_cloud_configs() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        let created = create_vault_with_params(
+            path.clone(),
+            "real-pw".into(),
+            Argon2Params::fast_for_tests(),
+        )
+        .unwrap();
+
+        // Invalid peer address rejected cleanly
+        assert!(
+            created
+                .session
+                .sync_with_p2p_peer("not-an-ip".into())
+                .is_err()
+        );
+
+        // Save and reload extended cloud configs
+        let configs = vec![
+            RemoteSyncConfig::GDrive {
+                access_token: "gd-tok".into(),
+                root: "/vault".into(),
+            },
+            RemoteSyncConfig::OneDrive {
+                access_token: "od-tok".into(),
+                root: "/vault".into(),
+            },
+            RemoteSyncConfig::Dropbox {
+                access_token: "db-tok".into(),
+                root: "/vault".into(),
+            },
+            RemoteSyncConfig::B2 {
+                application_key_id: "kid".into(),
+                application_key: "ksec".into(),
+                bucket: "bkt".into(),
+                bucket_id: "bid".into(),
+                root: "/".into(),
+            },
+            RemoteSyncConfig::Oss {
+                endpoint: "https://oss-cn-hangzhou.aliyuncs.com".into(),
+                bucket: "oss-bkt".into(),
+                access_key_id: "ak".into(),
+                access_key_secret: "sk".into(),
+                root: "/".into(),
+            },
+        ];
+        for cfg in configs {
+            created.session.save_remote_config(cfg.clone()).unwrap();
+            let loaded = created.session.get_remote_config().unwrap().unwrap();
+            assert_eq!(format!("{cfg:?}"), format!("{loaded:?}"));
+        }
+
+        // Malformed LAN Drop URLs rejected
+        let f = created
+            .session
+            .import_bytes("x.bin".into(), None, vec![9, 8, 7], None)
+            .unwrap();
+        assert!(
+            created
+                .session
+                .send_to_lan_drop(f.id.clone(), "ftp://127.0.0.1/?s=00#aa".into())
+                .is_err()
+        );
+        assert!(
+            created
+                .session
+                .send_to_lan_drop(f.id, "http://127.0.0.1/?s=00".into())
+                .is_err()
+        );
+
+        // Duress decoy session rejects LAN P2P
+        created
+            .session
+            .set_duress_password("real-pw".into(), "decoy-pw".into())
+            .unwrap();
+        drop(created.session);
+        let decoy = open_vault(path, "decoy-pw".into()).unwrap();
+        assert!(decoy.is_decoy());
+        assert!(decoy.discover_p2p_peers(1).is_err());
+        assert!(decoy.sync_with_p2p_peer("127.0.0.1:9000".into()).is_err());
+    }
 }

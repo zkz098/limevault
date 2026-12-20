@@ -142,3 +142,83 @@ fn webdav_mount_auth_propfind_range_put_move_delete_and_readonly() {
     assert!(logs.iter().any(|e| e.event == AuditEvent::MountStarted));
     assert!(logs.iter().any(|e| e.event == AuditEvent::MountStopped));
 }
+
+#[test]
+fn webdav_mount_rejects_traversal_escapes_xml_and_handles_head_lock() {
+    let dir = tempdir().unwrap();
+    let (vault, _) = Vault::init(dir.path(), b"sec-mount", Argon2Params::fast_for_tests()).unwrap();
+    vault
+        .import_reader("/docs/a & b <1>.txt", "text/plain", &b"xml-safe-body"[..])
+        .unwrap();
+    let vault = Arc::new(vault);
+
+    let srv = VaultMountServer::start(vault, MountConfig::random_ephemeral(true)).unwrap();
+    let auth = b64(&format!("{}:{}", srv.username(), srv.password()));
+
+    // Traversal attempts must fail with 400
+    for target in ["/../secret.txt", "/docs/%2e%2e/secret.txt"] {
+        let (status, _, _) = send_http(
+            srv.addr(),
+            format!(
+                "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert_eq!(status, 400, "target {target} was not rejected");
+    }
+
+    // PROPFIND must XML-escape &, <, > in filenames
+    let (status, _, body) = send_http(
+        srv.addr(),
+        format!(
+            "PROPFIND /docs HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nDepth: 1\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(status, 207);
+    let xml = String::from_utf8(body).unwrap();
+    assert!(xml.contains("a &amp; b &lt;1&gt;.txt"), "xml={xml}");
+
+    // HEAD returns headers without body
+    let (status, head, body) = send_http(
+        srv.addr(),
+        format!(
+            "HEAD /docs/a%20%26%20b%20%3C1%3E.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(status, 200);
+    assert!(head.contains("Content-Length: 13"));
+    assert!(body.is_empty());
+
+    // LOCK & UNLOCK succeed, unknown method returns 405
+    let (status, _, lock_xml) = send_http(
+        srv.addr(),
+        format!(
+            "LOCK /docs/a.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(status, 200);
+    assert!(String::from_utf8_lossy(&lock_xml).contains("urn:uuid:"));
+
+    let (status, _, _) = send_http(
+        srv.addr(),
+        format!(
+            "UNLOCK /docs/a.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(status, 204);
+
+    let (status, _, _) = send_http(
+        srv.addr(),
+        format!(
+            "TRACE / HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(status, 405);
+
+    srv.unmount();
+}

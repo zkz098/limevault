@@ -7401,6 +7401,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "mimalloc",
+ "tempfile",
  "tokio",
  "uuid",
  "vault-crypto",
@@ -7490,6 +7491,7 @@ name = "vault-mobile-ffi"
 version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
+ "proptest",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -7506,6 +7508,7 @@ name = "vault-mount"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "proptest",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",

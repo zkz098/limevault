@@ -99,3 +99,19 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #[test]
+    fn parse_srt_arbitrary_text_never_panics_and_is_sorted(
+        raw in ".*",
+        probe_ms in any::<u64>(),
+    ) {
+        use vault_media::{find_active_cue, parse_srt};
+
+        let cues = parse_srt(&raw);
+        for w in cues.windows(2) {
+            prop_assert!(w[0].start_ms <= w[1].start_ms);
+        }
+        let _ = find_active_cue(&cues, probe_ms);
+    }
+}

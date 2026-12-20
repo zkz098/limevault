@@ -7,7 +7,7 @@ use crate::error::SyncError;
 
 const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum P2pFrame {
     AuthHello {
         vault_id: [u8; 16],
@@ -35,17 +35,46 @@ pub enum P2pFrame {
     },
 }
 
-pub async fn write_frame(send: &mut SendStream, frame: &P2pFrame) -> Result<(), SyncError> {
+/// Serialize and length-prefix a `P2pFrame` for wire transport or property testing.
+pub fn encode_frame_bytes(frame: &P2pFrame) -> Result<Vec<u8>, SyncError> {
     let payload =
         postcard::to_allocvec(frame).map_err(|e| SyncError::Serialization(e.to_string()))?;
-    if payload.len() > MAX_FRAME_BYTES {
+    if payload.is_empty() || payload.len() > MAX_FRAME_BYTES {
         return Err(SyncError::Config("P2P frame exceeds maximum size".into()));
     }
-    let len_be = (payload.len() as u32).to_be_bytes();
-    send.write_all(&len_be)
-        .await
-        .map_err(|e| SyncError::Config(format!("QUIC write failed: {e}")))?;
-    send.write_all(&payload)
+    let mut out = Vec::with_capacity(4 + payload.len());
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
+/// Decode a single length-prefixed `P2pFrame` from a byte slice, returning `(frame, bytes_consumed)`.
+pub fn decode_frame_bytes(bytes: &[u8]) -> Result<(P2pFrame, usize), SyncError> {
+    if bytes.len() < 4 {
+        return Err(SyncError::Config(
+            "truncated P2P frame length header".into(),
+        ));
+    }
+    let len = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        return Err(SyncError::Config(format!(
+            "invalid P2P frame length: {len}"
+        )));
+    }
+    let total = 4usize
+        .checked_add(len)
+        .ok_or_else(|| SyncError::Config("P2P frame length overflow".into()))?;
+    if bytes.len() < total {
+        return Err(SyncError::Config("truncated P2P frame payload".into()));
+    }
+    let frame = postcard::from_bytes(&bytes[4..total])
+        .map_err(|e| SyncError::Serialization(e.to_string()))?;
+    Ok((frame, total))
+}
+
+pub async fn write_frame(send: &mut SendStream, frame: &P2pFrame) -> Result<(), SyncError> {
+    let framed = encode_frame_bytes(frame)?;
+    send.write_all(&framed)
         .await
         .map_err(|e| SyncError::Config(format!("QUIC write failed: {e}")))?;
     Ok(())

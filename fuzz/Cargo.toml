@@ -11,6 +11,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 vault-crypto = { path = "../crates/vault-crypto" }
 vault-media = { path = "../crates/vault-media" }
+vault-mount = { path = "../crates/vault-mount" }
+vault-store = { path = "../crates/vault-store" }
 vault-sync = { path = "../crates/vault-sync" }
 
 [[bin]]
@@ -37,6 +39,41 @@ bench = false
 [[bin]]
 name = "media_decode"
 path = "fuzz_targets/media_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "p2p_frame_decode"
+path = "fuzz_targets/p2p_frame_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webdav_request_parse"
+path = "fuzz_targets/webdav_request_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shamir_share_parse"
+path = "fuzz_targets/shamir_share_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media_srt_and_pdf"
+path = "fuzz_targets/media_srt_and_pdf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audit_and_bruteforce_state"
+path = "fuzz_targets/audit_and_bruteforce_state.rs"
 test = false
 doc = false
 bench = false

@@ -91,3 +91,96 @@ async fn quic_p2p_sync_converges_bidirectional_edits_and_rejects_mismatch() {
 
     server.stop();
 }
+
+#[tokio::test]
+async fn quic_p2p_sync_handles_multi_chunk_streams_and_sparse_mode() {
+    let tmp = tempdir().unwrap();
+    let seed_remote = RemoteConfig::Fs {
+        root: tmp.path().join("seed-remote"),
+    };
+    let dir_full = tmp.path().join("peer-full");
+    let dir_sparse = tmp.path().join("peer-sparse");
+
+    let (vault_full, _) =
+        Vault::init(&dir_full, b"p2p-sparse-pw", Argon2Params::fast_for_tests()).unwrap();
+    let vault_full = Arc::new(vault_full);
+    let eng_seed =
+        vault_sync::SyncEngine::from_config(Arc::clone(&vault_full), &seed_remote).unwrap();
+    eng_seed.sync().await.unwrap();
+    let (vault_sparse, _) = clone_from_remote(&dir_sparse, b"p2p-sparse-pw", &seed_remote)
+        .await
+        .unwrap();
+
+    // Configure sparse peer as OnDemand so it only fetches metadata (skipping cold 256KiB chunks)
+    vault_sync::save_sync_preferences(
+        &vault_sparse,
+        &vault_sync::SyncPreferences {
+            mode: vault_sync::SyncMode::OnDemand,
+            auto_sync_interval_secs: 0,
+            local_cache_limit_mb: 0,
+        },
+    )
+    .unwrap();
+
+    // Import ~1.3 MiB on peer-full (> 5 chunks, exercising > CHUNK_STREAMS uni streams)
+    let large_payload: Vec<u8> = (0..1_350_000u32)
+        .map(|i| (i.wrapping_mul(31).wrapping_add(7) & 0xff) as u8)
+        .collect();
+    let f_large = vault_full
+        .import_reader(
+            "/videos/multi_chunk.bin",
+            "application/octet-stream",
+            large_payload.as_slice(),
+        )
+        .unwrap();
+    assert!(f_large.chunks.len() > 5);
+
+    // Sparse peer connects: pulls metadata record, does NOT hydrate cold chunks
+    let server_full = P2pServerHandle::start(Arc::clone(&vault_full), 0, false)
+        .await
+        .unwrap();
+    let full_addr = SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        server_full.local_addr().port(),
+    );
+    let rep_sparse = sync_with_p2p_peer(Arc::clone(&vault_sparse), full_addr)
+        .await
+        .unwrap();
+    assert_eq!(rep_sparse.downloaded_chunks, 0);
+    assert_eq!(vault_sparse.list_files().unwrap().len(), 1);
+    assert!(!vault_sparse.is_file_hydrated(f_large.uuid()).unwrap());
+    server_full.stop();
+
+    // Now switch second peer to Full mode and verify all >5 chunks transfer cleanly over parallel streams
+    vault_sync::save_sync_preferences(
+        &vault_sparse,
+        &vault_sync::SyncPreferences {
+            mode: vault_sync::SyncMode::Full,
+            auto_sync_interval_secs: 0,
+            local_cache_limit_mb: 0,
+        },
+    )
+    .unwrap();
+    let server_full2 = P2pServerHandle::start(Arc::clone(&vault_full), 0, false)
+        .await
+        .unwrap();
+    let full_addr2 = SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        server_full2.local_addr().port(),
+    );
+    let rep_full = sync_with_p2p_peer(Arc::clone(&vault_sparse), full_addr2)
+        .await
+        .unwrap();
+    assert_eq!(rep_full.downloaded_chunks, f_large.chunks.len() as u64);
+    assert!(vault_sparse.is_file_hydrated(f_large.uuid()).unwrap());
+
+    let mut restored = Vec::new();
+    vault_sparse
+        .open_stream(f_large.uuid())
+        .unwrap()
+        .read_to_end(&mut restored)
+        .unwrap();
+    assert_eq!(restored, large_payload);
+    assert!(vault_sparse.verify_all().unwrap().is_ok());
+    server_full2.stop();
+}

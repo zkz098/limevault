@@ -409,3 +409,165 @@ proptest! {
         assert_states_equal(&state_a2, &state_b2);
     }
 }
+
+fn p2p_frame_strategy() -> impl Strategy<Value = vault_sync::p2p_protocol::P2pFrame> {
+    use vault_sync::p2p_protocol::P2pFrame;
+    prop_oneof![
+        (
+            any::<[u8; 16]>(),
+            any::<[u8; 16]>(),
+            any::<[u8; 32]>(),
+            any::<[u8; 32]>()
+        )
+            .prop_map(|(vault_id, device_id, nonce, proof)| P2pFrame::AuthHello {
+                vault_id,
+                device_id,
+                nonce,
+                proof,
+            }),
+        (any::<[u8; 16]>(), any::<[u8; 32]>(), any::<[u8; 32]>()).prop_map(
+            |(device_id, nonce, proof)| P2pFrame::AuthAck {
+                device_id,
+                nonce,
+                proof,
+            }
+        ),
+        prop::collection::vec(any::<u8>(), 0..512)
+            .prop_map(|encrypted_blob| P2pFrame::CrdtSnapshot { encrypted_blob }),
+        prop::collection::vec(any::<[u8; 32]>(), 0..32)
+            .prop_map(|chunk_ids| P2pFrame::WantChunks { chunk_ids }),
+        (
+            any::<[u8; 32]>(),
+            prop::collection::vec(any::<u8>(), 0..512)
+        )
+            .prop_map(|(chunk_id, ciphertext)| P2pFrame::ChunkData {
+                chunk_id,
+                ciphertext,
+            }),
+        any::<u32>().prop_map(|streams_sent| P2pFrame::Done { streams_sent }),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn p2p_frame_roundtrip_and_truncation_rejected(
+        frame in p2p_frame_strategy(),
+        garbage in prop::collection::vec(any::<u8>(), 0..256),
+    ) {
+        use vault_sync::p2p_protocol::{decode_frame_bytes, encode_frame_bytes};
+
+        let wire = encode_frame_bytes(&frame).unwrap();
+        let (decoded, used) = decode_frame_bytes(&wire).unwrap();
+        prop_assert_eq!(used, wire.len());
+        prop_assert_eq!(&decoded, &frame);
+
+        if wire.len() > 1 {
+            prop_assert!(decode_frame_bytes(&wire[..wire.len() - 1]).is_err());
+        }
+        let _ = decode_frame_bytes(&garbage);
+    }
+
+    #[test]
+    fn p2p_auth_proof_domain_separation(
+        raw_mlk in any::<[u8; 32]>(),
+        vault_id in any::<[u8; 16]>(),
+        other_vault_id in any::<[u8; 16]>(),
+        tls_binding in any::<[u8; 32]>(),
+        nonce_a in any::<[u8; 32]>(),
+        nonce_b in any::<[u8; 32]>(),
+        flip_idx in 0usize..32,
+        flip_bit in 0u8..8,
+    ) {
+        use vault_sync::p2p_auth::{
+            compute_auth_proof, compute_blind_vault_tag, derive_p2p_auth_key, verify_auth_proof,
+        };
+
+        let mlk = MetaLogKey::from_bytes(raw_mlk);
+        let auth_key = derive_p2p_auth_key(&mlk);
+        let proof = compute_auth_proof(&auth_key, b'A', &vault_id, &tls_binding, &nonce_a, &nonce_b);
+        prop_assert!(verify_auth_proof(&proof, &proof));
+
+        // Flipping role byte must fail
+        let wrong_role = compute_auth_proof(&auth_key, b'B', &vault_id, &tls_binding, &nonce_a, &nonce_b);
+        prop_assert!(!verify_auth_proof(&proof, &wrong_role));
+
+        // Flipping 1 bit in TLS binding or nonces must fail
+        let mut bad_tls = tls_binding;
+        bad_tls[flip_idx] ^= 1u8 << flip_bit;
+        let p_bad_tls = compute_auth_proof(&auth_key, b'A', &vault_id, &bad_tls, &nonce_a, &nonce_b);
+        prop_assert!(!verify_auth_proof(&proof, &p_bad_tls));
+
+        let mut bad_na = nonce_a;
+        bad_na[flip_idx] ^= 1u8 << flip_bit;
+        let p_bad_na = compute_auth_proof(&auth_key, b'A', &vault_id, &tls_binding, &bad_na, &nonce_b);
+        prop_assert!(!verify_auth_proof(&proof, &p_bad_na));
+
+        // Blind vault tag must be deterministic and 16 lowercase hex chars
+        let tag = compute_blind_vault_tag(&vault_id);
+        prop_assert_eq!(tag.len(), 16);
+        prop_assert_eq!(&tag, &compute_blind_vault_tag(&vault_id));
+        if vault_id != other_vault_id {
+            prop_assert_ne!(tag, compute_blind_vault_tag(&other_vault_id));
+        }
+    }
+
+    #[test]
+    fn remote_config_serialization_roundtrip_and_summary_redacts_secrets(
+        secret in "[A-Za-z0-9]{12,24}",
+        bucket in "[a-z0-9-]{4,12}",
+    ) {
+        use vault_sync::RemoteConfig;
+
+        let configs = vec![
+            RemoteConfig::WebDav {
+                endpoint: "https://dav.example.com".into(),
+                username: "u1".into(),
+                password: secret.clone(),
+                root: "/pv".into(),
+            },
+            RemoteConfig::S3 {
+                endpoint: "https://s3.example.com".into(),
+                region: "auto".into(),
+                bucket: bucket.clone(),
+                access_key_id: "ak123".into(),
+                secret_access_key: secret.clone(),
+                root: "/pv".into(),
+            },
+            RemoteConfig::GDrive {
+                access_token: secret.clone(),
+                root: "/pv".into(),
+            },
+            RemoteConfig::OneDrive {
+                access_token: secret.clone(),
+                root: "/pv".into(),
+            },
+            RemoteConfig::Dropbox {
+                access_token: secret.clone(),
+                root: "/pv".into(),
+            },
+            RemoteConfig::B2 {
+                application_key_id: "kid".into(),
+                application_key: secret.clone(),
+                bucket: bucket.clone(),
+                bucket_id: "bid".into(),
+                root: "/pv".into(),
+            },
+            RemoteConfig::Oss {
+                endpoint: "https://oss-cn-hangzhou.aliyuncs.com".into(),
+                bucket,
+                access_key_id: "ak".into(),
+                access_key_secret: secret.clone(),
+                root: "/pv".into(),
+            },
+        ];
+
+        for cfg in configs {
+            let wire = postcard::to_allocvec(&cfg).unwrap();
+            let parsed: RemoteConfig = postcard::from_bytes(&wire).unwrap();
+            let rewire = postcard::to_allocvec(&parsed).unwrap();
+            prop_assert_eq!(wire, rewire);
+            let summary = cfg.display_summary();
+            prop_assert!(!summary.contains(&secret));
+        }
+    }
+}

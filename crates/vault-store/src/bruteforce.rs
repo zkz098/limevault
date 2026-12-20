@@ -105,6 +105,32 @@ pub fn check_lockout(root: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Compute bounded exponential lockout backoff in seconds for `failed_attempts`.
+pub fn compute_backoff_secs(policy: BruteForcePolicy, failed_attempts: u32) -> u64 {
+    let policy = policy.normalized();
+    if !policy.enabled || failed_attempts < policy.max_attempts {
+        return 0;
+    }
+    let over = failed_attempts - policy.max_attempts;
+    let shift = over.min(16);
+    policy
+        .base_backoff_secs
+        .saturating_mul(1u64 << shift)
+        .min(policy.max_backoff_secs)
+}
+
+/// Parse persisted `.lockout.state` bytes for integrity verification or fuzzing.
+pub fn parse_lockout_state_bytes(bytes: &[u8]) -> Option<BruteForceStatus> {
+    let state: BruteForceState = postcard::from_bytes(bytes).ok()?;
+    let policy = state.policy.normalized();
+    Some(BruteForceStatus {
+        failed_attempts: state.failed_attempts,
+        locked_remaining_secs: remaining_lockout_secs(&state, unix_now()),
+        total_lockouts: state.total_lockouts,
+        policy,
+    })
+}
+
 /// Record a failed unlock attempt and compute exponential backoff if threshold is reached.
 pub fn record_failed_attempt(root: &Path) -> BruteForceStatus {
     let mut state = load_state(root);
@@ -114,13 +140,8 @@ pub fn record_failed_attempt(root: &Path) -> BruteForceStatus {
     state.failed_attempts = state.failed_attempts.saturating_add(1);
     state.last_failed_unix = now;
 
-    if policy.enabled && state.failed_attempts >= policy.max_attempts {
-        let over = state.failed_attempts - policy.max_attempts;
-        let shift = over.min(16);
-        let backoff = policy
-            .base_backoff_secs
-            .saturating_mul(1u64 << shift)
-            .min(policy.max_backoff_secs);
+    let backoff = compute_backoff_secs(policy, state.failed_attempts);
+    if backoff > 0 {
         state.locked_until_unix = now.saturating_add(backoff as i64);
         state.total_lockouts = state.total_lockouts.saturating_add(1);
     }
