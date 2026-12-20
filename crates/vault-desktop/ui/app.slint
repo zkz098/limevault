@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, ColorModePref, ThemeAccent, OpacityPreset } from "theme.slint";
 import { CustomTextInput, DangerButton, FilterPill, PrimaryButton, SearchInput, SecondaryButton } from "controls.slint";
-import { AlbumEntry, GalleryItem, GalleryRow, ImportSourceEntry, KeySlotEntry, LightboxAlbumEntry, RecentVaultEntry, TagEntry } from "types.slint";
+import { AlbumEntry, GalleryItem, GalleryRow, ImportSourceEntry, KeySlotEntry, LightboxAlbumEntry, P2pPeerEntry, RecentVaultEntry, TagEntry } from "types.slint";
 import { CloneRemoteModal } from "clone_remote_modal.slint";
 import { DedupeGroupEntry, DedupeModal, DedupeState } from "dedupe_modal.slint";
 import { GalleryTile } from "gallery_tile.slint";
@@ -23,7 +23,7 @@ export {
     Theme, ColorModePref, ThemeAccent, OpacityPreset, DedupeState, ImportState, LanDropState,
     MediaViewerState, SecurityState, StorageState, SyncState, VaultExtras,
     AlbumEntry, DedupeGroupEntry, GalleryItem, GalleryRow, ImportSourceEntry, KeySlotEntry,
-    LightboxAlbumEntry, RecentVaultEntry, TagEntry,
+    LightboxAlbumEntry, P2pPeerEntry, RecentVaultEntry, TagEntry,
 }
 
 export component MainWindow inherits Window {

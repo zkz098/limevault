@@ -161,11 +161,18 @@ class MainActivity : FragmentActivity() {
                         SyncDialog(
                             initialConfig = state.savedRemoteConfig,
                             initialPrefs = state.syncPrefs,
+                            p2pPeers = state.p2pPeers,
+                            p2pDiscovering = state.p2pDiscovering,
                             onDismiss = { viewModel.openSyncDialog(false) },
                             onSaveAndSync = viewModel::saveRemoteAndSync,
                             onQuickSync = {
                                 viewModel.openSyncDialog(false)
                                 viewModel.syncNow()
+                            },
+                            onDiscoverP2p = viewModel::discoverP2pPeers,
+                            onSyncP2pPeer = { addr ->
+                                viewModel.openSyncDialog(false)
+                                viewModel.syncWithP2pPeer(addr)
                             },
                         )
                     }

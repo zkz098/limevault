@@ -13,6 +13,7 @@ export global SecurityState {
     in-out property <bool> tray-available: false;
 
     // Runtime security state
+    in-out property <string> biometric-provider: "Windows Hello";
     in-out property <bool> privacy-shield-active: false;
     in-out property <int> clipboard-countdown: 0;
     in-out property <int> header-version: 2;

@@ -143,6 +143,32 @@ pub enum RemoteSyncConfig {
         secret_access_key: String,
         root: String,
     },
+    GDrive {
+        access_token: String,
+        root: String,
+    },
+    OneDrive {
+        access_token: String,
+        root: String,
+    },
+    Dropbox {
+        access_token: String,
+        root: String,
+    },
+    B2 {
+        application_key_id: String,
+        application_key: String,
+        bucket: String,
+        bucket_id: String,
+        root: String,
+    },
+    Oss {
+        endpoint: String,
+        bucket: String,
+        access_key_id: String,
+        access_key_secret: String,
+        root: String,
+    },
 }
 
 /// Summary returned after a sync or remote clone cycle.
@@ -206,4 +232,12 @@ pub struct SyncPrefsDto {
     pub on_demand: bool,
     pub auto_sync_interval_secs: u32,
     pub local_cache_limit_mb: u32,
+}
+
+/// Discovered same-vault LAN peer advertised over mDNS.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct P2pPeerInfo {
+    pub device_id_hex: String,
+    pub addr: String,
+    pub instance_name: String,
 }

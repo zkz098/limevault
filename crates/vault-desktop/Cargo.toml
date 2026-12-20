@@ -14,6 +14,7 @@ arboard.workspace = true
 chacha20poly1305.workspace = true
 chrono.workspace = true
 foldhash.workspace = true
+keyring.workspace = true
 lru.workspace = true
 mimalloc.workspace = true
 muda.workspace = true
@@ -37,7 +38,6 @@ vault-sync = { path = "../vault-sync" }
 zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-keyring.workspace = true
 windows.workspace = true
 
 [dev-dependencies]

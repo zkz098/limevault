@@ -11,12 +11,12 @@ use crate::error::MobileError;
 use crate::import::{ImportStreamWriter, import_bytes_into_vault};
 use crate::stream_io::FileStreamReader;
 use crate::sync_ops::{
-    get_saved_remote, hydrate_file_from_remote, load_sync_prefs, push_file_to_lan_drop, run_sync,
-    save_remote, save_sync_prefs,
+    discover_lan_p2p, get_saved_remote, hydrate_file_from_remote, load_sync_prefs,
+    push_file_to_lan_drop, run_sync, save_remote, save_sync_prefs, sync_p2p,
 };
 use crate::types::{
-    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, RemoteSyncConfig, SyncPrefsDto,
-    SyncResult, TagSummaryItem, VaultSummary,
+    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, P2pPeerInfo, RemoteSyncConfig,
+    SyncPrefsDto, SyncResult, TagSummaryItem, VaultSummary,
 };
 
 /// Active loopback Range HTTP stream handle for zero-disk-plaintext video/audio playback.
@@ -411,6 +411,15 @@ impl VaultSession {
     pub fn sync_now(&self) -> Result<SyncResult, MobileError> {
         let vault = Arc::clone(&self.vault);
         self.runtime.block_on(run_sync(vault))
+    }
+
+    pub fn discover_p2p_peers(&self, timeout_secs: u32) -> Result<Vec<P2pPeerInfo>, MobileError> {
+        discover_lan_p2p(&self.vault, timeout_secs)
+    }
+
+    pub fn sync_with_p2p_peer(&self, peer_addr: String) -> Result<SyncResult, MobileError> {
+        let vault = Arc::clone(&self.vault);
+        self.runtime.block_on(sync_p2p(vault, peer_addr))
     }
 }
 

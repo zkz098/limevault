@@ -48,12 +48,16 @@ thumbhash = "0.1"
 # Pure-Rust Cross-Device Sync
 futures = "0.3"
 loro = "1.4"
-opendal = { version = "0.52", default-features = false, features = ["services-fs", "services-webdav", "services-s3"] }
+mdns-sd = "0.13"
+opendal = { version = "0.52", default-features = false, features = ["services-fs", "services-webdav", "services-s3", "services-gdrive", "services-onedrive", "services-dropbox", "services-b2", "services-oss"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
 
 # Desktop UI & Concurrency
 arboard = "3.7"
-keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native", "async-secret-service", "crypto-rust", "async-io"] }
 lru = "0.13"
 mimalloc = { version = "0.1", default-features = false }
 muda = { version = "0.22", default-features = false, features = ["snapshot"] }

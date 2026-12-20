@@ -381,10 +381,10 @@ mod tests {
                 .is_err()
         );
 
-        // Tampered character detected by checksum
+        // Tampered character detected by checksum (flip active high bits, not the 2 trailing padding bits)
         let mut s = shares[0].to_display_string();
         let last = s.pop().unwrap();
-        s.push(if last == 'A' { 'B' } else { 'A' });
+        s.push(if matches!(last, 'A'..='D') { 'Z' } else { 'A' });
         assert!(RecoveryShare::from_display_string(&s).is_err());
     }
 }

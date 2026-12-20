@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.provider.OpenableColumns
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.AndroidViewModel
@@ -27,6 +28,7 @@ import uniffi.vault_mobile_ffi.GalleryFilter
 import uniffi.vault_mobile_ffi.KeySlotInfo
 import uniffi.vault_mobile_ffi.LockoutStatusDto
 import uniffi.vault_mobile_ffi.MediaImportMeta
+import uniffi.vault_mobile_ffi.P2pPeerInfo
 import uniffi.vault_mobile_ffi.RemoteSyncConfig
 import uniffi.vault_mobile_ffi.SyncPrefsDto
 import uniffi.vault_mobile_ffi.TagSummaryItem
@@ -73,6 +75,8 @@ data class VaultUiState(
     val showSecuritySheet: Boolean = false,
     val savedRemoteConfig: RemoteSyncConfig? = null,
     val syncPrefs: SyncPrefsDto = SyncPrefsDto(false, 0u, 0u),
+    val p2pPeers: List<P2pPeerInfo> = emptyList(),
+    val p2pDiscovering: Boolean = false,
     val extraSlots: List<KeySlotInfo> = emptyList(),
     val auditLogs: List<AuditLogItem> = emptyList(),
     val bruteForcePolicy: BruteForcePolicyDto? = null,
@@ -684,6 +688,55 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "同步失败") }
+                }
+        }
+    }
+
+    fun discoverP2pPeers() {
+        val active = session ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(p2pDiscovering = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val wifi = getApplication<Application>().applicationContext
+                        .getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                    val mcastLock = wifi?.createMulticastLock("privatevault-mdns")?.apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                    try {
+                        active.discoverP2pPeers(3u)
+                    } finally {
+                        if (mcastLock?.isHeld == true) mcastLock.release()
+                    }
+                }
+            }
+                .onSuccess { peers ->
+                    val msg = if (peers.isEmpty()) "局域网未发现同库设备" else "发现 ${peers.size} 台局域网设备"
+                    _uiState.update { it.copy(p2pDiscovering = false, p2pPeers = peers, statusMessage = msg) }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(p2pDiscovering = false, errorMessage = err.message ?: "mDNS 扫描失败") }
+                }
+        }
+    }
+
+    fun syncWithP2pPeer(peerAddr: String) {
+        val active = session ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching { withContext(Dispatchers.IO) { active.syncWithP2pPeer(peerAddr) } }
+                .onSuccess { rep ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "P2P 直连同步完成：上传 ${rep.uploadedChunks} 块，下载 ${rep.downloadedChunks} 块",
+                        )
+                    }
+                    refreshLibrary()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "P2P 同步失败") }
                 }
         }
     }

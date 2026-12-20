@@ -396,8 +396,8 @@ export component SettingsSecurityTab inherits VerticalLayout {
 
     Rectangle { height: 1px; background: Theme.border_subtle; }
 
-    // Windows Hello section
-    Text { text: @tr("Windows Hello (PIN / Fingerprint / Face)"); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
+    // Cross-platform Biometric Quick Unlock section
+    Text { text: @tr("Quick Biometric Unlock ({})", SecurityState.biometric-provider); color: Theme.accent_hover; font-size: 13px; font-weight: 700; }
     Rectangle {
         background: Theme.bg_card;
         border-radius: 8px;
@@ -412,11 +412,11 @@ export component SettingsSecurityTab inherits VerticalLayout {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 3px;
-                    Text { text: @tr("Quick Unlock with Windows Hello"); color: Theme.text_primary; font-size: 13px; font-weight: 600; }
+                    Text { text: @tr("Enable Quick Unlock ({})", SecurityState.biometric-provider); color: Theme.text_primary; font-size: 13px; font-weight: 600; }
                     Text {
                         text: root.hello-available
-                            ? @tr("Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification.")
-                            : @tr("Windows Hello is not available or not configured on this device.");
+                            ? @tr("Stores the vault key in the local OS keyring / Credential Manager (this device only, never synced). Unlocks after biometric or OS authentication.")
+                            : @tr("Biometric / OS credential quick unlock is not available or not configured on this device.");
                         color: Theme.text_muted;
                         font-size: 11px;
                         wrap: word-wrap;

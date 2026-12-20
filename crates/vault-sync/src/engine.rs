@@ -457,23 +457,7 @@ impl SyncEngine {
     }
 
     fn collect_local_state(&self) -> Result<LocalVaultState, SyncError> {
-        let files = self.vault.list_all_files_including_trashed()?;
-        let albums = self
-            .vault
-            .list_albums()?
-            .into_iter()
-            .map(|(a, _)| a)
-            .collect();
-        let album_members = self.vault.all_album_memberships()?;
-        let annotations = self.vault.all_annotations()?;
-        let trashed = self.vault.trashed_file_map()?;
-        Ok(LocalVaultState {
-            files,
-            albums,
-            album_members,
-            annotations,
-            trashed,
-        })
+        collect_local_state_from_vault(&self.vault)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -564,4 +548,19 @@ struct RemoteLogEntry {
     device_id: [u8; 16],
     seq: u64,
     path: String,
+}
+
+pub(crate) fn collect_local_state_from_vault(vault: &Vault) -> Result<LocalVaultState, SyncError> {
+    let files = vault.list_all_files_including_trashed()?;
+    let albums = vault.list_albums()?.into_iter().map(|(a, _)| a).collect();
+    let album_members = vault.all_album_memberships()?;
+    let annotations = vault.all_annotations()?;
+    let trashed = vault.trashed_file_map()?;
+    Ok(LocalVaultState {
+        files,
+        albums,
+        album_members,
+        annotations,
+        trashed,
+    })
 }

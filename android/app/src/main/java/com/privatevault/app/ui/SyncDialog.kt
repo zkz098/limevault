@@ -2,6 +2,8 @@ package com.privatevault.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,9 +15,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,20 +28,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import uniffi.vault_mobile_ffi.P2pPeerInfo
 import uniffi.vault_mobile_ffi.RemoteSyncConfig
 import uniffi.vault_mobile_ffi.SyncPrefsDto
 
-private enum class RemoteKind { WEBDAV, S3 }
+private enum class RemoteKind(val label: String) {
+    WEBDAV("WebDAV"),
+    S3("S3 / R2"),
+    GDRIVE("Google Drive"),
+    ONEDRIVE("OneDrive"),
+    DROPBOX("Dropbox"),
+    B2("Backblaze B2"),
+    OSS("Aliyun OSS"),
+}
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SyncDialog(
     initialConfig: RemoteSyncConfig?,
     initialPrefs: SyncPrefsDto,
+    p2pPeers: List<P2pPeerInfo>,
+    p2pDiscovering: Boolean,
     onDismiss: () -> Unit,
     onSaveAndSync: (RemoteSyncConfig, SyncPrefsDto) -> Unit,
     onQuickSync: () -> Unit,
+    onDiscoverP2p: () -> Unit,
+    onSyncP2pPeer: (String) -> Unit,
 ) {
-    val initKind = if (initialConfig is RemoteSyncConfig.S3) RemoteKind.S3 else RemoteKind.WEBDAV
+    val initKind = when (initialConfig) {
+        is RemoteSyncConfig.S3 -> RemoteKind.S3
+        is RemoteSyncConfig.GDrive -> RemoteKind.GDRIVE
+        is RemoteSyncConfig.OneDrive -> RemoteKind.ONEDRIVE
+        is RemoteSyncConfig.Dropbox -> RemoteKind.DROPBOX
+        is RemoteSyncConfig.B2 -> RemoteKind.B2
+        is RemoteSyncConfig.Oss -> RemoteKind.OSS
+        else -> RemoteKind.WEBDAV
+    }
     var kind by remember { mutableStateOf(initKind) }
 
     var endpoint by remember {
@@ -50,6 +71,7 @@ fun SyncDialog(
             when (initialConfig) {
                 is RemoteSyncConfig.WebDav -> initialConfig.endpoint
                 is RemoteSyncConfig.S3 -> initialConfig.endpoint
+                is RemoteSyncConfig.Oss -> initialConfig.endpoint
                 else -> "https://"
             }
         )
@@ -57,14 +79,57 @@ fun SyncDialog(
     var username by remember { mutableStateOf((initialConfig as? RemoteSyncConfig.WebDav)?.username ?: "") }
     var password by remember { mutableStateOf((initialConfig as? RemoteSyncConfig.WebDav)?.password ?: "") }
     var region by remember { mutableStateOf((initialConfig as? RemoteSyncConfig.S3)?.region ?: "auto") }
-    var bucket by remember { mutableStateOf((initialConfig as? RemoteSyncConfig.S3)?.bucket ?: "") }
-    var accessKey by remember { mutableStateOf((initialConfig as? RemoteSyncConfig.S3)?.accessKeyId ?: "") }
-    var secretKey by remember { mutableStateOf((initialConfig as? RemoteSyncConfig.S3)?.secretAccessKey ?: "") }
+    var bucket by remember {
+        mutableStateOf(
+            when (initialConfig) {
+                is RemoteSyncConfig.S3 -> initialConfig.bucket
+                is RemoteSyncConfig.B2 -> initialConfig.bucket
+                is RemoteSyncConfig.Oss -> initialConfig.bucket
+                else -> ""
+            }
+        )
+    }
+    var bucketId by remember { mutableStateOf((initialConfig as? RemoteSyncConfig.B2)?.bucketId ?: "") }
+    var accessKey by remember {
+        mutableStateOf(
+            when (initialConfig) {
+                is RemoteSyncConfig.S3 -> initialConfig.accessKeyId
+                is RemoteSyncConfig.B2 -> initialConfig.applicationKeyId
+                is RemoteSyncConfig.Oss -> initialConfig.accessKeyId
+                else -> ""
+            }
+        )
+    }
+    var secretKey by remember {
+        mutableStateOf(
+            when (initialConfig) {
+                is RemoteSyncConfig.S3 -> initialConfig.secretAccessKey
+                is RemoteSyncConfig.B2 -> initialConfig.applicationKey
+                is RemoteSyncConfig.Oss -> initialConfig.accessKeySecret
+                else -> ""
+            }
+        )
+    }
+    var accessToken by remember {
+        mutableStateOf(
+            when (initialConfig) {
+                is RemoteSyncConfig.GDrive -> initialConfig.accessToken
+                is RemoteSyncConfig.OneDrive -> initialConfig.accessToken
+                is RemoteSyncConfig.Dropbox -> initialConfig.accessToken
+                else -> ""
+            }
+        )
+    }
     var root by remember {
         mutableStateOf(
             when (initialConfig) {
                 is RemoteSyncConfig.WebDav -> initialConfig.root
                 is RemoteSyncConfig.S3 -> initialConfig.root
+                is RemoteSyncConfig.GDrive -> initialConfig.root
+                is RemoteSyncConfig.OneDrive -> initialConfig.root
+                is RemoteSyncConfig.Dropbox -> initialConfig.root
+                is RemoteSyncConfig.B2 -> initialConfig.root
+                is RemoteSyncConfig.Oss -> initialConfig.root
                 else -> "/vault"
             }
         )
@@ -75,90 +140,121 @@ fun SyncDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("跨设备同步与稀疏模式") },
+        title = { Text("跨设备同步与云盘后端") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = kind == RemoteKind.WEBDAV,
-                        onClick = { kind = RemoteKind.WEBDAV },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2),
-                    ) { Text("WebDAV") }
-                    SegmentedButton(
-                        selected = kind == RemoteKind.S3,
-                        onClick = { kind = RemoteKind.S3 },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2),
-                    ) { Text("S3 / R2 / OSS") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RemoteKind.entries.forEach { k ->
+                        FilterChip(
+                            selected = kind == k,
+                            onClick = { kind = k },
+                            label = { Text(k.label) },
+                        )
+                    }
                 }
 
                 OutlinedTextField(
-                    value = endpoint,
-                    onValueChange = { endpoint = it },
-                    label = { Text("Endpoint URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
                     value = root,
                     onValueChange = { root = it },
-                    label = { Text("远端路径") },
+                    label = { Text("远端目录前缀") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                if (kind == RemoteKind.WEBDAV) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (kind) {
+                    RemoteKind.WEBDAV -> {
                         OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it },
-                            label = { Text("用户名") },
+                            value = endpoint,
+                            onValueChange = { endpoint = it },
+                            label = { Text("Endpoint URL") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                label = { Text("用户名") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                label = { Text("密码") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    RemoteKind.GDRIVE, RemoteKind.ONEDRIVE, RemoteKind.DROPBOX -> {
                         OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it },
-                            label = { Text("密码") },
+                            value = accessToken,
+                            onValueChange = { accessToken = it },
+                            label = { Text("${kind.label} OAuth2 Access Token") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                    RemoteKind.S3, RemoteKind.B2, RemoteKind.OSS -> {
+                        if (kind != RemoteKind.B2) {
+                            OutlinedTextField(
+                                value = endpoint,
+                                onValueChange = { endpoint = it },
+                                label = { Text(if (kind == RemoteKind.OSS) "OSS Endpoint" else "Endpoint URL") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = bucket,
+                                onValueChange = { bucket = it },
+                                label = { Text("Bucket") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (kind == RemoteKind.S3) {
+                                OutlinedTextField(
+                                    value = region,
+                                    onValueChange = { region = it },
+                                    label = { Text("Region") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else if (kind == RemoteKind.B2) {
+                                OutlinedTextField(
+                                    value = bucketId,
+                                    onValueChange = { bucketId = it },
+                                    label = { Text("Bucket ID") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
                         OutlinedTextField(
-                            value = bucket,
-                            onValueChange = { bucket = it },
-                            label = { Text("Bucket") },
+                            value = accessKey,
+                            onValueChange = { accessKey = it },
+                            label = { Text(if (kind == RemoteKind.B2) "Application Key ID" else "Access Key ID") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
-                            value = region,
-                            onValueChange = { region = it },
-                            label = { Text("Region") },
+                            value = secretKey,
+                            onValueChange = { secretKey = it },
+                            label = { Text(if (kind == RemoteKind.B2) "Application Key" else "Secret Key") },
+                            visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    OutlinedTextField(
-                        value = accessKey,
-                        onValueChange = { accessKey = it },
-                        label = { Text("Access Key ID") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = secretKey,
-                        onValueChange = { secretKey = it },
-                        label = { Text("Secret Access Key") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
 
                 HorizontalDivider()
@@ -185,6 +281,30 @@ fun SyncDialog(
                     }
                 }
 
+                HorizontalDivider()
+                Text("局域网 P2P 直连同步 (QUIC + mDNS)", style = MaterialTheme.typography.titleSmall)
+                TextButton(
+                    onClick = onDiscoverP2p,
+                    enabled = !p2pDiscovering,
+                ) {
+                    Text(if (p2pDiscovering) "正在扫描局域网..." else "扫描局域网同库设备")
+                }
+                p2pPeers.forEach { peer ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(peer.instanceName, style = MaterialTheme.typography.bodyMedium)
+                            Text("${peer.addr} · ${peer.deviceIdHex.take(12)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { onSyncP2pPeer(peer.addr) }) {
+                            Text("直连同步")
+                        }
+                    }
+                }
+
                 if (initialConfig != null) {
                     Spacer(Modifier.height(4.dp))
                     TextButton(onClick = onQuickSync) { Text("使用已保存配置立即同步") }
@@ -194,15 +314,19 @@ fun SyncDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val cfg = if (kind == RemoteKind.WEBDAV) {
-                        RemoteSyncConfig.WebDav(endpoint, username, password, root)
-                    } else {
-                        RemoteSyncConfig.S3(endpoint, region, bucket, accessKey, secretKey, root)
+                    val cfg = when (kind) {
+                        RemoteKind.WEBDAV -> RemoteSyncConfig.WebDav(endpoint, username, password, root)
+                        RemoteKind.S3 -> RemoteSyncConfig.S3(endpoint, region, bucket, accessKey, secretKey, root)
+                        RemoteKind.GDRIVE -> RemoteSyncConfig.GDrive(accessToken, root)
+                        RemoteKind.ONEDRIVE -> RemoteSyncConfig.OneDrive(accessToken, root)
+                        RemoteKind.DROPBOX -> RemoteSyncConfig.Dropbox(accessToken, root)
+                        RemoteKind.B2 -> RemoteSyncConfig.B2(accessKey, secretKey, bucket, bucketId, root)
+                        RemoteKind.OSS -> RemoteSyncConfig.Oss(endpoint, bucket, accessKey, secretKey, root)
                     }
                     val prefs = SyncPrefsDto(
                         onDemand = onDemand,
-                        autoSyncintervalOrZero(initialPrefs),
-                        cacheLimitMb.toUInt(),
+                        autoSyncIntervalSecs = initialPrefs.autoSyncIntervalSecs,
+                        localCacheLimitMb = cacheLimitMb.toUInt(),
                     )
                     onSaveAndSync(cfg, prefs)
                 },
@@ -211,5 +335,3 @@ fun SyncDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
-
-private fun autoSyncintervalOrZero(prefs: SyncPrefsDto): UInt = prefs.autoSyncIntervalSecs

@@ -760,9 +760,6 @@ msgstr "Private Vault"
 msgid "Private Vault — Encrypted Photo & File Safe"
 msgstr "Private Vault — Encrypted Photo & File Safe"
 
-msgid "Quick Unlock with Windows Hello"
-msgstr "Quick Unlock with Windows Hello"
-
 msgid "Re-encrypted and saved '{}'"
 msgstr "Re-encrypted and saved '{}'"
 
@@ -971,9 +968,6 @@ msgstr "Start Import"
 msgid "Stop ({}s)"
 msgstr "Stop ({}s)"
 
-msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
-msgstr "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
-
 msgid "Streaming encrypted video..."
 msgstr "Streaming encrypted video..."
 
@@ -1028,9 +1022,6 @@ msgstr "Unlock with Keyfile"
 msgid "Unlock with Recovery Key"
 msgstr "Unlock with Recovery Key"
 
-msgid "Unlock with Windows Hello"
-msgstr "Unlock with Windows Hello"
-
 msgid "Unlocked via recovery key"
 msgstr "Unlocked via recovery key"
 
@@ -1079,17 +1070,11 @@ msgstr "Vault unlocked (zero-knowledge session active)"
 msgid "Vault unlocked via Keyfile"
 msgstr "Vault unlocked via Keyfile"
 
-msgid "Vault unlocked via Windows Hello"
-msgstr "Vault unlocked via Windows Hello"
-
 msgid "Verification error: {}"
 msgstr "Verification error: {}"
 
 msgid "Verify"
 msgstr "Verify"
-
-msgid "Verify your identity to enable Windows Hello for Private Vault"
-msgstr "Verify your identity to enable Windows Hello for Private Vault"
 
 msgid "Verify your identity to unlock Private Vault"
 msgstr "Verify your identity to unlock Private Vault"
@@ -1132,24 +1117,6 @@ msgstr "WebDAV endpoint URL"
 
 msgid "WebDAV endpoint URL is required."
 msgstr "WebDAV endpoint URL is required."
-
-msgid "Windows Hello (PIN / Fingerprint / Face)"
-msgstr "Windows Hello (PIN / Fingerprint / Face)"
-
-msgid "Windows Hello error: {}"
-msgstr "Windows Hello error: {}"
-
-msgid "Windows Hello is not available or not configured on this device."
-msgstr "Windows Hello is not available or not configured on this device."
-
-msgid "Windows Hello quick unlock disabled."
-msgstr "Windows Hello quick unlock disabled."
-
-msgid "Windows Hello quick unlock enabled."
-msgstr "Windows Hello quick unlock enabled."
-
-msgid "Windows Hello verification was canceled."
-msgstr "Windows Hello verification was canceled."
 
 msgid "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
 msgstr "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
@@ -1750,3 +1717,122 @@ msgstr "Recent Encrypted Audit Events"
 
 msgid "Clear Log"
 msgstr "Clear Log"
+
+
+msgid "Vault unlocked via {}"
+msgstr "Vault unlocked via {}"
+
+msgid "{} verification was canceled."
+msgstr "{} verification was canceled."
+
+msgid "{} quick unlock disabled."
+msgstr "{} quick unlock disabled."
+
+msgid "{} error: {}"
+msgstr "{} error: {}"
+
+msgid "Verify your identity to enable {} for Private Vault"
+msgstr "Verify your identity to enable {} for Private Vault"
+
+msgid "{} quick unlock enabled."
+msgstr "{} quick unlock enabled."
+
+msgid "Bucket name is required."
+msgstr "Bucket name is required."
+
+msgid "OSS endpoint and bucket name are required."
+msgstr "OSS endpoint and bucket name are required."
+
+msgid "OAuth2 access token is required."
+msgstr "OAuth2 access token is required."
+
+msgid "Unlock with {}"
+msgstr "Unlock with {}"
+
+msgid "Quick Biometric Unlock ({})"
+msgstr "Quick Biometric Unlock ({})"
+
+msgid "Enable Quick Unlock ({})"
+msgstr "Enable Quick Unlock ({})"
+
+msgid "Stores the vault key in the local OS keyring / Credential Manager (this device only, never synced). Unlocks after biometric or OS authentication."
+msgstr "Stores the vault key in the local OS keyring / Credential Manager (this device only, never synced). Unlocks after biometric or OS authentication."
+
+msgid "Biometric / OS credential quick unlock is not available or not configured on this device."
+msgstr "Biometric / OS credential quick unlock is not available or not configured on this device."
+
+msgid "OAuth2 Access Token"
+msgstr "OAuth2 Access Token"
+
+msgid "OSS Endpoint (e.g. https://oss-cn-hangzhou.aliyuncs.com)"
+msgstr "OSS Endpoint (e.g. https://oss-cn-hangzhou.aliyuncs.com)"
+
+msgid "Bucket ID"
+msgstr "Bucket ID"
+
+msgid "Application Key ID"
+msgstr "Application Key ID"
+
+msgid "Application Key"
+msgstr "Application Key"
+
+msgid "Access Key Secret"
+msgstr "Access Key Secret"
+
+
+msgid "LAN P2P Direct Sync (QUIC + mDNS)"
+msgstr "LAN P2P Direct Sync (QUIC + mDNS)"
+
+msgid "Stop P2P Listener"
+msgstr "Stop P2P Listener"
+
+msgid "Start P2P Listener"
+msgstr "Start P2P Listener"
+
+msgid "Discovering..."
+msgstr "Discovering..."
+
+msgid "Discover LAN Peers"
+msgstr "Discover LAN Peers"
+
+msgid "Listening:"
+msgstr "Listening:"
+
+msgid "LAN P2P listener stopped."
+msgstr "LAN P2P listener stopped."
+
+msgid "QUIC listener active on {}"
+msgstr "QUIC listener active on {}"
+
+msgid "Failed to start P2P listener: {}"
+msgstr "Failed to start P2P listener: {}"
+
+msgid "Scanning LAN via mDNS..."
+msgstr "Scanning LAN via mDNS..."
+
+msgid "mDNS discovery failed: {}"
+msgstr "mDNS discovery failed: {}"
+
+msgid "Invalid peer address."
+msgstr "Invalid peer address."
+
+msgid "Syncing via QUIC P2P..."
+msgstr "Syncing via QUIC P2P..."
+
+msgid "P2P sync done: ↑{} chunks, ↓{} chunks, {} updated"
+msgstr "P2P sync done: ↑{} chunks, ↓{} chunks, {} updated"
+
+msgid "P2P sync failed: {}"
+msgstr "P2P sync failed: {}"
+
+msgid "Vault is locked."
+msgstr "Vault is locked."
+
+msgid "LAN P2P sync is disabled in decoy sessions."
+msgstr "LAN P2P sync is disabled in decoy sessions."
+
+msgid "No same-vault peers found on LAN."
+msgstr "No same-vault peers found on LAN."
+
+msgid "Found {} same-vault LAN peer(s)."
+msgstr "Found {} same-vault LAN peer(s)."

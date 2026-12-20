@@ -1,3 +1,5 @@
+import { P2pPeerEntry } from "types.slint";
+
 /// Shared reactive state for Cross-Device Sync, On-Demand Sparse mode, and Storage Lifecycle.
 export global SyncState {
     in-out property <bool> syncing: false;
@@ -9,11 +11,23 @@ export global SyncState {
     in-out property <bool> maintenance-busy: false;
     in-out property <string> maintenance-feedback: "";
     in-out property <bool> maintenance-error: false;
+    in-out property <string> cloud-access-token: "";
+    in-out property <string> b2-bucket-id: "";
+    in-out property <bool> p2p-running: false;
+    in-out property <string> p2p-addr: "";
+    in-out property <bool> p2p-discovering: false;
+    in-out property <bool> p2p-syncing: false;
+    in-out property <[P2pPeerEntry]> p2p-peers: [];
+    in-out property <string> p2p-status: "";
+    in-out property <bool> p2p-error: false;
 
     callback cancel-sync();
     callback save-sync-prefs();
     callback compact-remote-logs();
     callback gc-remote-orphans();
+    callback toggle-p2p-server();
+    callback discover-p2p-peers();
+    callback sync-p2p-peer(string);
 }
 
 export global StorageState {

@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{
     Arc, Mutex,
@@ -20,6 +19,7 @@ use crate::{
     i18n::{tr, tr_fmt},
     state::trigger_refresh_on_ui,
     storage_ui::refresh_storage_analysis_ui,
+    sync_backends::{build_config_from_ui, populate_ui_from_config},
     workers,
 };
 
@@ -467,82 +467,4 @@ fn set_maint_feedback(ui: &MainWindow, msg: &str, is_err: bool) {
     let ss = ui.global::<SyncState>();
     ss.set_maintenance_feedback(msg.into());
     ss.set_maintenance_error(is_err);
-}
-
-fn populate_ui_from_config(ui: &MainWindow, cfg: &RemoteConfig) {
-    match cfg {
-        RemoteConfig::Fs { root } => {
-            ui.set_sync_backend_mode(0);
-            ui.set_sync_fs_root(root.display().to_string().into());
-        }
-        RemoteConfig::WebDav {
-            endpoint,
-            username,
-            password,
-            root,
-        } => {
-            ui.set_sync_backend_mode(1);
-            ui.set_sync_webdav_endpoint(endpoint.clone().into());
-            ui.set_sync_webdav_user(username.clone().into());
-            ui.set_sync_webdav_password(password.clone().into());
-            ui.set_sync_remote_root(root.clone().into());
-        }
-        RemoteConfig::S3 {
-            endpoint,
-            region,
-            bucket,
-            access_key_id,
-            secret_access_key,
-            root,
-        } => {
-            ui.set_sync_backend_mode(2);
-            ui.set_sync_s3_endpoint(endpoint.clone().into());
-            ui.set_sync_s3_region(region.clone().into());
-            ui.set_sync_s3_bucket(bucket.clone().into());
-            ui.set_sync_s3_access_key(access_key_id.clone().into());
-            ui.set_sync_s3_secret_key(secret_access_key.clone().into());
-            ui.set_sync_remote_root(root.clone().into());
-        }
-    }
-}
-
-fn build_config_from_ui(ui: &MainWindow) -> Result<RemoteConfig, String> {
-    match ui.get_sync_backend_mode() {
-        0 => {
-            let root = ui.get_sync_fs_root().to_string();
-            if root.trim().is_empty() {
-                return Err(tr("Please select a remote sync folder.").into());
-            }
-            Ok(RemoteConfig::Fs {
-                root: PathBuf::from(root.trim()),
-            })
-        }
-        1 => {
-            let endpoint = ui.get_sync_webdav_endpoint().to_string();
-            if endpoint.trim().is_empty() {
-                return Err(tr("WebDAV endpoint URL is required.").into());
-            }
-            Ok(RemoteConfig::WebDav {
-                endpoint: endpoint.trim().to_string(),
-                username: ui.get_sync_webdav_user().to_string(),
-                password: ui.get_sync_webdav_password().to_string(),
-                root: ui.get_sync_remote_root().to_string(),
-            })
-        }
-        2 => {
-            let bucket = ui.get_sync_s3_bucket().to_string();
-            if bucket.trim().is_empty() {
-                return Err(tr("S3 bucket name is required.").into());
-            }
-            Ok(RemoteConfig::S3 {
-                endpoint: ui.get_sync_s3_endpoint().to_string().trim().to_string(),
-                region: ui.get_sync_s3_region().to_string(),
-                bucket: bucket.trim().to_string(),
-                access_key_id: ui.get_sync_s3_access_key().to_string(),
-                secret_access_key: ui.get_sync_s3_secret_key().to_string(),
-                root: ui.get_sync_remote_root().to_string(),
-            })
-        }
-        _ => Err(tr("Unsupported sync backend mode.").into()),
-    }
 }

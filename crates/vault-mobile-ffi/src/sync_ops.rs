@@ -1,15 +1,18 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use uuid::Uuid;
 use vault_store::Vault;
 use vault_sync::{
     RemoteConfig, SyncEngine, SyncMode, SyncPreferences, SyncReport, clone_from_remote,
-    load_remote_config, load_sync_preferences, save_remote_config, save_sync_preferences,
+    discover_lan_peers, load_remote_config, load_sync_preferences, save_remote_config,
+    save_sync_preferences, sync_with_p2p_peer,
 };
 
 use crate::error::MobileError;
-use crate::types::{RemoteSyncConfig, SyncPrefsDto, SyncResult};
+use crate::types::{P2pPeerInfo, RemoteSyncConfig, SyncPrefsDto, SyncResult};
 
 pub fn to_remote_config(cfg: RemoteSyncConfig) -> RemoteConfig {
     match cfg {
@@ -40,6 +43,41 @@ pub fn to_remote_config(cfg: RemoteSyncConfig) -> RemoteConfig {
             bucket,
             access_key_id,
             secret_access_key,
+            root,
+        },
+        RemoteSyncConfig::GDrive { access_token, root } => {
+            RemoteConfig::GDrive { access_token, root }
+        }
+        RemoteSyncConfig::OneDrive { access_token, root } => {
+            RemoteConfig::OneDrive { access_token, root }
+        }
+        RemoteSyncConfig::Dropbox { access_token, root } => {
+            RemoteConfig::Dropbox { access_token, root }
+        }
+        RemoteSyncConfig::B2 {
+            application_key_id,
+            application_key,
+            bucket,
+            bucket_id,
+            root,
+        } => RemoteConfig::B2 {
+            application_key_id,
+            application_key,
+            bucket,
+            bucket_id,
+            root,
+        },
+        RemoteSyncConfig::Oss {
+            endpoint,
+            bucket,
+            access_key_id,
+            access_key_secret,
+            root,
+        } => RemoteConfig::Oss {
+            endpoint,
+            bucket,
+            access_key_id,
+            access_key_secret,
             root,
         },
     }
@@ -76,6 +114,41 @@ pub fn from_remote_config(cfg: RemoteConfig) -> RemoteSyncConfig {
             secret_access_key,
             root,
         },
+        RemoteConfig::GDrive { access_token, root } => {
+            RemoteSyncConfig::GDrive { access_token, root }
+        }
+        RemoteConfig::OneDrive { access_token, root } => {
+            RemoteSyncConfig::OneDrive { access_token, root }
+        }
+        RemoteConfig::Dropbox { access_token, root } => {
+            RemoteSyncConfig::Dropbox { access_token, root }
+        }
+        RemoteConfig::B2 {
+            application_key_id,
+            application_key,
+            bucket,
+            bucket_id,
+            root,
+        } => RemoteSyncConfig::B2 {
+            application_key_id,
+            application_key,
+            bucket,
+            bucket_id,
+            root,
+        },
+        RemoteConfig::Oss {
+            endpoint,
+            bucket,
+            access_key_id,
+            access_key_secret,
+            root,
+        } => RemoteSyncConfig::Oss {
+            endpoint,
+            bucket,
+            access_key_id,
+            access_key_secret,
+            root,
+        },
     }
 }
 
@@ -106,6 +179,45 @@ pub async fn run_sync(vault: Arc<Vault>) -> Result<SyncResult, MobileError> {
     })?;
     let engine = SyncEngine::from_config(vault, &remote)?;
     let report = engine.sync().await?;
+    Ok(to_sync_result(report))
+}
+
+pub fn discover_lan_p2p(vault: &Vault, timeout_secs: u32) -> Result<Vec<P2pPeerInfo>, MobileError> {
+    if vault.is_decoy() {
+        return Err(MobileError::InvalidArgument {
+            reason: "LAN P2P sync is disabled in decoy sessions".into(),
+        });
+    }
+    let vid = vault.vault_id();
+    let did = vault.device_id()?;
+    let peers = discover_lan_peers(
+        &vid,
+        &did,
+        Duration::from_secs(u64::from(timeout_secs.max(1))),
+    )?;
+    Ok(peers
+        .into_iter()
+        .map(|p| P2pPeerInfo {
+            device_id_hex: p.device_id_hex,
+            addr: p.addr.to_string(),
+            instance_name: p.instance_name,
+        })
+        .collect())
+}
+
+pub async fn sync_p2p(vault: Arc<Vault>, peer_addr: String) -> Result<SyncResult, MobileError> {
+    if vault.is_decoy() {
+        return Err(MobileError::InvalidArgument {
+            reason: "LAN P2P sync is disabled in decoy sessions".into(),
+        });
+    }
+    let addr: SocketAddr = peer_addr
+        .trim()
+        .parse()
+        .map_err(|_| MobileError::InvalidArgument {
+            reason: format!("invalid peer socket address: {peer_addr}"),
+        })?;
+    let report = sync_with_p2p_peer(vault, addr).await?;
     Ok(to_sync_result(report))
 }
 

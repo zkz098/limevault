@@ -760,9 +760,6 @@ msgstr "私密保管庫"
 msgid "Private Vault — Encrypted Photo & File Safe"
 msgstr "私密保管庫 — 零知識加密相簿與檔案保險箱"
 
-msgid "Quick Unlock with Windows Hello"
-msgstr "使用 Windows Hello 快速解鎖"
-
 msgid "Re-encrypted and saved '{}'"
 msgstr "已重新加密並儲存「{}」"
 
@@ -971,9 +968,6 @@ msgstr "開始批次匯入"
 msgid "Stop ({}s)"
 msgstr "停止 ({}s)"
 
-msgid "Stores the vault key in Windows Credential Manager (local PC only, never synced). Unlocks after PIN, fingerprint, or face verification."
-msgstr "將庫主金鑰安全存入 Windows 認證管理員（僅限本機，絕不同步雲端），通過 PIN、指紋或臉部驗證後即可快速解鎖。"
-
 msgid "Streaming encrypted video..."
 msgstr "正在記憶體串流解密影片..."
 
@@ -1028,9 +1022,6 @@ msgstr "使用金鑰檔解鎖"
 msgid "Unlock with Recovery Key"
 msgstr "使用復原金鑰解鎖"
 
-msgid "Unlock with Windows Hello"
-msgstr "使用 Windows Hello 解鎖"
-
 msgid "Unlocked via recovery key"
 msgstr "已透過復原金鑰解鎖"
 
@@ -1079,17 +1070,11 @@ msgstr "保管庫已解鎖（零知識工作階段生效）"
 msgid "Vault unlocked via Keyfile"
 msgstr "已透過金鑰檔解鎖保管庫"
 
-msgid "Vault unlocked via Windows Hello"
-msgstr "已透過 Windows Hello 解鎖保管庫"
-
 msgid "Verification error: {}"
 msgstr "驗證發生錯誤: {}"
 
 msgid "Verify"
 msgstr "驗證"
-
-msgid "Verify your identity to enable Windows Hello for Private Vault"
-msgstr "請驗證身分以為私密保管庫啟用 Windows Hello 快速解鎖"
 
 msgid "Verify your identity to unlock Private Vault"
 msgstr "請驗證身分以解鎖私密保管庫"
@@ -1132,24 +1117,6 @@ msgstr "WebDAV 端點 URL"
 
 msgid "WebDAV endpoint URL is required."
 msgstr "請填寫 WebDAV 端點 URL。"
-
-msgid "Windows Hello (PIN / Fingerprint / Face)"
-msgstr "Windows Hello（PIN / 指紋 / 臉部）"
-
-msgid "Windows Hello error: {}"
-msgstr "Windows Hello 錯誤：{}"
-
-msgid "Windows Hello is not available or not configured on this device."
-msgstr "目前裝置不支援或尚未設定 Windows Hello。"
-
-msgid "Windows Hello quick unlock disabled."
-msgstr "已關閉 Windows Hello 快速解鎖（本機認證已刪除）。"
-
-msgid "Windows Hello quick unlock enabled."
-msgstr "已啟用 Windows Hello 快速解鎖。"
-
-msgid "Windows Hello verification was canceled."
-msgstr "已取消 Windows Hello 驗證。"
 
 msgid "Write this key down and store it offline. It is shown only once and allows unlocking your vault if you forget your master password."
 msgstr "請將此金鑰抄錄並離線妥善保存。該金鑰僅顯示一次，可在忘記主密碼時復原並解鎖您的保管庫。"
@@ -1750,3 +1717,122 @@ msgstr "近期加密安全稽核事件"
 
 msgid "Clear Log"
 msgstr "清空日誌"
+
+
+msgid "Vault unlocked via {}"
+msgstr "已透過 {} 解鎖保管庫"
+
+msgid "{} verification was canceled."
+msgstr "已取消 {} 驗證。"
+
+msgid "{} quick unlock disabled."
+msgstr "已停用 {} 快速解鎖。"
+
+msgid "{} error: {}"
+msgstr "{} 錯誤：{}"
+
+msgid "Verify your identity to enable {} for Private Vault"
+msgstr "請驗證您的身分以啟用 Private Vault 的 {}"
+
+msgid "{} quick unlock enabled."
+msgstr "已啟用 {} 快速解鎖。"
+
+msgid "Bucket name is required."
+msgstr "請填寫儲存桶名稱。"
+
+msgid "OSS endpoint and bucket name are required."
+msgstr "請填寫 OSS 端點與儲存桶名稱。"
+
+msgid "OAuth2 access token is required."
+msgstr "請填寫 OAuth2 存取權杖。"
+
+msgid "Unlock with {}"
+msgstr "使用 {} 解鎖"
+
+msgid "Quick Biometric Unlock ({})"
+msgstr "系統生物辨識快速解鎖（{}）"
+
+msgid "Enable Quick Unlock ({})"
+msgstr "啟用快速解鎖（{}）"
+
+msgid "Stores the vault key in the local OS keyring / Credential Manager (this device only, never synced). Unlocks after biometric or OS authentication."
+msgstr "將保管庫主金鑰安全儲存至本機系統金鑰圈 / 認證管理員（僅限本機，絕不同步至雲端），通過生物辨識或系統驗證即可解鎖。"
+
+msgid "Biometric / OS credential quick unlock is not available or not configured on this device."
+msgstr "目前裝置未設定或不支援系統生物辨識 / 金鑰圈快速解鎖。"
+
+msgid "OAuth2 Access Token"
+msgstr "OAuth2 存取權杖"
+
+msgid "OSS Endpoint (e.g. https://oss-cn-hangzhou.aliyuncs.com)"
+msgstr "OSS Endpoint（如 https://oss-cn-hangzhou.aliyuncs.com）"
+
+msgid "Bucket ID"
+msgstr "Bucket ID"
+
+msgid "Application Key ID"
+msgstr "Application Key ID"
+
+msgid "Application Key"
+msgstr "Application Key"
+
+msgid "Access Key Secret"
+msgstr "Access Key Secret"
+
+
+msgid "LAN P2P Direct Sync (QUIC + mDNS)"
+msgstr "區域網路 P2P 直連同步（QUIC + mDNS）"
+
+msgid "Stop P2P Listener"
+msgstr "停止 P2P 監聽"
+
+msgid "Start P2P Listener"
+msgstr "啟動 P2P 監聽"
+
+msgid "Discovering..."
+msgstr "探索中..."
+
+msgid "Discover LAN Peers"
+msgstr "探索區域網路裝置"
+
+msgid "Listening:"
+msgstr "監聽位址："
+
+msgid "LAN P2P listener stopped."
+msgstr "區域網路 P2P 監聽已停止。"
+
+msgid "QUIC listener active on {}"
+msgstr "QUIC 監聽已就緒：{}"
+
+msgid "Failed to start P2P listener: {}"
+msgstr "啟動 P2P 監聽失敗：{}"
+
+msgid "Scanning LAN via mDNS..."
+msgstr "正在透過 mDNS 掃描區域網路..."
+
+msgid "mDNS discovery failed: {}"
+msgstr "mDNS 探索失敗：{}"
+
+msgid "Invalid peer address."
+msgstr "無效的對端位址。"
+
+msgid "Syncing via QUIC P2P..."
+msgstr "正在透過 QUIC P2P 同步..."
+
+msgid "P2P sync done: ↑{} chunks, ↓{} chunks, {} updated"
+msgstr "P2P 同步完成：上傳 {} 個區塊，下載 {} 個區塊，更新 {} 項"
+
+msgid "P2P sync failed: {}"
+msgstr "P2P 同步失敗：{}"
+
+msgid "Vault is locked."
+msgstr "保險庫已鎖定。"
+
+msgid "LAN P2P sync is disabled in decoy sessions."
+msgstr "偽裝工作階段中已停用區域網路 P2P 同步。"
+
+msgid "No same-vault peers found on LAN."
+msgstr "區域網路內未發現同一保險庫的裝置。"
+
+msgid "Found {} same-vault LAN peer(s)."
+msgstr "已發現 {} 台同庫區域網路裝置。"

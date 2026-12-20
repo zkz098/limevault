@@ -29,7 +29,39 @@ pub struct RemoteArgs {
     #[arg(long, env = "AWS_SECRET_ACCESS_KEY", default_value = "")]
     pub s3_secret_key: String,
 
-    /// Sub-path prefix inside WebDAV or S3 bucket
+    /// Google Drive OAuth2 access token
+    #[arg(long, env = "VAULT_GDRIVE_TOKEN")]
+    pub gdrive_token: Option<String>,
+
+    /// OneDrive OAuth2 access token
+    #[arg(long, env = "VAULT_ONEDRIVE_TOKEN")]
+    pub onedrive_token: Option<String>,
+
+    /// Dropbox OAuth2 access token
+    #[arg(long, env = "VAULT_DROPBOX_TOKEN")]
+    pub dropbox_token: Option<String>,
+
+    /// Backblaze B2 bucket name
+    #[arg(long)]
+    pub b2_bucket: Option<String>,
+    #[arg(long, default_value = "")]
+    pub b2_bucket_id: String,
+    #[arg(long, env = "B2_APPLICATION_KEY_ID", default_value = "")]
+    pub b2_key_id: String,
+    #[arg(long, env = "B2_APPLICATION_KEY", default_value = "")]
+    pub b2_app_key: String,
+
+    /// Aliyun OSS bucket name (native protocol)
+    #[arg(long)]
+    pub oss_bucket: Option<String>,
+    #[arg(long, default_value = "")]
+    pub oss_endpoint: String,
+    #[arg(long, env = "OSS_ACCESS_KEY_ID", default_value = "")]
+    pub oss_access_key: String,
+    #[arg(long, env = "OSS_ACCESS_KEY_SECRET", default_value = "")]
+    pub oss_secret_key: String,
+
+    /// Sub-path prefix inside WebDAV, S3, or cloud drive
     #[arg(long, default_value = "/")]
     pub remote_root: String,
 }
@@ -57,6 +89,42 @@ impl RemoteArgs {
                 root: self.remote_root,
             });
         }
-        Err("specify one of --remote-fs, --webdav-endpoint, or --s3-bucket".into())
+        if let Some(access_token) = self.gdrive_token {
+            return Ok(RemoteConfig::GDrive {
+                access_token,
+                root: self.remote_root,
+            });
+        }
+        if let Some(access_token) = self.onedrive_token {
+            return Ok(RemoteConfig::OneDrive {
+                access_token,
+                root: self.remote_root,
+            });
+        }
+        if let Some(access_token) = self.dropbox_token {
+            return Ok(RemoteConfig::Dropbox {
+                access_token,
+                root: self.remote_root,
+            });
+        }
+        if let Some(bucket) = self.b2_bucket {
+            return Ok(RemoteConfig::B2 {
+                application_key_id: self.b2_key_id,
+                application_key: self.b2_app_key,
+                bucket,
+                bucket_id: self.b2_bucket_id,
+                root: self.remote_root,
+            });
+        }
+        if let Some(bucket) = self.oss_bucket {
+            return Ok(RemoteConfig::Oss {
+                endpoint: self.oss_endpoint,
+                bucket,
+                access_key_id: self.oss_access_key,
+                access_key_secret: self.oss_secret_key,
+                root: self.remote_root,
+            });
+        }
+        Err("specify one of --remote-fs, --webdav-endpoint, --s3-bucket, --gdrive-token, --onedrive-token, --dropbox-token, --b2-bucket, or --oss-bucket".into())
     }
 }

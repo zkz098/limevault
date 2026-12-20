@@ -181,15 +181,14 @@ fn wire_submit_windows_hello(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<V
                 };
                 ui.set_auth_busy(false);
                 match res {
-                    Ok(vault) => finish_unlock_on_ui(
-                        &ui,
-                        &slot,
-                        vault,
-                        &vault_path,
-                        tr("Vault unlocked via Windows Hello"),
-                    ),
+                    Ok(vault) => {
+                        let prov = tr(win_hello::provider_name());
+                        let msg = tr_fmt("Vault unlocked via {}", &[&prov]);
+                        finish_unlock_on_ui(&ui, &slot, vault, &vault_path, &msg);
+                    }
                     Err(e) if e == "canceled" => {
-                        ui.set_auth_error(tr("Windows Hello verification was canceled.").into());
+                        let prov = tr(win_hello::provider_name());
+                        ui.set_auth_error(tr_fmt("{} verification was canceled.", &[&prov]).into());
                     }
                     Err(e) => ui.set_auth_error(tr_fmt("Unlock failed: {}", &[&e]).into()),
                 }

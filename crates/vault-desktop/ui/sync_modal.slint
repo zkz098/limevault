@@ -100,11 +100,17 @@ export component SyncModal inherits Rectangle {
                         wrap: word-wrap;
                     }
 
-                    HorizontalLayout {
+                    FlexboxLayout {
                         spacing: 8px;
+                        alignment: start;
                         FilterPill { label: @tr("Folder / NAS"); active: root.backend-mode == 0; clicked => { root.backend-mode = 0; } }
                         FilterPill { label: "WebDAV"; active: root.backend-mode == 1; clicked => { root.backend-mode = 1; } }
                         FilterPill { label: "S3 / R2 / MinIO"; active: root.backend-mode == 2; clicked => { root.backend-mode = 2; } }
+                        FilterPill { label: "Google Drive"; active: root.backend-mode == 3; clicked => { root.backend-mode = 3; } }
+                        FilterPill { label: "OneDrive"; active: root.backend-mode == 4; clicked => { root.backend-mode = 4; } }
+                        FilterPill { label: "Dropbox"; active: root.backend-mode == 5; clicked => { root.backend-mode = 5; } }
+                        FilterPill { label: "Backblaze B2"; active: root.backend-mode == 6; clicked => { root.backend-mode = 6; } }
+                        FilterPill { label: "Aliyun OSS"; active: root.backend-mode == 7; clicked => { root.backend-mode = 7; } }
                     }
 
                     if root.backend-mode == 0 : VerticalLayout {
@@ -144,6 +150,25 @@ export component SyncModal inherits Rectangle {
                         }
                         CustomTextInput { text <=> root.s3-access-key; placeholder: @tr("Access Key ID"); enabled: !SyncState.syncing; }
                         CustomTextInput { password: true; text <=> root.s3-secret-key; placeholder: @tr("Secret Access Key"); enabled: !SyncState.syncing; }
+                        CustomTextInput { text <=> root.remote-root; placeholder: @tr("Remote prefix (e.g. /vault)"); enabled: !SyncState.syncing; }
+                    }
+
+                    if root.backend-mode >= 3 && root.backend-mode <= 5 : VerticalLayout {
+                        spacing: 8px;
+                        CustomTextInput { password: true; text <=> SyncState.cloud-access-token; placeholder: @tr("OAuth2 Access Token"); enabled: !SyncState.syncing; }
+                        CustomTextInput { text <=> root.remote-root; placeholder: @tr("Remote prefix (e.g. /vault)"); enabled: !SyncState.syncing; }
+                    }
+
+                    if root.backend-mode == 6 || root.backend-mode == 7 : VerticalLayout {
+                        spacing: 8px;
+                        if root.backend-mode == 7 : CustomTextInput { text <=> root.s3-endpoint; placeholder: @tr("OSS Endpoint (e.g. https://oss-cn-hangzhou.aliyuncs.com)"); enabled: !SyncState.syncing; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CustomTextInput { horizontal-stretch: 2; text <=> root.s3-bucket; placeholder: @tr("Bucket name"); enabled: !SyncState.syncing; }
+                            if root.backend-mode == 6 : CustomTextInput { horizontal-stretch: 1; text <=> SyncState.b2-bucket-id; placeholder: @tr("Bucket ID"); enabled: !SyncState.syncing; }
+                        }
+                        CustomTextInput { text <=> root.s3-access-key; placeholder: root.backend-mode == 6 ? @tr("Application Key ID") : @tr("Access Key ID"); enabled: !SyncState.syncing; }
+                        CustomTextInput { password: true; text <=> root.s3-secret-key; placeholder: root.backend-mode == 6 ? @tr("Application Key") : @tr("Access Key Secret"); enabled: !SyncState.syncing; }
                         CustomTextInput { text <=> root.remote-root; placeholder: @tr("Remote prefix (e.g. /vault)"); enabled: !SyncState.syncing; }
                     }
 
@@ -209,6 +234,57 @@ export component SyncModal inherits Rectangle {
                                     background: Theme.accent_primary;
                                 }
                             }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: @tr("LAN P2P Direct Sync (QUIC + mDNS)"); color: Theme.text_label; font-size: 11px; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SecondaryButton {
+                                text: SyncState.p2p-running ? @tr("Stop P2P Listener") : @tr("Start P2P Listener");
+                                enabled: !SyncState.p2p-syncing;
+                                clicked => { SyncState.toggle-p2p-server(); }
+                            }
+                            SecondaryButton {
+                                text: SyncState.p2p-discovering ? @tr("Discovering...") : @tr("Discover LAN Peers");
+                                enabled: !SyncState.p2p-discovering && !SyncState.p2p-syncing;
+                                clicked => { SyncState.discover-p2p-peers(); }
+                            }
+                        }
+                        if SyncState.p2p-running && SyncState.p2p-addr != "" : Text {
+                            text: @tr("Listening:") + " " + SyncState.p2p-addr;
+                            color: Theme.accent_primary;
+                            font-size: 11px;
+                        }
+                        for peer in SyncState.p2p-peers : Rectangle {
+                            background: Theme.bg_elevated;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: peer.instance-name; color: Theme.text_primary; font-size: 12px; font-weight: 600; }
+                                    Text { text: peer.addr + " · " + peer.device-id-hex; color: Theme.text_muted; font-size: 11px; }
+                                }
+                                PrimaryButton {
+                                    text: SyncState.p2p-syncing ? @tr("Syncing...") : @tr("Sync");
+                                    enabled: !SyncState.p2p-syncing;
+                                    clicked => { SyncState.sync-p2p-peer(peer.addr); }
+                                }
+                            }
+                        }
+                        if SyncState.p2p-status != "" : Text {
+                            text: SyncState.p2p-status;
+                            color: SyncState.p2p-error ? Theme.status_danger_text : Theme.accent_primary;
+                            font-size: 11px;
+                            wrap: word-wrap;
                         }
                     }
 

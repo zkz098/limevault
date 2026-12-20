@@ -60,6 +60,28 @@ pub enum RemoteConfig {
         secret_access_key: String,
         root: String,
     },
+    /// Google Drive (OAuth2 access token).
+    GDrive { access_token: String, root: String },
+    /// Microsoft OneDrive (OAuth2 access token).
+    OneDrive { access_token: String, root: String },
+    /// Dropbox (OAuth2 access token).
+    Dropbox { access_token: String, root: String },
+    /// Backblaze B2 native cloud storage.
+    B2 {
+        application_key_id: String,
+        application_key: String,
+        bucket: String,
+        bucket_id: String,
+        root: String,
+    },
+    /// Aliyun OSS native object storage.
+    Oss {
+        endpoint: String,
+        bucket: String,
+        access_key_id: String,
+        access_key_secret: String,
+        root: String,
+    },
 }
 
 impl RemoteConfig {
@@ -76,21 +98,7 @@ impl RemoteConfig {
                 username,
                 password,
                 root,
-            } => {
-                if endpoint.trim().is_empty() {
-                    return Err(SyncError::Config("WebDAV endpoint cannot be empty".into()));
-                }
-                let mut builder = services::Webdav::default()
-                    .endpoint(endpoint)
-                    .root(normalize_remote_root(root));
-                if !username.is_empty() {
-                    builder = builder.username(username);
-                }
-                if !password.is_empty() {
-                    builder = builder.password(password);
-                }
-                Ok(Operator::new(builder)?.finish())
-            }
+            } => build_webdav_operator(endpoint, username, password, root),
             Self::S3 {
                 endpoint,
                 region,
@@ -98,27 +106,66 @@ impl RemoteConfig {
                 access_key_id,
                 secret_access_key,
                 root,
-            } => {
-                if bucket.trim().is_empty() {
-                    return Err(SyncError::Config("S3 bucket cannot be empty".into()));
-                }
-                let mut builder = services::S3::default()
-                    .bucket(bucket)
-                    .region(if region.trim().is_empty() {
-                        "auto"
-                    } else {
-                        region
-                    })
+            } => build_s3_operator(
+                endpoint,
+                region,
+                bucket,
+                access_key_id,
+                secret_access_key,
+                root,
+            ),
+            Self::GDrive { access_token, root } => {
+                require_non_empty(access_token, "Google Drive access token")?;
+                let builder = services::Gdrive::default()
+                    .access_token(access_token)
                     .root(normalize_remote_root(root));
-                if !endpoint.trim().is_empty() {
-                    builder = builder.endpoint(endpoint);
-                }
-                if !access_key_id.is_empty() {
-                    builder = builder.access_key_id(access_key_id);
-                }
-                if !secret_access_key.is_empty() {
-                    builder = builder.secret_access_key(secret_access_key);
-                }
+                Ok(Operator::new(builder)?.finish())
+            }
+            Self::OneDrive { access_token, root } => {
+                require_non_empty(access_token, "OneDrive access token")?;
+                let builder = services::Onedrive::default()
+                    .access_token(access_token)
+                    .root(normalize_remote_root(root));
+                Ok(Operator::new(builder)?.finish())
+            }
+            Self::Dropbox { access_token, root } => {
+                require_non_empty(access_token, "Dropbox access token")?;
+                let builder = services::Dropbox::default()
+                    .access_token(access_token)
+                    .root(normalize_remote_root(root));
+                Ok(Operator::new(builder)?.finish())
+            }
+            Self::B2 {
+                application_key_id,
+                application_key,
+                bucket,
+                bucket_id,
+                root,
+            } => {
+                require_non_empty(bucket, "B2 bucket")?;
+                let builder = services::B2::default()
+                    .application_key_id(application_key_id)
+                    .application_key(application_key)
+                    .bucket(bucket)
+                    .bucket_id(bucket_id)
+                    .root(normalize_remote_root(root));
+                Ok(Operator::new(builder)?.finish())
+            }
+            Self::Oss {
+                endpoint,
+                bucket,
+                access_key_id,
+                access_key_secret,
+                root,
+            } => {
+                require_non_empty(bucket, "OSS bucket")?;
+                require_non_empty(endpoint, "OSS endpoint")?;
+                let builder = services::Oss::default()
+                    .endpoint(endpoint)
+                    .bucket(bucket)
+                    .access_key_id(access_key_id)
+                    .access_key_secret(access_key_secret)
+                    .root(normalize_remote_root(root));
                 Ok(Operator::new(builder)?.finish())
             }
         }
@@ -140,6 +187,16 @@ impl RemoteConfig {
                     format!("S3: {bucket} @ {endpoint}{root}")
                 }
             }
+            Self::GDrive { root, .. } => format!("Google Drive: {root}"),
+            Self::OneDrive { root, .. } => format!("OneDrive: {root}"),
+            Self::Dropbox { root, .. } => format!("Dropbox: {root}"),
+            Self::B2 { bucket, root, .. } => format!("Backblaze B2: {bucket}{root}"),
+            Self::Oss {
+                bucket,
+                endpoint,
+                root,
+                ..
+            } => format!("Aliyun OSS: {bucket} @ {endpoint}{root}"),
         }
     }
 }
@@ -181,4 +238,140 @@ pub fn load_sync_preferences(vault: &Vault) -> Result<SyncPreferences, SyncError
 fn normalize_remote_root(root: &str) -> &str {
     let trimmed = root.trim();
     if trimmed.is_empty() { "/" } else { trimmed }
+}
+
+fn require_non_empty(value: &str, field: &str) -> Result<(), SyncError> {
+    if value.trim().is_empty() {
+        return Err(SyncError::Config(format!("{field} cannot be empty")));
+    }
+    Ok(())
+}
+
+fn build_webdav_operator(
+    endpoint: &str,
+    username: &str,
+    password: &str,
+    root: &str,
+) -> Result<Operator, SyncError> {
+    require_non_empty(endpoint, "WebDAV endpoint")?;
+    let mut builder = services::Webdav::default()
+        .endpoint(endpoint)
+        .root(normalize_remote_root(root));
+    if !username.is_empty() {
+        builder = builder.username(username);
+    }
+    if !password.is_empty() {
+        builder = builder.password(password);
+    }
+    Ok(Operator::new(builder)?.finish())
+}
+
+fn build_s3_operator(
+    endpoint: &str,
+    region: &str,
+    bucket: &str,
+    access_key_id: &str,
+    secret_access_key: &str,
+    root: &str,
+) -> Result<Operator, SyncError> {
+    require_non_empty(bucket, "S3 bucket")?;
+    let mut builder = services::S3::default()
+        .bucket(bucket)
+        .region(if region.trim().is_empty() {
+            "auto"
+        } else {
+            region
+        })
+        .root(normalize_remote_root(root));
+    if !endpoint.trim().is_empty() {
+        builder = builder.endpoint(endpoint);
+    }
+    if !access_key_id.is_empty() {
+        builder = builder.access_key_id(access_key_id);
+    }
+    if !secret_access_key.is_empty() {
+        builder = builder.secret_access_key(secret_access_key);
+    }
+    Ok(Operator::new(builder)?.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extended_cloud_backends_validate_serialize_and_build_operators() {
+        let configs = vec![
+            RemoteConfig::GDrive {
+                access_token: "ya29.test-token".into(),
+                root: "/PrivateVault".into(),
+            },
+            RemoteConfig::OneDrive {
+                access_token: "od-test-token".into(),
+                root: "/Vault".into(),
+            },
+            RemoteConfig::Dropbox {
+                access_token: "sl.test-token".into(),
+                root: "/Apps/PrivateVault".into(),
+            },
+            RemoteConfig::B2 {
+                application_key_id: "0011223344".into(),
+                application_key: "K001secret".into(),
+                bucket: "pv-backup".into(),
+                bucket_id: "bkt123".into(),
+                root: "/vault".into(),
+            },
+            RemoteConfig::Oss {
+                endpoint: "https://oss-cn-hangzhou.aliyuncs.com".into(),
+                bucket: "pv-oss".into(),
+                access_key_id: "LTAI_test".into(),
+                access_key_secret: "secret_test".into(),
+                root: "/vault".into(),
+            },
+        ];
+
+        for cfg in configs {
+            let encoded = postcard::to_allocvec(&cfg).unwrap();
+            let decoded: RemoteConfig = postcard::from_bytes(&encoded).unwrap();
+            assert_eq!(cfg, decoded);
+            assert!(!cfg.display_summary().is_empty());
+            assert!(cfg.build_operator().is_ok());
+        }
+
+        assert!(
+            RemoteConfig::GDrive {
+                access_token: "  ".into(),
+                root: "/".into()
+            }
+            .build_operator()
+            .is_err()
+        );
+        assert!(
+            RemoteConfig::OneDrive {
+                access_token: "".into(),
+                root: "/".into()
+            }
+            .build_operator()
+            .is_err()
+        );
+        assert!(
+            RemoteConfig::Dropbox {
+                access_token: "".into(),
+                root: "/".into()
+            }
+            .build_operator()
+            .is_err()
+        );
+        assert!(
+            RemoteConfig::Oss {
+                endpoint: "".into(),
+                bucket: "b".into(),
+                access_key_id: "a".into(),
+                access_key_secret: "s".into(),
+                root: "/".into(),
+            }
+            .build_operator()
+            .is_err()
+        );
+    }
 }

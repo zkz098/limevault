@@ -4,6 +4,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod lifecycle_cmd;
 mod mount_cmd;
 mod organize_cmd;
+mod p2p_cmd;
 mod remote;
 mod security_cmd;
 
@@ -23,6 +24,7 @@ use crate::{
         AuditAction, BruteforceAction, Fido2Action, run_audit, run_bruteforce, run_fido2, run_mount,
     },
     organize_cmd::{AlbumAction, TagAction, run_album, run_tag},
+    p2p_cmd::{P2pAction, run_p2p},
     remote::RemoteArgs,
     security_cmd::{
         DuressAction, KeyfileAction, SharesAction, TrashAction, run_duress, run_keyfile, run_note,
@@ -211,6 +213,11 @@ enum Command {
         #[command(subcommand)]
         action: BruteforceAction,
     },
+    /// LAN mDNS discovery and QUIC end-to-end encrypted P2P sync
+    P2p {
+        #[command(subcommand)]
+        action: P2pAction,
+    },
 }
 
 fn main() -> ExitCode {
@@ -326,6 +333,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Fido2 { action } => run_fido2(action),
         Command::Audit { action } => run_audit(action),
         Command::Bruteforce { action } => run_bruteforce(action),
+        Command::P2p { action } => run_p2p(action),
     }
 }
 

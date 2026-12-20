@@ -226,10 +226,10 @@ export component LockScreen inherits Rectangle {
                 }
             }
 
-            // Windows Hello Quick Unlock button (shown when enrolled for selected vault)
+            // Cross-platform biometric Quick Unlock button (Windows Hello / Touch ID / Linux Keyring)
             if root.auth-mode == 0 && root.hello-ready : SecondaryButton {
                 icon: @image-url("assets/icons/shield.svg");
-                text: @tr("Unlock with Windows Hello");
+                text: @tr("Unlock with {}", SecurityState.biometric-provider);
                 active: true;
                 enabled: !root.auth-busy;
                 clicked => { root.submit-windows-hello(); }

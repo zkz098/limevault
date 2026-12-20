@@ -224,17 +224,19 @@ fn wire_windows_hello_toggle(ui: &MainWindow, state: Rc<AppState>) {
 
         let vid = vault.vault_id();
         let currently_enabled = ui.get_settings_hello_enabled();
+        let prov = tr(win_hello::provider_name());
 
         if currently_enabled {
             match win_hello::revoke(&vid) {
                 Ok(()) => {
                     ui.set_settings_hello_enabled(false);
-                    set_hello_msg(&ui, tr("Windows Hello quick unlock disabled."), false);
+                    let msg = tr_fmt("{} quick unlock disabled.", &[&prov]);
+                    set_hello_msg(&ui, &msg, false);
                     let recent = load_recent_vaults();
                     refresh_recent_vaults_ui(&ui, &recent);
                 }
                 Err(e) => {
-                    let msg = tr_fmt("Windows Hello error: {}", &[&e]);
+                    let msg = tr_fmt("{} error: {}", &[&prov, &e]);
                     set_hello_msg(&ui, &msg, true);
                 }
             }
@@ -242,8 +244,10 @@ fn wire_windows_hello_toggle(ui: &MainWindow, state: Rc<AppState>) {
         }
 
         let vmk = vault.keys().vmk().clone();
-        let prompt =
-            tr("Verify your identity to enable Windows Hello for Private Vault").to_string();
+        let prompt = tr_fmt(
+            "Verify your identity to enable {} for Private Vault",
+            &[&prov],
+        );
         ui.set_settings_hello_busy(true);
         ui.set_settings_hello_feedback("".into());
         let ui_weak_inner = ui.as_weak();
@@ -255,19 +259,21 @@ fn wire_windows_hello_toggle(ui: &MainWindow, state: Rc<AppState>) {
                     return;
                 };
                 ui.set_settings_hello_busy(false);
+                let prov = tr(win_hello::provider_name());
                 match res {
                     Ok(()) => {
                         ui.set_settings_hello_enabled(true);
-                        set_hello_msg(&ui, tr("Windows Hello quick unlock enabled."), false);
+                        let msg = tr_fmt("{} quick unlock enabled.", &[&prov]);
+                        set_hello_msg(&ui, &msg, false);
                         let recent = load_recent_vaults();
                         refresh_recent_vaults_ui(&ui, &recent);
                     }
                     Err(e) => {
                         ui.set_settings_hello_enabled(false);
                         let msg = if e == "canceled" {
-                            tr("Windows Hello verification was canceled.").to_string()
+                            tr_fmt("{} verification was canceled.", &[&prov])
                         } else {
-                            tr_fmt("Windows Hello error: {}", &[&e])
+                            tr_fmt("{} error: {}", &[&prov, &e])
                         };
                         set_hello_msg(&ui, &msg, true);
                     }

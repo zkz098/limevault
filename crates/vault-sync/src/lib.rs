@@ -11,6 +11,10 @@ pub mod crypto_log;
 pub mod engine;
 pub mod error;
 pub mod maintenance;
+pub mod p2p_auth;
+pub mod p2p_discovery;
+pub mod p2p_protocol;
+pub mod p2p_sync;
 pub mod progress;
 pub mod transfer;
 
@@ -21,6 +25,9 @@ pub use config::{
 pub use engine::{SyncEngine, SyncReport, clone_from_remote};
 pub use error::SyncError;
 pub use maintenance::{CompactionReport, RemoteGcReport};
+pub use p2p_auth::compute_blind_vault_tag;
+pub use p2p_discovery::{DiscoveredPeer, MDNS_SERVICE_TYPE, P2pAdvertiser, discover_lan_peers};
+pub use p2p_sync::{P2pServerHandle, sync_with_p2p_peer};
 pub use progress::{SyncPhase, SyncProgress};
 pub use transfer::evict_synced_local_cache;
 

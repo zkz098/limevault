@@ -18,6 +18,7 @@ mod lan_drop_server;
 mod lan_drop_ui;
 mod mount_ui;
 mod organize_ui;
+mod p2p_ui;
 mod recent;
 mod scrub_ui;
 mod security_advanced_ui;
@@ -25,6 +26,7 @@ mod security_ui;
 mod settings_ui;
 mod state;
 mod storage_ui;
+mod sync_backends;
 mod sync_hydrate;
 mod sync_ui;
 mod tray_ui;
@@ -62,6 +64,7 @@ use crate::{
     lan_drop_ui::{LanDropRuntime, stop_lan_drop_on_lock, wire_lan_drop_callbacks},
     mount_ui::{MountRuntime, stop_mount_on_lock, wire_mount_callbacks},
     organize_ui::wire_organize_callbacks,
+    p2p_ui::{P2pRuntime, stop_p2p_on_lock, wire_p2p_callbacks},
     recent::load_recent_vaults,
     scrub_ui::{ScrubRuntime, cancel_scrub_on_lock, wire_scrub_callbacks},
     security_ui::{SecurityRuntime, clear_clipboard_on_lock, wire_security_callbacks},
@@ -91,6 +94,8 @@ fn main() -> Result<(), slint::PlatformError> {
     apply_translation(initial_lang);
     ui.set_language_index(initial_lang.to_index());
     ui.set_status_text(tr("Ready").into());
+    ui.global::<SecurityState>()
+        .set_biometric_provider(tr(win_hello::provider_name()).into());
 
     let recent_items = load_recent_vaults();
     if let Some(arg_path) = std::env::args().nth(1) {
@@ -144,6 +149,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let scrub_runtime = Rc::new(wire_scrub_callbacks(&ui, Arc::clone(&vault_slot)));
     let lan_drop_runtime = Rc::new(wire_lan_drop_callbacks(&ui, Arc::clone(&vault_slot)));
     let mount_runtime = wire_mount_callbacks(&ui, Arc::clone(&vault_slot));
+    let p2p_runtime = wire_p2p_callbacks(&ui, Arc::clone(&vault_slot));
     wire_dedupe_callbacks(&ui, Arc::clone(&vault_slot));
     wire_storage_callbacks(&ui, vault_slot);
     wire_settings_callbacks(&ui, Rc::clone(&state));
@@ -156,6 +162,7 @@ fn main() -> Result<(), slint::PlatformError> {
         scrub: scrub_runtime,
         lan_drop: lan_drop_runtime,
         mount: mount_runtime,
+        p2p: p2p_runtime,
     };
     wire_gallery_callbacks(&ui, Rc::clone(&state), runtimes);
     wire_lightbox_callbacks(&ui, state);
@@ -169,6 +176,7 @@ struct LockRuntimes {
     scrub: Rc<ScrubRuntime>,
     lan_drop: Rc<LanDropRuntime>,
     mount: Arc<MountRuntime>,
+    p2p: Arc<P2pRuntime>,
 }
 
 fn wire_language_callback(ui: &MainWindow, state: Rc<AppState>) {
@@ -180,6 +188,8 @@ fn wire_language_callback(ui: &MainWindow, state: Rc<AppState>) {
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_language_index(lang.to_index());
             ui.set_status_text(tr("Ready").into());
+            ui.global::<SecurityState>()
+                .set_biometric_provider(tr(win_hello::provider_name()).into());
             refresh_settings_runtime_info(&ui, &state);
             if ui.get_is_unlocked() {
                 save_current_settings(&ui, &state);
@@ -298,6 +308,7 @@ fn wire_lock_callback(
             cancel_scrub_on_lock(&runtimes.scrub, &ui);
             stop_lan_drop_on_lock(&runtimes.lan_drop, &ui);
             stop_mount_on_lock(&runtimes.mount, &ui);
+            stop_p2p_on_lock(&runtimes.p2p, &ui);
             close_dedupe_on_lock(&ui);
             close_and_cancel_import_on_lock(&ui, &import_cancel);
             let ex = ui.global::<VaultExtras>();
