@@ -1,4 +1,4 @@
-import { P2pPeerEntry } from "types.slint";
+import { P2pPeerEntry, RemoteProfileEntry } from "types.slint";
 
 /// Shared reactive state for Cross-Device Sync, On-Demand Sparse mode, and Storage Lifecycle.
 export global SyncState {
@@ -13,6 +13,19 @@ export global SyncState {
     in-out property <bool> maintenance-error: false;
     in-out property <string> cloud-access-token: "";
     in-out property <string> b2-bucket-id: "";
+    in-out property <string> oauth-client-id: "";
+    in-out property <string> oauth-client-secret: "";
+    in-out property <bool> oauth-busy: false;
+    in-out property <string> oauth-status: "";
+    in-out property <bool> oauth-error: false;
+    in-out property <bool> oauth-has-refresh: false;
+    in-out property <[RemoteProfileEntry]> remote-profiles: [];
+    in-out property <string> profile-name: "";
+    in-out property <bool> profile-role-backup: false;
+    in-out property <int> max-upload-kbps: 0;
+    in-out property <int> max-download-kbps: 0;
+    in-out property <bool> wifi-only: false;
+    in-out property <bool> charging-only: false;
     in-out property <bool> p2p-running: false;
     in-out property <string> p2p-addr: "";
     in-out property <bool> p2p-discovering: false;
@@ -23,6 +36,13 @@ export global SyncState {
 
     callback cancel-sync();
     callback save-sync-prefs();
+    callback save-transfer-policy();
+    callback start-oauth-login();
+    callback save-remote-profile();
+    callback select-remote-profile(string);
+    callback delete-remote-profile(string);
+    callback set-primary-profile(string);
+    callback sync-all-remotes();
     callback compact-remote-logs();
     callback gc-remote-orphans();
     callback toggle-p2p-server();

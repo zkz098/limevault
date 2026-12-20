@@ -12,11 +12,14 @@ pub mod engine;
 mod engine_ops;
 pub mod error;
 pub mod maintenance;
+pub mod oauth;
 pub mod p2p_auth;
 pub mod p2p_discovery;
 pub mod p2p_protocol;
 pub mod p2p_sync;
+pub mod policy;
 pub mod progress;
+pub mod remotes;
 pub mod transfer;
 
 pub use config::{
@@ -26,10 +29,23 @@ pub use config::{
 pub use engine::{SyncEngine, SyncReport, clone_from_remote};
 pub use error::SyncError;
 pub use maintenance::{CompactionReport, DEFAULT_GC_MIN_AGE, RemoteGcReport};
+pub use oauth::{
+    DEFAULT_REFRESH_LEEWAY_SECS, OAuthPkcePending, OAuthProvider, OAuthTokenBundle, PkceChallenge,
+    build_authorize_url, complete_pkce_loopback_flow, exchange_authorization_code,
+    refresh_access_token, start_pkce_loopback_flow,
+};
 pub use p2p_auth::compute_blind_vault_tag;
 pub use p2p_discovery::{DiscoveredPeer, MDNS_SERVICE_TYPE, P2pAdvertiser, discover_lan_peers};
 pub use p2p_sync::{P2pServerHandle, sync_with_p2p_peer};
+pub use policy::{
+    BandwidthLimiter, SyncRuntimeEnv, TransferPolicy, load_transfer_policy, save_transfer_policy,
+};
 pub use progress::{SyncPhase, SyncProgress};
+pub use remotes::{
+    MultiSyncReport, RemoteProfile, RemoteRole, RemoteSyncOutcome, ensure_fresh_profile_token,
+    load_remote_profiles, remove_remote_profile, save_remote_profiles, set_primary_remote,
+    sync_all_remotes, sync_profile, upsert_remote_profile,
+};
 pub use transfer::evict_synced_local_cache;
 
 #[cfg(test)]

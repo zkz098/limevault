@@ -1,0 +1,152 @@
+import { Theme } from "theme.slint";
+import {
+    CustomTextInput,
+    FilterPill,
+    PrimaryButton,
+    SecondaryButton,
+} from "controls.slint";
+import { SyncState } from "sync_state.slint";
+
+/// Multi-Remote (3-2-1 Backup) profile management and Transfer Policy controls.
+export component SyncMultiSection inherits VerticalLayout {
+    spacing: 12px;
+
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: @tr("Multi-Remote 3-2-1 Backup Profiles");
+            color: Theme.text_label;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            CustomTextInput {
+                horizontal-stretch: 2;
+                text <=> SyncState.profile-name;
+                placeholder: @tr("Profile name (e.g. Home NAS / B2 Cold Backup)");
+                enabled: !SyncState.syncing;
+            }
+            FilterPill {
+                label: @tr("Primary");
+                active: !SyncState.profile-role-backup;
+                clicked => { SyncState.profile-role-backup = false; }
+            }
+            FilterPill {
+                label: @tr("Backup");
+                active: SyncState.profile-role-backup;
+                clicked => { SyncState.profile-role-backup = true; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            SecondaryButton {
+                text: @tr("Save as Profile");
+                enabled: !SyncState.syncing;
+                clicked => { SyncState.save-remote-profile(); }
+            }
+            PrimaryButton {
+                text: SyncState.syncing ? @tr("Syncing...") : @tr("Sync All Remotes (3-2-1)");
+                enabled: !SyncState.syncing && SyncState.remote-profiles.length > 0;
+                clicked => { SyncState.sync-all-remotes(); }
+            }
+        }
+
+        for prof in SyncState.remote-profiles : Rectangle {
+            background: Theme.bg_elevated;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: prof.is-primary ? Theme.accent_primary : Theme.border_subtle;
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: prof.name + " · " + prof.role-label + (prof.oauth-refresh ? " · OAuth2" : "");
+                        color: Theme.text_primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: prof.summary;
+                        color: Theme.text_muted;
+                        font-size: 11px;
+                    }
+                    if prof.status-note != "" : Text {
+                        text: prof.status-note;
+                        color: Theme.text_muted;
+                        font-size: 10px;
+                    }
+                }
+                SecondaryButton {
+                    text: @tr("Load");
+                    enabled: !SyncState.syncing;
+                    clicked => { SyncState.select-remote-profile(prof.id); }
+                }
+                if !prof.is-primary : SecondaryButton {
+                    text: @tr("Primary");
+                    enabled: !SyncState.syncing;
+                    clicked => { SyncState.set-primary-profile(prof.id); }
+                }
+                SecondaryButton {
+                    icon: @image-url("assets/icons/trash.svg");
+                    enabled: !SyncState.syncing;
+                    clicked => { SyncState.delete-remote-profile(prof.id); }
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: @tr("Transfer Policy & Bandwidth Limits");
+            color: Theme.text_label;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: @tr("Upload:");
+                color: Theme.text_muted;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+            FilterPill { label: @tr("Unlimited"); active: SyncState.max-upload-kbps == 0; clicked => { SyncState.max-upload-kbps = 0; SyncState.save-transfer-policy(); } }
+            FilterPill { label: "512 KB/s"; active: SyncState.max-upload-kbps == 512; clicked => { SyncState.max-upload-kbps = 512; SyncState.save-transfer-policy(); } }
+            FilterPill { label: "2 MB/s"; active: SyncState.max-upload-kbps == 2048; clicked => { SyncState.max-upload-kbps = 2048; SyncState.save-transfer-policy(); } }
+            FilterPill { label: "10 MB/s"; active: SyncState.max-upload-kbps == 10240; clicked => { SyncState.max-upload-kbps = 10240; SyncState.save-transfer-policy(); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: @tr("Download:");
+                color: Theme.text_muted;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+            FilterPill { label: @tr("Unlimited"); active: SyncState.max-download-kbps == 0; clicked => { SyncState.max-download-kbps = 0; SyncState.save-transfer-policy(); } }
+            FilterPill { label: "1 MB/s"; active: SyncState.max-download-kbps == 1024; clicked => { SyncState.max-download-kbps = 1024; SyncState.save-transfer-policy(); } }
+            FilterPill { label: "4 MB/s"; active: SyncState.max-download-kbps == 4096; clicked => { SyncState.max-download-kbps = 4096; SyncState.save-transfer-policy(); } }
+            FilterPill { label: "20 MB/s"; active: SyncState.max-download-kbps == 20480; clicked => { SyncState.max-download-kbps = 20480; SyncState.save-transfer-policy(); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            FilterPill {
+                label: @tr("Wi-Fi Only (Skip Metered)");
+                active: SyncState.wifi-only;
+                clicked => { SyncState.wifi-only = !SyncState.wifi-only; SyncState.save-transfer-policy(); }
+            }
+            FilterPill {
+                label: @tr("Charging Only");
+                active: SyncState.charging-only;
+                clicked => { SyncState.charging-only = !SyncState.charging-only; SyncState.save-transfer-policy(); }
+            }
+        }
+    }
+}

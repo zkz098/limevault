@@ -7,6 +7,7 @@ import {
     SecondaryButton,
 } from "controls.slint";
 import { SyncState } from "sync_state.slint";
+import { SyncMultiSection } from "sync_multi_section.slint";
 
 export component SyncModal inherits Rectangle {
     in property <bool> open: false;
@@ -155,7 +156,43 @@ export component SyncModal inherits Rectangle {
 
                     if root.backend-mode >= 3 && root.backend-mode <= 5 : VerticalLayout {
                         spacing: 8px;
-                        CustomTextInput { password: true; text <=> SyncState.cloud-access-token; placeholder: @tr("OAuth2 Access Token"); enabled: !SyncState.syncing; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CustomTextInput {
+                                horizontal-stretch: 2;
+                                text <=> SyncState.oauth-client-id;
+                                placeholder: @tr("OAuth2 Client ID (for browser PKCE login)");
+                                enabled: !SyncState.syncing && !SyncState.oauth-busy;
+                            }
+                            CustomTextInput {
+                                horizontal-stretch: 1;
+                                password: true;
+                                text <=> SyncState.oauth-client-secret;
+                                placeholder: @tr("Client Secret (optional)");
+                                enabled: !SyncState.syncing && !SyncState.oauth-busy;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SecondaryButton {
+                                text: SyncState.oauth-busy ? @tr("Waiting for browser...") : @tr("Authorize in Browser (PKCE)");
+                                enabled: !SyncState.syncing && !SyncState.oauth-busy;
+                                clicked => { SyncState.start-oauth-login(); }
+                            }
+                            if SyncState.oauth-has-refresh : Text {
+                                text: @tr("Auto-refresh enabled");
+                                color: Theme.accent_primary;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if SyncState.oauth-status != "" : Text {
+                            text: SyncState.oauth-status;
+                            color: SyncState.oauth-error ? Theme.status_danger_text : Theme.accent_primary;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        CustomTextInput { password: true; text <=> SyncState.cloud-access-token; placeholder: @tr("OAuth2 Access Token (auto-filled after browser login)"); enabled: !SyncState.syncing; }
                         CustomTextInput { text <=> root.remote-root; placeholder: @tr("Remote prefix (e.g. /vault)"); enabled: !SyncState.syncing; }
                     }
 
@@ -171,6 +208,10 @@ export component SyncModal inherits Rectangle {
                         CustomTextInput { password: true; text <=> root.s3-secret-key; placeholder: root.backend-mode == 6 ? @tr("Application Key") : @tr("Access Key Secret"); enabled: !SyncState.syncing; }
                         CustomTextInput { text <=> root.remote-root; placeholder: @tr("Remote prefix (e.g. /vault)"); enabled: !SyncState.syncing; }
                     }
+
+                    Rectangle { height: 1px; background: Theme.border_subtle; }
+
+                    SyncMultiSection {}
 
                     Rectangle { height: 1px; background: Theme.border_subtle; }
 

@@ -5,6 +5,7 @@
 
 pub mod error;
 pub mod import;
+pub mod remote_ops;
 pub mod security_ops;
 pub mod session;
 pub mod stream_io;
@@ -27,8 +28,9 @@ pub use crate::stream_io::FileStreamReader;
 pub use crate::sync_ops::clone_remote_vault;
 pub use crate::types::{
     AlbumItem, AuditLogItem, BruteForcePolicyDto, FileItem, GalleryFilter, KeySlotInfo,
-    LockoutStatusDto, MediaImportMeta, RemoteSyncConfig, SyncPrefsDto, SyncResult, TagSummaryItem,
-    VaultSummary,
+    LockoutStatusDto, MediaImportMeta, MultiSyncResultDto, OAuthStartDto, P2pPeerInfo,
+    RemoteProfileDto, RemoteSyncConfig, RemoteSyncOutcomeDto, SyncPrefsDto, SyncResult,
+    SyncRuntimeEnvDto, TagSummaryItem, TransferPolicyDto, VaultSummary,
 };
 
 /// Result returned when initializing a brand-new vault.

@@ -6,6 +6,7 @@ mod mount_cmd;
 mod organize_cmd;
 mod p2p_cmd;
 mod remote;
+mod remote_multi_cmd;
 mod security_cmd;
 
 use std::io::{BufWriter, Write};

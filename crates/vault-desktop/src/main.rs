@@ -28,6 +28,7 @@ mod state;
 mod storage_ui;
 mod sync_backends;
 mod sync_hydrate;
+mod sync_multi_ui;
 mod sync_ui;
 mod tray_ui;
 mod video_subs;

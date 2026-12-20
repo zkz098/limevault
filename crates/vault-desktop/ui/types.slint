@@ -69,3 +69,14 @@ export struct P2pPeerEntry {
     addr: string,
     instance-name: string,
 }
+
+export struct RemoteProfileEntry {
+    id: string,
+    name: string,
+    role-label: string,
+    summary: string,
+    is-primary: bool,
+    enabled: bool,
+    oauth-refresh: bool,
+    status-note: string,
+}

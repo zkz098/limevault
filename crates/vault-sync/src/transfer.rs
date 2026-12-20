@@ -15,10 +15,39 @@ use crate::{
     crdt::VaultCrdt,
     error::SyncError,
     maintenance::remote_chunk_path,
+    policy::{BandwidthLimiter, TransferPolicy},
     progress::{SyncPhase, SyncProgress, check_cancelled},
 };
 
 pub(crate) const CHUNK_TRANSFER_CONCURRENCY: usize = 12;
+
+/// Runtime rate-limiting and concurrency controls for chunk transfers.
+#[derive(Clone)]
+pub(crate) struct TransferControl {
+    pub(crate) upload_limiter: Option<Arc<BandwidthLimiter>>,
+    pub(crate) download_limiter: Option<Arc<BandwidthLimiter>>,
+    pub(crate) concurrency: usize,
+}
+
+impl Default for TransferControl {
+    fn default() -> Self {
+        Self {
+            upload_limiter: None,
+            download_limiter: None,
+            concurrency: CHUNK_TRANSFER_CONCURRENCY,
+        }
+    }
+}
+
+impl TransferControl {
+    pub(crate) fn from_policy(policy: &TransferPolicy) -> Self {
+        Self {
+            upload_limiter: policy.upload_limiter(),
+            download_limiter: policy.download_limiter(),
+            concurrency: policy.effective_concurrency(),
+        }
+    }
+}
 
 pub(crate) fn desired_chunks_for_mode(rec: &FileRecord, mode: SyncMode) -> Vec<[u8; 32]> {
     match mode {
@@ -32,11 +61,13 @@ pub(crate) fn desired_chunks_for_mode(rec: &FileRecord, mode: SyncMode) -> Vec<[
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn upload_missing_chunks<F>(
     vault: &Arc<Vault>,
     op: &Operator,
     chunk_ids: Vec<[u8; 32]>,
     skip_exists_check: bool,
+    control: &TransferControl,
     cancel: &Option<Arc<AtomicBool>>,
     on_progress: &Arc<F>,
     bytes_counter: &Arc<AtomicU64>,
@@ -74,6 +105,7 @@ where
             let on_progress = Arc::clone(on_progress);
             let done_counter = Arc::clone(&done_counter);
             let bytes_counter = Arc::clone(bytes_counter);
+            let limiter = control.upload_limiter.clone();
             async move {
                 check_cancelled(&cancel)?;
                 let path = remote_chunk_path(&cid);
@@ -86,6 +118,9 @@ where
                             SyncError::Config(format!("chunk read task panicked: {e}"))
                         })??;
                     let len = data.len() as u64;
+                    if let Some(ref lim) = limiter {
+                        lim.acquire(len, &cancel).await?;
+                    }
                     op.write(&path, data).await?;
                     bytes_counter.fetch_add(len, Ordering::Relaxed);
                     1u64
@@ -100,17 +135,19 @@ where
                 Ok::<u64, SyncError>(res)
             }
         })
-        .buffer_unordered(CHUNK_TRANSFER_CONCURRENCY)
+        .buffer_unordered(control.concurrency)
         .try_collect()
         .await?;
 
     Ok(uploaded.into_iter().sum())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn download_missing_chunks<F>(
     vault: &Arc<Vault>,
     op: &Operator,
     chunk_ids: Vec<[u8; 32]>,
+    control: &TransferControl,
     cancel: &Option<Arc<AtomicBool>>,
     on_progress: &Arc<F>,
     bytes_counter: &Arc<AtomicU64>,
@@ -134,11 +171,15 @@ where
             let on_progress = Arc::clone(on_progress);
             let done_counter = Arc::clone(&done_counter);
             let bytes_counter = Arc::clone(bytes_counter);
+            let limiter = control.download_limiter.clone();
             async move {
                 check_cancelled(&cancel)?;
                 let path = remote_chunk_path(&cid);
                 let data = op.read(&path).await?.to_vec();
                 let data_len = data.len() as u64;
+                if let Some(ref lim) = limiter {
+                    lim.acquire(data_len, &cancel).await?;
+                }
                 let stored_cid = tokio::task::spawn_blocking(move || {
                     let actual_id = v.keys().compute_chunk_id(&data);
                     if actual_id != cid {
@@ -164,7 +205,7 @@ where
                 Ok::<Option<[u8; 32]>, SyncError>(stored_cid)
             }
         })
-        .buffer_unordered(CHUNK_TRANSFER_CONCURRENCY)
+        .buffer_unordered(control.concurrency)
         .try_collect()
         .await?;
 

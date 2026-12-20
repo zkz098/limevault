@@ -29,6 +29,12 @@ pub enum SyncError {
     #[error("remote integrity error: {0}")]
     Integrity(String),
 
+    #[error("OAuth2 error: {0}")]
+    OAuth(String),
+
+    #[error("sync deferred by transfer policy: {0}")]
+    PolicyDeferred(String),
+
     #[error("sync cancelled")]
     Cancelled,
 }

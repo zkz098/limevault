@@ -7,18 +7,54 @@ use std::sync::{
 
 use foldhash::{HashMap, HashMapExt, HashSet};
 use futures::stream::{self, StreamExt, TryStreamExt};
-use opendal::Operator;
+use opendal::{EntryMode, Operator};
+use vault_crypto::VaultHeader;
 use vault_store::{SyncedProjection, Vault};
 
 use crate::{
     config::SyncMode,
     crdt::{ConvergedVaultState, LocalVaultState, VaultCrdt},
-    crypto_log::decrypt_log_blob,
+    crypto_log::{decrypt_log_blob, encrypt_log_blob},
     error::SyncError,
-    maintenance::save_local_snapshot_epoch,
+    maintenance::{
+        REMOTE_LOGS_PREFIX, parse_remote_log_path, remote_log_path, save_local_snapshot_epoch,
+    },
     progress::{SyncPhase, SyncProgress, check_cancelled},
-    transfer::{CHUNK_TRANSFER_CONCURRENCY, desired_chunks_for_mode, download_missing_chunks},
+    transfer::{
+        CHUNK_TRANSFER_CONCURRENCY, TransferControl, desired_chunks_for_mode,
+        download_missing_chunks,
+    },
 };
+
+pub(crate) const REMOTE_HEADER_PATH: &str = "vault.header";
+
+const MIRROR_HASH_PREFIX: &str = "remote_mirror_hash_v1:";
+
+pub(crate) fn load_remote_mirror_hash(
+    vault: &Vault,
+    profile_id: &str,
+) -> Result<Option<[u8; 32]>, SyncError> {
+    let key = format!("{MIRROR_HASH_PREFIX}{profile_id}");
+    let Some(bytes) = vault.load_sync_meta_blob(&key)? else {
+        return Ok(None);
+    };
+    if bytes.len() != 32 {
+        return Ok(None);
+    }
+    let mut hash = [0u8; 32];
+    hash.copy_from_slice(&bytes);
+    Ok(Some(hash))
+}
+
+pub(crate) fn save_remote_mirror_hash(
+    vault: &Vault,
+    profile_id: &str,
+    hash: &[u8; 32],
+) -> Result<(), SyncError> {
+    let key = format!("{MIRROR_HASH_PREFIX}{profile_id}");
+    vault.save_sync_meta_blob(&key, hash)?;
+    Ok(())
+}
 
 /// Summary of actions performed during a sync cycle.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -150,6 +186,7 @@ pub(crate) async fn project_converged_state_op<F>(
     op: &Operator,
     converged: &ConvergedVaultState,
     mode: SyncMode,
+    control: &TransferControl,
     crdt_snapshot: Option<&[u8]>,
     peer_cursors: &BTreeMap<[u8; 16], u64>,
     snapshot_epoch: Option<u64>,
@@ -183,6 +220,7 @@ where
             vault,
             op,
             missing_chunks,
+            control,
             cancel,
             on_progress,
             bytes_counter,
@@ -226,4 +264,102 @@ where
     report.upserted_files += counts.upserted_files;
     report.deleted_files += counts.deleted_files;
     Ok(())
+}
+
+pub(crate) async fn ensure_remote_header_op(
+    vault: &Arc<Vault>,
+    op: &Operator,
+) -> Result<bool, SyncError> {
+    if op.exists(REMOTE_HEADER_PATH).await? {
+        let remote_bytes = op.read(REMOTE_HEADER_PATH).await?.to_vec();
+        let expected_id = vault.vault_id();
+        tokio::task::spawn_blocking(move || {
+            let remote_header = VaultHeader::from_bytes(&remote_bytes)?;
+            if remote_header.vault_id != expected_id {
+                return Err(SyncError::VaultMismatch);
+            }
+            Ok(false)
+        })
+        .await
+        .map_err(|e| SyncError::Config(format!("header verify task panicked: {e}")))?
+    } else {
+        let v = Arc::clone(vault);
+        let local_bytes = tokio::task::spawn_blocking(move || v.header_bytes())
+            .await
+            .map_err(|e| SyncError::Config(format!("header read task panicked: {e}")))??;
+        op.write(REMOTE_HEADER_PATH, local_bytes).await?;
+        Ok(true)
+    }
+}
+
+pub(crate) async fn push_encrypted_delta_op(
+    vault: &Arc<Vault>,
+    op: &Operator,
+    device_id: &[u8; 16],
+    delta: &[u8],
+) -> Result<(), SyncError> {
+    let v = Arc::clone(vault);
+    let dev = *device_id;
+    let delta_owned = delta.to_vec();
+    let (path, encrypted) = tokio::task::spawn_blocking(move || {
+        let next_seq = v.local_sync_seq()? + 1;
+        // Reserve next_seq before network write so crash/retry never overwrites an existing log.
+        v.set_local_sync_seq(next_seq)?;
+        let encrypted = encrypt_log_blob(
+            v.keys().meta_log_key(),
+            &v.vault_id(),
+            &dev,
+            next_seq,
+            &delta_owned,
+        )?;
+        let path = remote_log_path(&dev, next_seq);
+        Ok::<_, SyncError>((path, encrypted))
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("encrypt delta task panicked: {e}")))??;
+
+    op.write(&path, encrypted).await?;
+    Ok(())
+}
+
+pub(crate) async fn list_unseen_peer_logs_op(
+    vault: &Arc<Vault>,
+    op: &Operator,
+    my_device_id: &[u8; 16],
+    snapshot_cursors: &BTreeMap<[u8; 16], u64>,
+) -> Result<Vec<RemoteLogEntry>, SyncError> {
+    if !op.exists(REMOTE_LOGS_PREFIX).await? {
+        return Ok(Vec::new());
+    }
+
+    let entries = op.list_with(REMOTE_LOGS_PREFIX).recursive(true).await?;
+    let v = Arc::clone(vault);
+    let cursors = tokio::task::spawn_blocking(move || v.load_all_peer_sync_cursors())
+        .await
+        .map_err(|e| SyncError::Config(format!("load cursors task panicked: {e}")))??;
+
+    let mut pending = Vec::new();
+    for entry in entries {
+        if entry.metadata().mode() != EntryMode::FILE {
+            continue;
+        }
+        let Some((peer_id, seq)) = parse_remote_log_path(entry.path()) else {
+            continue;
+        };
+        if &peer_id == my_device_id {
+            continue;
+        }
+        let local_cur = cursors.get(&peer_id).copied().unwrap_or(0);
+        let snap_cur = snapshot_cursors.get(&peer_id).copied().unwrap_or(0);
+        if seq > local_cur.max(snap_cur) {
+            pending.push(RemoteLogEntry {
+                device_id: peer_id,
+                seq,
+                path: entry.path().to_string(),
+            });
+        }
+    }
+
+    pending.sort_by_key(|e| (e.device_id, e.seq));
+    Ok(pending)
 }

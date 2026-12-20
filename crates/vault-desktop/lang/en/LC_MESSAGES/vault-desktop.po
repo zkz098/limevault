@@ -1761,8 +1761,8 @@ msgstr "Stores the vault key in the local OS keyring / Credential Manager (this 
 msgid "Biometric / OS credential quick unlock is not available or not configured on this device."
 msgstr "Biometric / OS credential quick unlock is not available or not configured on this device."
 
-msgid "OAuth2 Access Token"
-msgstr "OAuth2 Access Token"
+msgid "OAuth2 Access Token (auto-filled after browser login)"
+msgstr "OAuth2 Access Token (auto-filled after browser login)"
 
 msgid "OSS Endpoint (e.g. https://oss-cn-hangzhou.aliyuncs.com)"
 msgstr "OSS Endpoint (e.g. https://oss-cn-hangzhou.aliyuncs.com)"
@@ -1836,3 +1836,80 @@ msgstr "No same-vault peers found on LAN."
 
 msgid "Found {} same-vault LAN peer(s)."
 msgstr "Found {} same-vault LAN peer(s)."
+msgid "Primary"
+msgstr "Primary"
+
+msgid "Backup"
+msgstr "Backup"
+
+msgid "Last error: {}"
+msgstr "Last error: {}"
+
+msgid "Synced"
+msgstr "Synced"
+
+msgid "Enter an OAuth2 Client ID first."
+msgstr "Enter an OAuth2 Client ID first."
+
+msgid "Opening browser for OAuth2 PKCE authorization..."
+msgstr "Opening browser for OAuth2 PKCE authorization..."
+
+msgid "OAuth2 authorized with automatic token refresh."
+msgstr "OAuth2 authorized with automatic token refresh."
+
+msgid "OAuth2 authorized (no refresh token returned)."
+msgstr "OAuth2 authorized (no refresh token returned)."
+
+msgid "Running 3-2-1 multi-remote sync..."
+msgstr "Running 3-2-1 multi-remote sync..."
+
+msgid "3-2-1 Sync: {}/{} ok (+{}↑ / +{}↓ chunks)"
+msgstr "3-2-1 Sync: {}/{} ok (+{}↑ / +{}↓ chunks)"
+
+msgid "OAuth2 Client ID (for browser PKCE login)"
+msgstr "OAuth2 Client ID (for browser PKCE login)"
+
+msgid "Client Secret (optional)"
+msgstr "Client Secret (optional)"
+
+msgid "Waiting for browser..."
+msgstr "Waiting for browser..."
+
+msgid "Authorize in Browser (PKCE)"
+msgstr "Authorize in Browser (PKCE)"
+
+msgid "Auto-refresh enabled"
+msgstr "Auto-refresh enabled"
+
+msgid "Multi-Remote 3-2-1 Backup Profiles"
+msgstr "Multi-Remote 3-2-1 Backup Profiles"
+
+msgid "Profile name (e.g. Home NAS / B2 Cold Backup)"
+msgstr "Profile name (e.g. Home NAS / B2 Cold Backup)"
+
+msgid "Save as Profile"
+msgstr "Save as Profile"
+
+msgid "Sync All Remotes (3-2-1)"
+msgstr "Sync All Remotes (3-2-1)"
+
+msgid "Load"
+msgstr "Load"
+
+msgid "Transfer Policy & Bandwidth Limits"
+msgstr "Transfer Policy & Bandwidth Limits"
+
+msgid "Upload:"
+msgstr "Upload:"
+
+msgid "Unlimited"
+msgstr "Unlimited"
+
+msgid "Download:"
+msgstr "Download:"
+
+msgid "Wi-Fi Only (Skip Metered)"
+msgstr "Wi-Fi Only (Skip Metered)"
+
+msgid "Charging Only"
+msgstr "Charging Only"

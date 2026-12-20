@@ -46,14 +46,18 @@ ringbuf = "0.4"
 thumbhash = "0.1"
 
 # Pure-Rust Cross-Device Sync
+base64 = "0.22"
 futures = "0.3"
 loro = "1.4"
 mdns-sd = "0.13"
 opendal = { version = "0.52", default-features = false, features = ["services-fs", "services-webdav", "services-s3", "services-gdrive", "services-onedrive", "services-dropbox", "services-b2", "services-oss"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rcgen = "0.13"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "signal"] }
+url = "2.5"
 
 # Desktop UI & Concurrency
 arboard = "3.7"

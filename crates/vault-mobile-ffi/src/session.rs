@@ -11,14 +11,19 @@ use vault_store::{FileAnnotation, FileRecord, Vault};
 
 use crate::error::MobileError;
 use crate::import::{ImportStreamWriter, import_bytes_into_vault};
+use crate::remote_ops::{
+    build_oauth_start, complete_oauth_and_save_profile, delete_profile, list_profiles, load_policy,
+    promote_profile, run_sync_all, save_policy, upsert_profile,
+};
 use crate::stream_io::FileStreamReader;
 use crate::sync_ops::{
     discover_lan_p2p, get_saved_remote, hydrate_file_from_remote, load_sync_prefs,
     push_file_to_lan_drop, run_sync, save_remote, save_sync_prefs, shared_runtime, sync_p2p,
 };
 use crate::types::{
-    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, P2pPeerInfo, RemoteSyncConfig,
-    SyncPrefsDto, SyncResult, TagSummaryItem, VaultSummary,
+    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, MultiSyncResultDto, OAuthStartDto,
+    P2pPeerInfo, RemoteProfileDto, RemoteSyncConfig, SyncPrefsDto, SyncResult, SyncRuntimeEnvDto,
+    TagSummaryItem, TransferPolicyDto, VaultSummary,
 };
 
 /// Active loopback Range HTTP stream handle for zero-disk-plaintext video/audio playback.
@@ -438,6 +443,83 @@ impl VaultSession {
     pub fn sync_with_p2p_peer(&self, peer_addr: String) -> Result<SyncResult, MobileError> {
         let vault = Arc::clone(&self.vault);
         shared_runtime()?.block_on(sync_p2p(vault, peer_addr))
+    }
+
+    pub fn get_transfer_policy(&self) -> Result<TransferPolicyDto, MobileError> {
+        load_policy(&self.vault)
+    }
+
+    pub fn set_transfer_policy(&self, policy: TransferPolicyDto) -> Result<(), MobileError> {
+        save_policy(&self.vault, policy)
+    }
+
+    pub fn list_remote_profiles(&self) -> Result<Vec<RemoteProfileDto>, MobileError> {
+        list_profiles(&self.vault)
+    }
+
+    pub fn upsert_remote_profile(
+        &self,
+        id: Option<String>,
+        name: String,
+        is_primary: bool,
+        enabled: bool,
+        config: RemoteSyncConfig,
+    ) -> Result<String, MobileError> {
+        upsert_profile(&self.vault, id, name, is_primary, enabled, config)
+    }
+
+    pub fn remove_remote_profile(&self, profile_id: String) -> Result<bool, MobileError> {
+        delete_profile(&self.vault, &profile_id)
+    }
+
+    pub fn set_primary_remote_profile(&self, profile_id: String) -> Result<bool, MobileError> {
+        promote_profile(&self.vault, &profile_id)
+    }
+
+    pub fn sync_all_remotes(
+        &self,
+        env: SyncRuntimeEnvDto,
+    ) -> Result<MultiSyncResultDto, MobileError> {
+        let vault = Arc::clone(&self.vault);
+        let cancel = Arc::clone(&self.sync_cancel);
+        shared_runtime()?.block_on(run_sync_all(vault, env, Some(cancel)))
+    }
+
+    pub fn start_oauth_pkce(
+        &self,
+        provider: String,
+        client_id: String,
+        redirect_uri: String,
+    ) -> Result<OAuthStartDto, MobileError> {
+        build_oauth_start(&provider, &client_id, &redirect_uri)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_oauth_pkce(
+        &self,
+        provider: String,
+        client_id: String,
+        client_secret: Option<String>,
+        redirect_uri: String,
+        code: String,
+        code_verifier: String,
+        profile_name: String,
+        is_primary: bool,
+        remote_root: String,
+    ) -> Result<String, MobileError> {
+        let vault = Arc::clone(&self.vault);
+        shared_runtime()?.block_on(complete_oauth_and_save_profile(
+            vault,
+            &provider,
+            &client_id,
+            client_secret,
+            &redirect_uri,
+            &code,
+            &code_verifier,
+            profile_name,
+            is_primary,
+            remote_root,
+        ))
     }
 }
 

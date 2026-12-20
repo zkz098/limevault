@@ -7,47 +7,66 @@ use std::sync::{
 use std::time::Duration;
 
 use foldhash::HashSet;
-use opendal::{EntryMode, Operator};
+use opendal::Operator;
 use uuid::Uuid;
-use vault_crypto::VaultHeader;
 use vault_store::{EvictReport, FileRecord, Vault};
 
 use crate::{
     config::{RemoteConfig, load_sync_preferences},
     crdt::VaultCrdt,
-    crypto_log::encrypt_log_blob,
     engine_ops::{
-        RemoteLogEntry, collect_local_state_from_vault, project_converged_state_op,
-        pull_and_merge_peer_logs_op, vault_sync_mutex,
+        REMOTE_HEADER_PATH, collect_local_state_from_vault, ensure_remote_header_op,
+        list_unseen_peer_logs_op, load_remote_mirror_hash, project_converged_state_op,
+        pull_and_merge_peer_logs_op, push_encrypted_delta_op, save_remote_mirror_hash,
+        vault_sync_mutex,
     },
     error::SyncError,
     maintenance::{
-        CompactionReport, DEFAULT_GC_MIN_AGE, REMOTE_LOGS_PREFIX, RemoteGcReport,
-        compact_remote_logs_impl, fetch_newer_remote_snapshot, gc_remote_orphan_chunks_impl,
-        parse_remote_log_path, remote_log_path, save_local_snapshot_epoch,
+        CompactionReport, DEFAULT_GC_MIN_AGE, RemoteGcReport, compact_remote_logs_impl,
+        fetch_newer_remote_snapshot, gc_remote_orphan_chunks_impl, save_local_snapshot_epoch,
     },
+    policy::{SyncRuntimeEnv, load_transfer_policy},
     progress::{SyncPhase, SyncProgress, check_cancelled},
-    transfer::{download_missing_chunks, evict_synced_local_cache, upload_missing_chunks},
+    transfer::{
+        TransferControl, download_missing_chunks, evict_synced_local_cache, upload_missing_chunks,
+    },
 };
 
 pub use crate::engine_ops::SyncReport;
-
-const REMOTE_HEADER_PATH: &str = "vault.header";
 
 /// Zero-knowledge cross-device sync engine over OpenDAL + Loro CRDT.
 pub struct SyncEngine {
     vault: Arc<Vault>,
     op: Operator,
+    profile_id: Option<String>,
+    runtime_env: SyncRuntimeEnv,
 }
 
 impl SyncEngine {
     pub fn new(vault: Arc<Vault>, op: Operator) -> Self {
-        Self { vault, op }
+        Self {
+            vault,
+            op,
+            profile_id: None,
+            runtime_env: SyncRuntimeEnv::default(),
+        }
     }
 
     pub fn from_config(vault: Arc<Vault>, cfg: &RemoteConfig) -> Result<Self, SyncError> {
         let op = cfg.build_operator()?;
         Ok(Self::new(vault, op))
+    }
+
+    /// Attach a remote profile ID so multi-remote (3-2-1) mirroring tracks per-remote state.
+    pub fn with_profile_id(mut self, profile_id: impl Into<String>) -> Self {
+        self.profile_id = Some(profile_id.into());
+        self
+    }
+
+    /// Attach host runtime network/power conditions for [`crate::TransferPolicy`] enforcement.
+    pub fn with_runtime_env(mut self, runtime_env: SyncRuntimeEnv) -> Self {
+        self.runtime_env = runtime_env;
+        self
     }
 
     /// Execute a full bidirectional zero-knowledge sync.
@@ -86,25 +105,17 @@ impl SyncEngine {
             bytes_transferred: 0,
         });
 
-        let remote_was_new = self.ensure_remote_header().await?;
-        let v_prep = Arc::clone(&self.vault);
-        let (prefs, device_id, has_snapshot, crdt) = tokio::task::spawn_blocking(move || {
-            let prefs = load_sync_preferences(&v_prep)?;
-            let device_id = v_prep.device_id()?;
-            let snapshot = v_prep.load_crdt_snapshot()?;
-            let has_snapshot = snapshot.is_some();
-            let crdt = VaultCrdt::open(&device_id, snapshot.as_deref())?;
-            Ok::<_, SyncError>((prefs, device_id, has_snapshot, crdt))
-        })
-        .await
-        .map_err(|e| SyncError::Config(format!("sync prep task panicked: {e}")))??;
-        let crdt = Arc::new(crdt);
+        let remote_was_new = ensure_remote_header_op(&self.vault, &self.op).await?;
+        let (prefs, control, device_id, has_snapshot, crdt, prev_mirror_hash) =
+            self.prepare_sync_context().await?;
         let mut report = SyncReport::default();
 
         self.push_local_phase(
             &crdt,
             &device_id,
             remote_was_new,
+            prev_mirror_hash,
+            &control,
             &cancel,
             &on_progress,
             &bytes_counter,
@@ -126,55 +137,19 @@ impl SyncEngine {
 
         check_cancelled(&cancel)?;
         let need_snapshot = report.pushed_logs > 0 || report.pulled_logs > 0 || !has_snapshot;
-
-        if report.pulled_logs > 0 {
-            let c_extract = Arc::clone(&crdt);
-            let (converged, new_snapshot) = tokio::task::spawn_blocking(move || {
-                let converged = c_extract.extract_state()?;
-                let new_snapshot = if need_snapshot {
-                    Some(c_extract.export_snapshot()?)
-                } else {
-                    None
-                };
-                Ok::<_, SyncError>((converged, new_snapshot))
-            })
-            .await
-            .map_err(|e| SyncError::Config(format!("CRDT extract task panicked: {e}")))??;
-
-            project_converged_state_op(
-                &self.vault,
-                &self.op,
-                &converged,
-                prefs.mode,
-                new_snapshot.as_deref(),
-                &applied_cursors,
-                snapshot_epoch,
-                &cancel,
-                &on_progress,
-                &bytes_counter,
-                &mut report,
-            )
-            .await?;
-        } else if need_snapshot || !applied_cursors.is_empty() || snapshot_epoch.is_some() {
-            let c_snap = Arc::clone(&crdt);
-            let v_save = Arc::clone(&self.vault);
-            tokio::task::spawn_blocking(move || {
-                let new_snapshot = if need_snapshot {
-                    Some(c_snap.export_snapshot()?)
-                } else {
-                    None
-                };
-                if new_snapshot.is_some() || !applied_cursors.is_empty() {
-                    v_save.save_sync_state_batch(new_snapshot.as_deref(), &applied_cursors)?;
-                }
-                if let Some(epoch) = snapshot_epoch {
-                    save_local_snapshot_epoch(&v_save, epoch)?;
-                }
-                Ok::<_, SyncError>(())
-            })
-            .await
-            .map_err(|e| SyncError::Config(format!("save sync state task panicked: {e}")))??;
-        }
+        self.finalize_sync_state(
+            &crdt,
+            prefs.mode,
+            &control,
+            need_snapshot,
+            &applied_cursors,
+            snapshot_epoch,
+            &cancel,
+            &on_progress,
+            &bytes_counter,
+            &mut report,
+        )
+        .await?;
 
         on_progress(SyncProgress {
             phase: SyncPhase::Done,
@@ -185,23 +160,148 @@ impl SyncEngine {
         Ok(report)
     }
 
+    async fn prepare_sync_context(
+        &self,
+    ) -> Result<
+        (
+            crate::config::SyncPreferences,
+            TransferControl,
+            [u8; 16],
+            bool,
+            Arc<VaultCrdt>,
+            Option<[u8; 32]>,
+        ),
+        SyncError,
+    > {
+        let v_prep = Arc::clone(&self.vault);
+        let profile_for_prep = self.profile_id.clone();
+        let runtime_env = self.runtime_env;
+        tokio::task::spawn_blocking(move || {
+            let policy = load_transfer_policy(&v_prep)?;
+            policy.check_allowed(&runtime_env)?;
+            let control = TransferControl::from_policy(&policy);
+            let prefs = load_sync_preferences(&v_prep)?;
+            let device_id = v_prep.device_id()?;
+            let snapshot = v_prep.load_crdt_snapshot()?;
+            let has_snapshot = snapshot.is_some();
+            let crdt = Arc::new(VaultCrdt::open(&device_id, snapshot.as_deref())?);
+            let prev_mirror_hash = match profile_for_prep.as_deref() {
+                Some(pid) => load_remote_mirror_hash(&v_prep, pid)?,
+                None => None,
+            };
+            Ok::<_, SyncError>((
+                prefs,
+                control,
+                device_id,
+                has_snapshot,
+                crdt,
+                prev_mirror_hash,
+            ))
+        })
+        .await
+        .map_err(|e| SyncError::Config(format!("sync prep task panicked: {e}")))?
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finalize_sync_state<F>(
+        &self,
+        crdt: &Arc<VaultCrdt>,
+        mode: crate::config::SyncMode,
+        control: &TransferControl,
+        need_snapshot: bool,
+        applied_cursors: &BTreeMap<[u8; 16], u64>,
+        snapshot_epoch: Option<u64>,
+        cancel: &Option<Arc<AtomicBool>>,
+        on_progress: &Arc<F>,
+        bytes_counter: &Arc<AtomicU64>,
+        report: &mut SyncReport,
+    ) -> Result<(), SyncError>
+    where
+        F: Fn(SyncProgress) + Send + Sync + 'static,
+    {
+        if report.pulled_logs > 0 {
+            let c_extract = Arc::clone(crdt);
+            let (converged, new_snapshot) = tokio::task::spawn_blocking(move || {
+                let converged = c_extract.extract_state()?;
+                let new_snapshot = need_snapshot
+                    .then(|| c_extract.export_snapshot())
+                    .transpose()?;
+                Ok::<_, SyncError>((converged, new_snapshot))
+            })
+            .await
+            .map_err(|e| SyncError::Config(format!("CRDT extract task panicked: {e}")))??;
+
+            project_converged_state_op(
+                &self.vault,
+                &self.op,
+                &converged,
+                mode,
+                control,
+                new_snapshot.as_deref(),
+                applied_cursors,
+                snapshot_epoch,
+                cancel,
+                on_progress,
+                bytes_counter,
+                report,
+            )
+            .await?;
+        } else if need_snapshot || !applied_cursors.is_empty() || snapshot_epoch.is_some() {
+            let c_snap = Arc::clone(crdt);
+            let v_save = Arc::clone(&self.vault);
+            let cursors = applied_cursors.clone();
+            tokio::task::spawn_blocking(move || {
+                let new_snapshot = need_snapshot
+                    .then(|| c_snap.export_snapshot())
+                    .transpose()?;
+                if new_snapshot.is_some() || !cursors.is_empty() {
+                    v_save.save_sync_state_batch(new_snapshot.as_deref(), &cursors)?;
+                }
+                if let Some(epoch) = snapshot_epoch {
+                    save_local_snapshot_epoch(&v_save, epoch)?;
+                }
+                Ok::<_, SyncError>(())
+            })
+            .await
+            .map_err(|e| SyncError::Config(format!("save sync state task panicked: {e}")))??;
+        }
+
+        if let Some(pid) = self.profile_id.clone() {
+            let v_hash = Arc::clone(&self.vault);
+            tokio::task::spawn_blocking(move || {
+                if let Some(snap) = v_hash.load_crdt_snapshot()? {
+                    let hash = *blake3::hash(&snap).as_bytes();
+                    save_remote_mirror_hash(&v_hash, &pid, &hash)?;
+                }
+                Ok::<_, SyncError>(())
+            })
+            .await
+            .map_err(|e| SyncError::Config(format!("save mirror hash task panicked: {e}")))??;
+        }
+        Ok(())
+    }
+
     /// Download and verify any missing local chunks for a single file on demand (Sparse mode).
     pub async fn hydrate_file(&self, file_id: Uuid) -> Result<u64, SyncError> {
         let v = Arc::clone(&self.vault);
-        let missing: Vec<[u8; 32]> = tokio::task::spawn_blocking(move || {
-            let Some(rec) = v.get_file(file_id)? else {
-                return Err(SyncError::Config(format!("file not found: {file_id}")));
-            };
-            Ok(rec
-                .all_chunk_ids()
-                .into_iter()
-                .filter(|cid| !v.chunk_store().has_chunk(cid))
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect())
-        })
-        .await
-        .map_err(|e| SyncError::Config(format!("hydrate lookup task panicked: {e}")))??;
+        let (missing, control): (Vec<[u8; 32]>, TransferControl) =
+            tokio::task::spawn_blocking(move || {
+                let policy = load_transfer_policy(&v)?;
+                let control = TransferControl::from_policy(&policy);
+                let Some(rec) = v.get_file(file_id)? else {
+                    return Err(SyncError::Config(format!("file not found: {file_id}")));
+                };
+                let ids = rec
+                    .all_chunk_ids()
+                    .into_iter()
+                    .filter(|cid| !v.chunk_store().has_chunk(cid))
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
+                Ok((ids, control))
+            })
+            .await
+            .map_err(|e| SyncError::Config(format!("hydrate lookup task panicked: {e}")))??;
         if missing.is_empty() {
             return Ok(0);
         }
@@ -209,6 +309,7 @@ impl SyncEngine {
             &self.vault,
             &self.op,
             missing,
+            &control,
             &None,
             &Arc::new(|_| {}),
             &Arc::new(AtomicU64::new(0)),
@@ -258,6 +359,8 @@ impl SyncEngine {
         crdt: &Arc<VaultCrdt>,
         device_id: &[u8; 16],
         remote_was_new: bool,
+        prev_mirror_hash: Option<[u8; 32]>,
+        control: &TransferControl,
         cancel: &Option<Arc<AtomicBool>>,
         on_progress: &Arc<F>,
         bytes_counter: &Arc<AtomicU64>,
@@ -266,14 +369,54 @@ impl SyncEngine {
     where
         F: Fn(SyncProgress) + Send + Sync + 'static,
     {
+        let prep = self
+            .prepare_local_push(crdt, remote_was_new, prev_mirror_hash)
+            .await?;
+
+        if let Some((candidate_chunks, delta_bytes, post_push_snap)) = prep {
+            if !candidate_chunks.is_empty() {
+                report.uploaded_chunks += upload_missing_chunks(
+                    &self.vault,
+                    &self.op,
+                    candidate_chunks,
+                    remote_was_new,
+                    control,
+                    cancel,
+                    on_progress,
+                    bytes_counter,
+                )
+                .await?;
+            }
+            check_cancelled(cancel)?;
+            push_encrypted_delta_op(&self.vault, &self.op, device_id, &delta_bytes).await?;
+            if let Some(snap) = post_push_snap {
+                let v_save = Arc::clone(&self.vault);
+                tokio::task::spawn_blocking(move || {
+                    v_save.save_sync_state_batch(Some(&snap), &BTreeMap::new())
+                })
+                .await
+                .map_err(|e| SyncError::Config(format!("save pushed snapshot panicked: {e}")))??;
+            }
+            report.pushed_logs += 1;
+        }
+        Ok(())
+    }
+
+    async fn prepare_local_push(
+        &self,
+        crdt: &Arc<VaultCrdt>,
+        remote_was_new: bool,
+        prev_mirror_hash: Option<[u8; 32]>,
+    ) -> Result<Option<(Vec<[u8; 32]>, Vec<u8>, Option<Vec<u8>>)>, SyncError> {
         let v_rec = Arc::clone(&self.vault);
         let c_rec = Arc::clone(crdt);
-        let prep = tokio::task::spawn_blocking(move || {
+        let has_profile = self.profile_id.is_some();
+        tokio::task::spawn_blocking(move || {
             let local_state = collect_local_state_from_vault(&v_rec)?;
             if let Some(local_delta) =
                 c_rec.reconcile_local_and_export_delta_with_chunks(&local_state)?
             {
-                let candidate_chunks: Vec<[u8; 32]> = if remote_was_new {
+                let chunks: Vec<[u8; 32]> = if remote_was_new || has_profile {
                     local_state
                         .files
                         .iter()
@@ -283,46 +426,29 @@ impl SyncEngine {
                     local_delta.changed_chunks
                 };
                 let snap = c_rec.export_snapshot()?;
-                Ok::<_, SyncError>(Some((candidate_chunks, local_delta.delta_bytes, snap)))
-            } else if remote_was_new && !local_state.files.is_empty() {
-                let all_chunks: Vec<[u8; 32]> = local_state
-                    .files
-                    .iter()
-                    .flat_map(FileRecord::all_chunk_ids)
-                    .collect();
-                let full_snap = c_rec.export_snapshot()?;
-                Ok::<_, SyncError>(Some((all_chunks, full_snap.clone(), full_snap)))
-            } else {
-                Ok::<_, SyncError>(None)
+                return Ok(Some((chunks, local_delta.delta_bytes, Some(snap))));
             }
+            let current_snap = v_rec.load_crdt_snapshot()?;
+            let mirror_stale = has_profile
+                && current_snap
+                    .as_deref()
+                    .is_some_and(|s| Some(*blake3::hash(s).as_bytes()) != prev_mirror_hash);
+            if !(remote_was_new && !local_state.files.is_empty()) && !mirror_stale {
+                return Ok(None);
+            }
+            let all_chunks = local_state
+                .files
+                .iter()
+                .flat_map(FileRecord::all_chunk_ids)
+                .collect();
+            let full_snap = match current_snap {
+                Some(s) => s,
+                None => c_rec.export_snapshot()?,
+            };
+            Ok(Some((all_chunks, full_snap, None)))
         })
         .await
-        .map_err(|e| SyncError::Config(format!("reconcile task panicked: {e}")))??;
-
-        if let Some((candidate_chunks, delta_bytes, post_push_snap)) = prep {
-            if !candidate_chunks.is_empty() {
-                report.uploaded_chunks += upload_missing_chunks(
-                    &self.vault,
-                    &self.op,
-                    candidate_chunks,
-                    remote_was_new,
-                    cancel,
-                    on_progress,
-                    bytes_counter,
-                )
-                .await?;
-            }
-            check_cancelled(cancel)?;
-            self.push_encrypted_delta(device_id, &delta_bytes).await?;
-            let v_save = Arc::clone(&self.vault);
-            tokio::task::spawn_blocking(move || {
-                v_save.save_sync_state_batch(Some(&post_push_snap), &BTreeMap::new())
-            })
-            .await
-            .map_err(|e| SyncError::Config(format!("save pushed snapshot panicked: {e}")))??;
-            report.pushed_logs += 1;
-        }
-        Ok(())
+        .map_err(|e| SyncError::Config(format!("reconcile task panicked: {e}")))?
     }
 
     async fn pull_remote_phase<F>(
@@ -362,9 +488,8 @@ impl SyncEngine {
             report.pulled_logs += 1;
         }
 
-        let peer_logs = self
-            .list_unseen_peer_logs(device_id, &merged_cursors)
-            .await?;
+        let peer_logs =
+            list_unseen_peer_logs_op(&self.vault, &self.op, device_id, &merged_cursors).await?;
         let log_cursors = pull_and_merge_peer_logs_op(
             &self.vault,
             &self.op,
@@ -384,103 +509,6 @@ impl SyncEngine {
         }
 
         Ok((merged_cursors, applied_epoch))
-    }
-
-    async fn ensure_remote_header(&self) -> Result<bool, SyncError> {
-        if self.op.exists(REMOTE_HEADER_PATH).await? {
-            let remote_bytes = self.op.read(REMOTE_HEADER_PATH).await?.to_vec();
-            let expected_id = self.vault.vault_id();
-            tokio::task::spawn_blocking(move || {
-                let remote_header = VaultHeader::from_bytes(&remote_bytes)?;
-                if remote_header.vault_id != expected_id {
-                    return Err(SyncError::VaultMismatch);
-                }
-                Ok(false)
-            })
-            .await
-            .map_err(|e| SyncError::Config(format!("header verify task panicked: {e}")))?
-        } else {
-            let v = Arc::clone(&self.vault);
-            let local_bytes = tokio::task::spawn_blocking(move || v.header_bytes())
-                .await
-                .map_err(|e| SyncError::Config(format!("header read task panicked: {e}")))??;
-            self.op.write(REMOTE_HEADER_PATH, local_bytes).await?;
-            Ok(true)
-        }
-    }
-
-    async fn push_encrypted_delta(
-        &self,
-        device_id: &[u8; 16],
-        delta: &[u8],
-    ) -> Result<(), SyncError> {
-        let v = Arc::clone(&self.vault);
-        let dev = *device_id;
-        let delta_owned = delta.to_vec();
-        let (path, encrypted) = tokio::task::spawn_blocking(move || {
-            let next_seq = v.local_sync_seq()? + 1;
-            // Reserve next_seq before network write so crash/retry never overwrites an existing log.
-            v.set_local_sync_seq(next_seq)?;
-            let encrypted = encrypt_log_blob(
-                v.keys().meta_log_key(),
-                &v.vault_id(),
-                &dev,
-                next_seq,
-                &delta_owned,
-            )?;
-            let path = remote_log_path(&dev, next_seq);
-            Ok::<_, SyncError>((path, encrypted))
-        })
-        .await
-        .map_err(|e| SyncError::Config(format!("encrypt delta task panicked: {e}")))??;
-
-        self.op.write(&path, encrypted).await?;
-        Ok(())
-    }
-
-    async fn list_unseen_peer_logs(
-        &self,
-        my_device_id: &[u8; 16],
-        snapshot_cursors: &BTreeMap<[u8; 16], u64>,
-    ) -> Result<Vec<RemoteLogEntry>, SyncError> {
-        if !self.op.exists(REMOTE_LOGS_PREFIX).await? {
-            return Ok(Vec::new());
-        }
-
-        let entries = self
-            .op
-            .list_with(REMOTE_LOGS_PREFIX)
-            .recursive(true)
-            .await?;
-        let v = Arc::clone(&self.vault);
-        let cursors = tokio::task::spawn_blocking(move || v.load_all_peer_sync_cursors())
-            .await
-            .map_err(|e| SyncError::Config(format!("load cursors task panicked: {e}")))??;
-
-        let mut pending = Vec::new();
-        for entry in entries {
-            if entry.metadata().mode() != EntryMode::FILE {
-                continue;
-            }
-            let Some((peer_id, seq)) = parse_remote_log_path(entry.path()) else {
-                continue;
-            };
-            if &peer_id == my_device_id {
-                continue;
-            }
-            let local_cur = cursors.get(&peer_id).copied().unwrap_or(0);
-            let snap_cur = snapshot_cursors.get(&peer_id).copied().unwrap_or(0);
-            if seq > local_cur.max(snap_cur) {
-                pending.push(RemoteLogEntry {
-                    device_id: peer_id,
-                    seq,
-                    path: entry.path().to_string(),
-                });
-            }
-        }
-
-        pending.sort_by_key(|e| (e.device_id, e.seq));
-        Ok(pending)
     }
 }
 

@@ -241,3 +241,62 @@ pub struct P2pPeerInfo {
     pub addr: String,
     pub instance_name: String,
 }
+
+/// Bandwidth throttling and network/power transfer policy DTO.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TransferPolicyDto {
+    pub max_upload_kbps: u32,
+    pub max_download_kbps: u32,
+    pub wifi_only: bool,
+    pub charging_only: bool,
+    pub max_concurrency: u8,
+}
+
+/// Mobile runtime network/power conditions passed into sync policy checks.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncRuntimeEnvDto {
+    pub on_metered_network: bool,
+    pub is_charging: bool,
+}
+
+/// Named remote backend profile DTO for 3-2-1 multi-remote synchronization.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteProfileDto {
+    pub id: String,
+    pub name: String,
+    pub is_primary: bool,
+    pub enabled: bool,
+    pub summary: String,
+    pub has_oauth_refresh: bool,
+    pub last_sync_unix: Option<i64>,
+    pub last_error: Option<String>,
+    pub config: RemoteSyncConfig,
+}
+
+/// Per-remote outcome from a 3-2-1 multi-remote sync run.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteSyncOutcomeDto {
+    pub profile_id: String,
+    pub profile_name: String,
+    pub is_primary: bool,
+    pub token_refreshed: bool,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub result: Option<SyncResult>,
+}
+
+/// Aggregated multi-remote 3-2-1 sync report.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MultiSyncResultDto {
+    pub outcomes: Vec<RemoteSyncOutcomeDto>,
+    pub succeeded_count: u32,
+    pub failed_count: u32,
+}
+
+/// PKCE parameters returned when initiating a mobile OAuth2 browser/Custom-Tab login.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OAuthStartDto {
+    pub authorize_url: String,
+    pub code_verifier: String,
+    pub state: String,
+}

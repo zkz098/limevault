@@ -10,6 +10,9 @@ use vault_sync::{
 };
 
 use crate::remote::RemoteArgs;
+use crate::remote_multi_cmd::{
+    ProfileAction, run_oauth_login, run_policy, run_profile, run_sync_all,
+};
 
 #[derive(Debug, Subcommand)]
 pub enum StorageAction {
@@ -110,6 +113,61 @@ pub enum RemoteAction {
     Hydrate {
         vault_dir: PathBuf,
         file_id: Uuid,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Interactive OAuth2 PKCE loopback login for Google Drive, OneDrive, or Dropbox
+    OauthLogin {
+        vault_dir: PathBuf,
+        /// Cloud provider: gdrive, onedrive, or dropbox
+        #[arg(long)]
+        provider: String,
+        #[arg(long)]
+        client_id: String,
+        #[arg(long)]
+        client_secret: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        /// Role in 3-2-1 topology: primary or backup
+        #[arg(long, default_value = "primary")]
+        role: String,
+        #[arg(long, default_value = "/PrivateVault")]
+        remote_root: String,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        #[arg(long, default_value_t = 180)]
+        timeout_secs: u64,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// Manage multi-remote (3-2-1 backup) profiles
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
+    /// Run 3-2-1 synchronization across all enabled remote profiles
+    SyncAll {
+        vault_dir: PathBuf,
+        #[arg(long, default_value_t = false)]
+        metered: bool,
+        #[arg(long, default_value_t = false)]
+        on_battery: bool,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: String,
+    },
+    /// View or update bandwidth throttling and network/power transfer policy
+    Policy {
+        vault_dir: PathBuf,
+        #[arg(long)]
+        max_upload_kbps: Option<u32>,
+        #[arg(long)]
+        max_download_kbps: Option<u32>,
+        #[arg(long)]
+        wifi_only: Option<bool>,
+        #[arg(long)]
+        charging_only: Option<bool>,
+        #[arg(long)]
+        concurrency: Option<u8>,
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
     },
@@ -389,6 +447,61 @@ pub fn run_remote(action: RemoteAction) -> Result<(), Box<dyn std::error::Error>
             let rt = tokio::runtime::Runtime::new()?;
             let chunks = rt.block_on(engine.hydrate_file(file_id))?;
             println!("Hydrated {file_id} ({chunks} chunk(s) downloaded & verified)");
+        }
+        RemoteAction::OauthLogin {
+            vault_dir,
+            provider,
+            client_id,
+            client_secret,
+            name,
+            role,
+            remote_root,
+            port,
+            timeout_secs,
+            password,
+        } => {
+            run_oauth_login(
+                &vault_dir,
+                &provider,
+                client_id,
+                client_secret,
+                name,
+                &role,
+                remote_root,
+                port,
+                timeout_secs,
+                &password,
+            )?;
+        }
+        RemoteAction::Profile { action } => {
+            run_profile(action)?;
+        }
+        RemoteAction::SyncAll {
+            vault_dir,
+            metered,
+            on_battery,
+            password,
+        } => {
+            run_sync_all(&vault_dir, metered, on_battery, &password)?;
+        }
+        RemoteAction::Policy {
+            vault_dir,
+            max_upload_kbps,
+            max_download_kbps,
+            wifi_only,
+            charging_only,
+            concurrency,
+            password,
+        } => {
+            run_policy(
+                &vault_dir,
+                max_upload_kbps,
+                max_download_kbps,
+                wifi_only,
+                charging_only,
+                concurrency,
+                &password,
+            )?;
         }
     }
     Ok(())

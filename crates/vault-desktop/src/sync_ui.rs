@@ -48,6 +48,12 @@ pub fn wire_sync_callbacks(
     );
     wire_cancel_and_prefs(ui, Arc::clone(&vault_slot), Arc::clone(&cancel_flag));
     wire_remote_maintenance(ui, Arc::clone(&vault_slot));
+    crate::sync_multi_ui::wire_multi_sync_callbacks(
+        ui,
+        Arc::clone(&vault_slot),
+        Arc::clone(&cancel_flag),
+        Arc::clone(&in_flight),
+    );
 
     let auto_timer = start_auto_sync_timer(
         ui,
@@ -83,6 +89,7 @@ pub fn load_sync_preferences_into_ui(ui: &MainWindow, vault: &Vault) {
     });
     ss.set_auto_sync_interval(prefs.auto_sync_interval_secs as i32);
     ss.set_local_cache_limit_mb(prefs.local_cache_limit_mb as i32);
+    crate::sync_multi_ui::load_multi_sync_into_ui(ui, vault);
 }
 
 /// Abort any in-flight sync transfer immediately when locking the vault.

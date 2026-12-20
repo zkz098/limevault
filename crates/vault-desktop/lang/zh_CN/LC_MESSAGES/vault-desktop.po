@@ -1761,8 +1761,8 @@ msgstr "将保管库主密钥安全保存至本机系统密钥环 / 凭据管理
 msgid "Biometric / OS credential quick unlock is not available or not configured on this device."
 msgstr "当前设备未配置或不支持系统生物识别 / 密钥环快捷解锁。"
 
-msgid "OAuth2 Access Token"
-msgstr "OAuth2 访问令牌"
+msgid "OAuth2 Access Token (auto-filled after browser login)"
+msgstr "OAuth2 访问令牌（浏览器授权后自动填充）"
 
 msgid "OSS Endpoint (e.g. https://oss-cn-hangzhou.aliyuncs.com)"
 msgstr "OSS Endpoint（如 https://oss-cn-hangzhou.aliyuncs.com）"
@@ -1836,3 +1836,80 @@ msgstr "局域网内未发现同一保险库的设备。"
 
 msgid "Found {} same-vault LAN peer(s)."
 msgstr "已发现 {} 台同库局域网设备。"
+msgid "Primary"
+msgstr "主远端"
+
+msgid "Backup"
+msgstr "备份远端"
+
+msgid "Last error: {}"
+msgstr "上次错误：{}"
+
+msgid "Synced"
+msgstr "已同步"
+
+msgid "Enter an OAuth2 Client ID first."
+msgstr "请先输入 OAuth2 Client ID。"
+
+msgid "Opening browser for OAuth2 PKCE authorization..."
+msgstr "正在打开浏览器进行 OAuth2 PKCE 授权..."
+
+msgid "OAuth2 authorized with automatic token refresh."
+msgstr "OAuth2 授权成功，已启用自动令牌续期。"
+
+msgid "OAuth2 authorized (no refresh token returned)."
+msgstr "OAuth2 授权成功（未返回刷新令牌）。"
+
+msgid "Running 3-2-1 multi-remote sync..."
+msgstr "正在执行 3-2-1 多远端同步..."
+
+msgid "3-2-1 Sync: {}/{} ok (+{}↑ / +{}↓ chunks)"
+msgstr "3-2-1 同步：{}/{} 成功（↑{} / ↓{} 分块）"
+
+msgid "OAuth2 Client ID (for browser PKCE login)"
+msgstr "OAuth2 Client ID（用于浏览器 PKCE 授权登录）"
+
+msgid "Client Secret (optional)"
+msgstr "Client Secret（可选）"
+
+msgid "Waiting for browser..."
+msgstr "等待浏览器授权..."
+
+msgid "Authorize in Browser (PKCE)"
+msgstr "浏览器一键授权 (PKCE)"
+
+msgid "Auto-refresh enabled"
+msgstr "已启用自动续期"
+
+msgid "Multi-Remote 3-2-1 Backup Profiles"
+msgstr "多远端 3-2-1 备份配置"
+
+msgid "Profile name (e.g. Home NAS / B2 Cold Backup)"
+msgstr "配置名称（如：家庭 NAS / B2 冷备份）"
+
+msgid "Save as Profile"
+msgstr "保存为配置"
+
+msgid "Sync All Remotes (3-2-1)"
+msgstr "同步全部远端 (3-2-1)"
+
+msgid "Load"
+msgstr "载入"
+
+msgid "Transfer Policy & Bandwidth Limits"
+msgstr "传输策略与带宽限速"
+
+msgid "Upload:"
+msgstr "上传限速："
+
+msgid "Unlimited"
+msgstr "不限速"
+
+msgid "Download:"
+msgstr "下载限速："
+
+msgid "Wi-Fi Only (Skip Metered)"
+msgstr "仅 Wi-Fi 同步（跳过计费网络）"
+
+msgid "Charging Only"
+msgstr "仅充电时同步"
