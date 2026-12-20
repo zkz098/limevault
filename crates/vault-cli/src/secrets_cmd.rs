@@ -114,6 +114,32 @@ pub enum PassAction {
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
     },
+    /// Export a printable A4 Emergency Recovery Kit and/or MFA & Recovery Codes backup PDF
+    ExportPdf {
+        vault_dir: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional Base32 Recovery Key to include as Page 1 (Emergency Recovery Kit)
+        #[arg(long)]
+        recovery_key: Option<String>,
+        /// Include MFA TOTP QR codes and Recovery Codes appendix from the vault
+        #[arg(long, default_value_t = true)]
+        include_mfa: bool,
+        #[arg(long, env = "VAULT_PASSWORD")]
+        password: Option<String>,
+    },
+    /// Export a printable A4 Shamir M-of-N Threshold Share Pack PDF (1 page per share)
+    ExportSharesPdf {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        threshold: u8,
+        /// Shamir shares (`PVS1-...`), repeat `--share` for each share
+        #[arg(long = "share", required = true)]
+        shares: Vec<String>,
+        #[arg(long, default_value = "Private Vault")]
+        label: String,
+    },
 }
 
 pub fn run_pass(action: PassAction) -> Result<(), Box<dyn std::error::Error>> {
@@ -200,6 +226,25 @@ pub fn run_pass(action: PassAction) -> Result<(), Box<dyn std::error::Error>> {
             file,
             password,
         } => cmd_import(&vault_dir, &format, &file, &password),
+        PassAction::ExportPdf {
+            vault_dir,
+            out,
+            recovery_key,
+            include_mfa,
+            password,
+        } => cmd_export_pdf(
+            &vault_dir,
+            &out,
+            recovery_key,
+            include_mfa,
+            password.as_deref(),
+        ),
+        PassAction::ExportSharesPdf {
+            out,
+            threshold,
+            shares,
+            label,
+        } => cmd_export_shares_pdf(&out, threshold, &shares, &label),
     }
 }
 
@@ -432,6 +477,92 @@ fn cmd_scan_qr(
         code.remaining_secs
     );
     Ok(())
+}
+
+fn cmd_export_pdf(
+    vault_dir: &PathBuf,
+    out: &PathBuf,
+    recovery_key: Option<String>,
+    include_mfa: bool,
+    password: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let label = vault_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Private Vault")
+        .to_string();
+    let date = iso_today();
+    let mfa_items = if include_mfa {
+        if let Some(pw) = password {
+            let vault = Vault::open_with_password(vault_dir, pw.as_bytes())?;
+            let entries = vault.list_secrets(false)?;
+            vault_media::mfa_backup_items_from_secrets(&entries)
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+
+    let pdf_bytes = if let Some(rk) = recovery_key.filter(|s| !s.trim().is_empty()) {
+        let opts = vault_media::RecoveryKitPdfOptions {
+            vault_label: label,
+            created_date: date,
+            recovery_key: rk,
+        };
+        vault_media::generate_recovery_kit_pdf(&opts, &mfa_items)?
+    } else {
+        if mfa_items.is_empty() {
+            return Err(
+                "provide --recovery-key or unlock with --password to export MFA items".into(),
+            );
+        }
+        vault_media::generate_mfa_backup_pdf(&label, &date, &mfa_items)?
+    };
+    fs::write(out, pdf_bytes)?;
+    println!(
+        "Exported printable backup PDF to {} ({} MFA item(s))",
+        out.display(),
+        mfa_items.len()
+    );
+    Ok(())
+}
+
+fn cmd_export_shares_pdf(
+    out: &PathBuf,
+    threshold: u8,
+    shares: &[String],
+    label: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let pdf_bytes =
+        vault_media::generate_shamir_shares_pdf(label, &iso_today(), threshold, shares)?;
+    fs::write(out, pdf_bytes)?;
+    println!(
+        "Exported {}-of-{} Shamir recovery share PDF to {}",
+        threshold,
+        shares.len(),
+        out.display()
+    );
+    Ok(())
+}
+
+fn iso_today() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}")
 }
 
 fn resolve_secret(vault: &Vault, target: &str) -> Result<SecretEntry, Box<dyn std::error::Error>> {

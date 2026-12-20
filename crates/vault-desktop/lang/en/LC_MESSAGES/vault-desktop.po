@@ -2045,3 +2045,33 @@ msgstr "Registered browser autofill host for {} browser(s)."
 
 msgid "QR code scanned and TOTP configured."
 msgstr "QR code scanned and TOTP configured."
+
+msgid "Export PDF"
+msgstr "Export PDF"
+
+msgid "Shares PDF"
+msgstr "Shares PDF"
+
+msgid "MFA Backup PDF"
+msgstr "MFA Backup PDF"
+
+msgid "No MFA or recovery codes to export."
+msgstr "No MFA or recovery codes to export."
+
+msgid "Export MFA & Recovery Codes PDF"
+msgstr "Export MFA & Recovery Codes PDF"
+
+msgid "Exported printable MFA backup PDF."
+msgstr "Exported printable MFA backup PDF."
+
+msgid "Export Emergency Recovery Kit PDF"
+msgstr "Export Emergency Recovery Kit PDF"
+
+msgid "Emergency recovery PDF exported."
+msgstr "Emergency recovery PDF exported."
+
+msgid "Export Shamir Shares PDF"
+msgstr "Export Shamir Shares PDF"
+
+msgid "Shamir recovery shares PDF exported."
+msgstr "Shamir recovery shares PDF exported."

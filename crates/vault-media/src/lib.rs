@@ -16,9 +16,11 @@ pub mod batch_scan;
 pub mod exif_meta;
 pub mod image_pipe;
 pub mod pdf_pipe;
+mod pdf_writer;
 pub mod perceptual;
 pub mod qr;
 pub mod range_server;
+pub mod recovery_pdf;
 pub mod subtitles;
 pub mod video;
 
@@ -65,6 +67,10 @@ pub use qr::{
     decode_qr_from_rgba, render_qr_png, render_qr_rgba,
 };
 pub use range_server::EncryptedRangeServer;
+pub use recovery_pdf::{
+    MfaBackupItem, RecoveryKitPdfOptions, generate_mfa_backup_pdf, generate_recovery_kit_pdf,
+    generate_shamir_shares_pdf, mfa_backup_items_from_secrets,
+};
 pub use subtitles::{
     SubtitleCue, SubtitleTrackInfo, extract_subtitle_cues_from_url, find_active_cue, parse_srt,
     probe_subtitle_tracks_from_url,

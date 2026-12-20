@@ -8,6 +8,10 @@ use std::rc::Rc;
 use chrono::{DateTime, Local};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use vault_crypto::{Argon2Params, ExtraSlotKind, RecoveryKey, split_recovery_key};
+use vault_media::{
+    RecoveryKitPdfOptions, generate_recovery_kit_pdf, generate_shamir_shares_pdf,
+    mfa_backup_items_from_secrets,
+};
 use vault_store::{BruteForcePolicy, Fido2Driver, Libfido2CliDriver, Vault, encode_hex};
 
 use crate::{
@@ -19,6 +23,7 @@ use crate::{
 
 pub fn wire_advanced_security_callbacks(ui: &MainWindow, state: Rc<AppState>) {
     wire_shamir_split_callbacks(ui);
+    wire_recovery_pdf_callbacks(ui, Rc::clone(&state));
     wire_duress_callbacks(ui, Rc::clone(&state));
     wire_fido2_callbacks(ui, Rc::clone(&state));
     wire_bruteforce_and_audit_callbacks(ui, state);
@@ -210,7 +215,7 @@ fn wire_shamir_split_callbacks(ui: &MainWindow) {
     }
 }
 
-fn collect_shares_text(sec: &SecurityState<'_>) -> String {
+fn collect_shares_vec(sec: &SecurityState<'_>) -> Vec<String> {
     use slint::Model;
     let model = sec.get_recovery_shares();
     let mut lines = Vec::with_capacity(model.row_count());
@@ -219,7 +224,116 @@ fn collect_shares_text(sec: &SecurityState<'_>) -> String {
             lines.push(item.to_string());
         }
     }
-    lines.join("\n")
+    lines
+}
+
+fn collect_shares_text(sec: &SecurityState<'_>) -> String {
+    collect_shares_vec(sec).join("\n")
+}
+
+fn wire_recovery_pdf_callbacks(ui: &MainWindow, state: Rc<AppState>) {
+    let sec = ui.global::<SecurityState>();
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        sec.on_export_recovery_pdf(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            export_recovery_kit_pdf_action(&ui, &st);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = Rc::clone(&state);
+        sec.on_export_shares_pdf(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            export_shares_pdf_action(&ui, &st);
+        });
+    }
+}
+
+fn export_recovery_kit_pdf_action(ui: &MainWindow, state: &AppState) {
+    let s = ui.global::<SecurityState>();
+    let raw_key = if !ui.get_created_recovery_key().is_empty() {
+        ui.get_created_recovery_key().to_string()
+    } else {
+        s.get_shamir_source_key().to_string()
+    };
+    if raw_key.trim().is_empty() {
+        set_shamir_feedback(ui, tr("Enter a valid recovery key first."), true);
+        return;
+    }
+    if RecoveryKey::from_display_string(&raw_key).is_err() {
+        set_shamir_feedback(ui, tr("Invalid recovery key format."), true);
+        return;
+    }
+    let Some(dest) = rfd::FileDialog::new()
+        .set_title(tr("Export Emergency Recovery Kit PDF"))
+        .set_file_name("private-vault-emergency-kit.pdf")
+        .add_filter("PDF", &["pdf"])
+        .save_file()
+    else {
+        return;
+    };
+    let active = state.vault.lock().ok().and_then(|g| g.clone());
+    let vault_label = active
+        .as_ref()
+        .and_then(|v| v.root().file_name())
+        .and_then(|n| n.to_str())
+        .unwrap_or("Private Vault")
+        .to_string();
+    let mfa_items = active
+        .as_ref()
+        .and_then(|v| v.list_secrets(false).ok())
+        .map(|list| mfa_backup_items_from_secrets(&list))
+        .unwrap_or_default();
+    let opts = RecoveryKitPdfOptions {
+        vault_label,
+        created_date: Local::now().format("%Y-%m-%d").to_string(),
+        recovery_key: raw_key.trim().to_string(),
+    };
+    match generate_recovery_kit_pdf(&opts, &mfa_items)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| fs::write(&dest, bytes).map_err(|e| e.to_string()))
+    {
+        Ok(()) => set_shamir_feedback(ui, tr("Emergency recovery PDF exported."), false),
+        Err(e) => set_shamir_feedback(ui, &tr_fmt("Save failed: {}", &[&e]), true),
+    }
+}
+
+fn export_shares_pdf_action(ui: &MainWindow, state: &AppState) {
+    let s = ui.global::<SecurityState>();
+    let shares = collect_shares_vec(&s);
+    if shares.is_empty() {
+        return;
+    }
+    let Some(dest) = rfd::FileDialog::new()
+        .set_title(tr("Export Shamir Shares PDF"))
+        .set_file_name("private-vault-shamir-shares.pdf")
+        .add_filter("PDF", &["pdf"])
+        .save_file()
+    else {
+        return;
+    };
+    let vault_label = state
+        .vault
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .and_then(|v| {
+            v.root()
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+        })
+        .unwrap_or_else(|| "Private Vault".to_string());
+    let threshold = s.get_shamir_threshold().clamp(2, 16) as u8;
+    let date = Local::now().format("%Y-%m-%d").to_string();
+    match generate_shamir_shares_pdf(&vault_label, &date, threshold, &shares)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| fs::write(&dest, bytes).map_err(|e| e.to_string()))
+    {
+        Ok(()) => set_shamir_feedback(ui, tr("Shamir recovery shares PDF exported."), false),
+        Err(e) => set_shamir_feedback(ui, &tr_fmt("Save failed: {}", &[&e]), true),
+    }
 }
 
 fn wire_duress_callbacks(ui: &MainWindow, state: Rc<AppState>) {

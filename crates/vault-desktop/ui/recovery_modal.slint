@@ -115,9 +115,17 @@ export component RecoveryKeyModal inherits Rectangle {
                         text: @tr("Copy Key");
                         clicked => { SecurityState.copy-secret-to-clipboard(root.recovery-key); }
                     }
+                    SecondaryButton {
+                        text: @tr("Export PDF");
+                        clicked => { SecurityState.export-recovery-pdf(); }
+                    }
                     if SecurityState.recovery-shares.length > 0 : SecondaryButton {
                         text: @tr("Save Shares");
                         clicked => { SecurityState.save-recovery-shares(); }
+                    }
+                    if SecurityState.recovery-shares.length > 0 : SecondaryButton {
+                        text: @tr("Shares PDF");
+                        clicked => { SecurityState.export-shares-pdf(); }
                     }
                 }
                 PrimaryButton { text: @tr("I Have Saved It Safely"); clicked => { root.dismiss(); } }

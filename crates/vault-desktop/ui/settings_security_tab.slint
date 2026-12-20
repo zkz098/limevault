@@ -276,6 +276,10 @@ export component SettingsSecurityTab inherits VerticalLayout {
                     text: "3 / 5";
                     clicked => { SecurityState.split-recovery-key(3, 5); }
                 }
+                SecondaryButton {
+                    text: @tr("Export PDF");
+                    clicked => { SecurityState.export-recovery-pdf(); }
+                }
             }
             if SecurityState.shamir-feedback != "" : Rectangle {
                 background: SecurityState.shamir-feedback-error ? Theme.status_danger_surface : Theme.accent_tint;
@@ -310,6 +314,10 @@ export component SettingsSecurityTab inherits VerticalLayout {
                 PrimaryButton {
                     text: @tr("Save Shares");
                     clicked => { SecurityState.save-recovery-shares(); }
+                }
+                SecondaryButton {
+                    text: @tr("Shares PDF");
+                    clicked => { SecurityState.export-shares-pdf(); }
                 }
                 SecondaryButton {
                     text: @tr("Clear");

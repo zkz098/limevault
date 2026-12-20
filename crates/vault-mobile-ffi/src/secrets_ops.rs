@@ -237,4 +237,73 @@ impl VaultSession {
             reason: e.to_string(),
         })
     }
+
+    /// Generate a printable A4 Emergency Recovery Kit PDF (optionally including the MFA & Recovery Codes appendix).
+    pub fn export_recovery_kit_pdf(
+        &self,
+        recovery_key: String,
+        include_mfa: bool,
+    ) -> Result<Vec<u8>, MobileError> {
+        let mfa_items = if include_mfa {
+            let entries = self.vault_ref().list_secrets(false)?;
+            vault_media::mfa_backup_items_from_secrets(&entries)
+        } else {
+            Vec::new()
+        };
+        let opts = vault_media::RecoveryKitPdfOptions {
+            vault_label: self.vault_ref().root().display().to_string(),
+            created_date: today_iso_date(),
+            recovery_key,
+        };
+        vault_media::generate_recovery_kit_pdf(&opts, &mfa_items).map_err(|e| {
+            MobileError::InvalidArgument {
+                reason: e.to_string(),
+            }
+        })
+    }
+
+    /// Generate a printable A4 Shamir M-of-N Threshold Share Pack PDF (1 page per share).
+    pub fn export_shamir_shares_pdf(
+        &self,
+        threshold: u8,
+        shares: Vec<String>,
+    ) -> Result<Vec<u8>, MobileError> {
+        let label = self.vault_ref().root().display().to_string();
+        vault_media::generate_shamir_shares_pdf(&label, &today_iso_date(), threshold, &shares)
+            .map_err(|e| MobileError::InvalidArgument {
+                reason: e.to_string(),
+            })
+    }
+
+    /// Generate a standalone printable A4 MFA & Recovery Codes backup PDF.
+    pub fn export_mfa_backup_pdf(&self) -> Result<Vec<u8>, MobileError> {
+        let entries = self.vault_ref().list_secrets(false)?;
+        let items = vault_media::mfa_backup_items_from_secrets(&entries);
+        let label = self.vault_ref().root().display().to_string();
+        vault_media::generate_mfa_backup_pdf(&label, &today_iso_date(), &items).map_err(|e| {
+            MobileError::InvalidArgument {
+                reason: e.to_string(),
+            }
+        })
+    }
+}
+
+fn today_iso_date() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = secs / 86_400;
+    // Civil date from Unix epoch days (Howard Hinnant's algorithm)
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}")
 }

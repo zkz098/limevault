@@ -182,6 +182,17 @@ fn wire_tools_and_io_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc
             }
         });
     }
+    {
+        let ui_weak = ui.as_weak();
+        let vs = Arc::clone(&vault_slot);
+        secrets.on_export_mfa_pdf(move || {
+            if let Some(ui) = ui_weak.upgrade()
+                && let Some(vault) = active_vault(&vs)
+            {
+                secrets_qr::export_mfa_backup_pdf_dialog(&ui, &vault);
+            }
+        });
+    }
 }
 
 fn wire_qr_and_autofill_callbacks(ui: &MainWindow) {

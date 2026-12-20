@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use vault_crypto::{OtpConfig, build_otpauth_uri};
-use vault_media::{decode_otpauth_from_image_bytes, decode_otpauth_from_rgba, render_qr_rgba};
+use vault_media::{
+    decode_otpauth_from_image_bytes, decode_otpauth_from_rgba, generate_mfa_backup_pdf,
+    mfa_backup_items_from_secrets, render_qr_rgba,
+};
+use vault_store::Vault;
 
 use crate::{
     MainWindow, SecretsState, clipboard,
@@ -96,6 +100,51 @@ pub fn toggle_totp_qr_preview(ui: &MainWindow) {
         Err(e) => {
             s.set_status_error(true);
             s.set_status_text(e.to_string().into());
+        }
+    }
+}
+
+pub fn export_mfa_backup_pdf_dialog(ui: &MainWindow, vault: &Vault) {
+    let s = ui.global::<SecretsState>();
+    let entries = match vault.list_secrets(false) {
+        Ok(list) => list,
+        Err(e) => {
+            s.set_status_error(true);
+            s.set_status_text(e.to_string().into());
+            return;
+        }
+    };
+    let items = mfa_backup_items_from_secrets(&entries);
+    if items.is_empty() {
+        s.set_status_error(true);
+        s.set_status_text(tr("No MFA or recovery codes to export.").into());
+        return;
+    }
+    let Some(dest) = rfd::FileDialog::new()
+        .set_title(tr("Export MFA & Recovery Codes PDF"))
+        .set_file_name("private-vault-mfa-backup.pdf")
+        .add_filter("PDF", &["pdf"])
+        .save_file()
+    else {
+        return;
+    };
+    let label = vault
+        .root()
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Private Vault");
+    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    match generate_mfa_backup_pdf(label, &date, &items)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| fs::write(&dest, bytes).map_err(|e| e.to_string()))
+    {
+        Ok(()) => {
+            s.set_status_error(false);
+            s.set_status_text(tr("Exported printable MFA backup PDF.").into());
+        }
+        Err(e) => {
+            s.set_status_error(true);
+            s.set_status_text(e.into());
         }
     }
 }

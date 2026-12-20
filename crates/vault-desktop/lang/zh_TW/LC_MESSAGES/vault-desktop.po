@@ -2045,3 +2045,33 @@ msgstr "已為 {} 個瀏覽器註冊自動填入宿主。"
 
 msgid "QR code scanned and TOTP configured."
 msgstr "已辨識二維碼並設定 TOTP。"
+
+msgid "Export PDF"
+msgstr "匯出恢復 PDF"
+
+msgid "Shares PDF"
+msgstr "分片列印 PDF"
+
+msgid "MFA Backup PDF"
+msgstr "MFA 備份 PDF"
+
+msgid "No MFA or recovery codes to export."
+msgstr "沒有可匯出的 MFA 或恢復碼。"
+
+msgid "Export MFA & Recovery Codes PDF"
+msgstr "匯出 MFA 與恢復碼備份 PDF"
+
+msgid "Exported printable MFA backup PDF."
+msgstr "已匯出可列印的 MFA 備份 PDF。"
+
+msgid "Export Emergency Recovery Kit PDF"
+msgstr "匯出緊急恢復套件 PDF"
+
+msgid "Emergency recovery PDF exported."
+msgstr "已匯出緊急恢復 PDF。"
+
+msgid "Export Shamir Shares PDF"
+msgstr "匯出 Shamir 分片列印 PDF"
+
+msgid "Shamir recovery shares PDF exported."
+msgstr "已匯出 Shamir 恢復分片 PDF。"
