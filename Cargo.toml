@@ -65,7 +65,7 @@ url = "2.5"
 # Desktop UI & Concurrency
 arboard = "3.7"
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native", "async-secret-service", "crypto-rust", "async-io"] }
-lru = "0.13"
+lru = "0.16"
 mimalloc = { version = "0.1", default-features = false }
 muda = { version = "0.22", default-features = false, features = ["snapshot"] }
 qrcode = { version = "0.14", default-features = false }
