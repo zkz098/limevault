@@ -221,6 +221,7 @@ fn media_derivatives_timeline_and_gc() {
                     height: 1200,
                     bytes: preview_bytes.clone(),
                 }),
+                ..ImportOptions::default()
             },
         )
         .unwrap();
@@ -648,4 +649,66 @@ fn chunk_store_sync_chunks_and_native_paths_work() {
     };
     vault.commit_batch_entries(&[entry]).unwrap();
     assert!(vault.verify_all().unwrap().is_ok());
+}
+
+#[test]
+fn dynamic_chunk_size_and_mixed_chunk_coexistence() {
+    let dir = tempdir().unwrap();
+    let (vault, _) = Vault::init(dir.path(), b"dyn-pw", Argon2Params::fast_for_tests()).unwrap();
+
+    // 1. Unknown-length stream stays at 256 KiB default
+    let stream_payload = vec![0x11u8; 700 * 1024];
+    let rec_stream = vault
+        .import_reader(
+            "/stream.bin",
+            "application/octet-stream",
+            stream_payload.as_slice(),
+        )
+        .unwrap();
+    assert_eq!(rec_stream.chunk_size, vault_crypto::DEFAULT_CHUNK_SIZE);
+    assert_eq!(rec_stream.chunks.len(), 3);
+
+    // 2. 600 KiB image via import_file uses 1 MiB chunk -> single chunk!
+    let img_600k_path = dir.path().join("photo_600k.jpg");
+    let img_600k: Vec<u8> = (0..(600 * 1024u32)).map(|i| (i & 0xff) as u8).collect();
+    fs::write(&img_600k_path, &img_600k).unwrap();
+    let rec_img_1m = vault.import_file(&img_600k_path, None).unwrap();
+    assert_eq!(rec_img_1m.chunk_size, vault_crypto::MEDIUM_CHUNK_SIZE);
+    assert_eq!(rec_img_1m.chunks.len(), 1);
+
+    // 3. 2.5 MiB image via import_file uses 2 MiB chunk -> 2 chunks
+    let img_large_path = dir.path().join("photo_large.jpg");
+    let img_large: Vec<u8> = (0..2_500_000u32)
+        .map(|i| (i.wrapping_mul(29) & 0xff) as u8)
+        .collect();
+    fs::write(&img_large_path, &img_large).unwrap();
+    let rec_img_2m = vault.import_file(&img_large_path, None).unwrap();
+    assert_eq!(rec_img_2m.chunk_size, vault_crypto::LARGE_CHUNK_SIZE);
+    assert_eq!(rec_img_2m.chunks.len(), 2);
+
+    // 4. 2.5 MiB seek-sensitive video via import_file uses 1 MiB chunk -> 3 chunks
+    let vid_path = dir.path().join("clip_2_5m.mp4");
+    let vid_bytes: Vec<u8> = (0..2_500_000u32)
+        .map(|i| (i.wrapping_mul(53) & 0xff) as u8)
+        .collect();
+    fs::write(&vid_path, &vid_bytes).unwrap();
+    let rec_vid = vault.import_file(&vid_path, None).unwrap();
+    assert_eq!(rec_vid.chunk_size, vault_crypto::MEDIUM_CHUNK_SIZE);
+    assert_eq!(rec_vid.chunks.len(), 3);
+
+    // Mixed chunk sizes coexist seamlessly for random seek, export, and verify_all
+    let mut stream = vault.open_stream(rec_img_2m.uuid()).unwrap();
+    stream.seek(SeekFrom::Start(2_097_000)).unwrap();
+    let mut cross = vec![0u8; 512];
+    stream.read_exact(&mut cross).unwrap();
+    assert_eq!(&cross[..], &img_large[2_097_000..2_097_512]);
+
+    let exported = dir.path().join("exported_vid.mp4");
+    vault.export_file(rec_vid.uuid(), &exported).unwrap();
+    assert_eq!(fs::read(&exported).unwrap(), vid_bytes);
+
+    let report = vault.verify_all().unwrap();
+    assert!(report.is_ok(), "failures: {:?}", report.failures);
+    assert_eq!(report.files_checked, 4);
+    assert_eq!(report.chunks_checked, 3 + 1 + 2 + 3);
 }

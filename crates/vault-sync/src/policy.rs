@@ -14,7 +14,10 @@ use vault_store::Vault;
 use crate::error::SyncError;
 
 const TRANSFER_POLICY_KEY: &str = "transfer_policy_v1";
-const DEFAULT_CONCURRENCY: usize = 12;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) const DEFAULT_TRANSFER_CONCURRENCY: usize = 6;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) const DEFAULT_TRANSFER_CONCURRENCY: usize = 12;
 const MAX_CONCURRENCY: usize = 32;
 
 /// Persisted transfer & network policy stored encrypted inside `redb`.
@@ -35,7 +38,7 @@ pub struct TransferPolicy {
 impl TransferPolicy {
     pub fn effective_concurrency(&self) -> usize {
         if self.max_concurrency == 0 {
-            DEFAULT_CONCURRENCY
+            DEFAULT_TRANSFER_CONCURRENCY
         } else {
             usize::from(self.max_concurrency).clamp(1, MAX_CONCURRENCY)
         }
@@ -113,6 +116,9 @@ impl BandwidthLimiter {
     }
 
     /// Wait until `bytes` can be transmitted without exceeding the configured rate.
+    ///
+    /// Large multi-MiB chunks are paced in slices bounded by `burst_bytes` so concurrent
+    /// transfers remain smooth and cancellation responds promptly.
     pub async fn acquire(
         &self,
         bytes: u64,
@@ -121,6 +127,21 @@ impl BandwidthLimiter {
         if bytes == 0 {
             return Ok(());
         }
+        let slice_cap = (self.burst_bytes as u64).max(1);
+        let mut remaining = bytes;
+        while remaining > 0 {
+            let take = remaining.min(slice_cap);
+            self.acquire_slice(take, cancel).await?;
+            remaining -= take;
+        }
+        Ok(())
+    }
+
+    async fn acquire_slice(
+        &self,
+        bytes: u64,
+        cancel: &Option<Arc<AtomicBool>>,
+    ) -> Result<(), SyncError> {
         let need = bytes as f64;
         let wait_duration = {
             let mut guard = self.state.lock().await;
@@ -229,5 +250,23 @@ mod tests {
         limiter.acquire(256 * 1024, &None).await.unwrap();
         let err = limiter.acquire(256 * 1024, &cancel).await.unwrap_err();
         assert!(matches!(err, SyncError::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn bandwidth_limiter_large_chunk_paces_and_cancels_promptly() {
+        let limiter = BandwidthLimiter::from_kbps(512).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = Arc::clone(&cancel);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            cancel_bg.store(true, Ordering::Relaxed);
+        });
+        let start = Instant::now();
+        let err = limiter
+            .acquire(2 * 1024 * 1024, &Some(cancel))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SyncError::Cancelled));
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }

@@ -13,8 +13,10 @@ pub mod password_gen;
 pub mod shamir;
 
 pub use chunk::{
-    AEAD_TAG_LEN, ChunkSource, DEFAULT_CHUNK_SIZE, DEFAULT_STREAM_CACHE_CHUNKS,
-    EncryptedChunkStream, FileChunkCipher, FileCryptoContext, decrypt_chunk, encrypt_chunk,
+    AEAD_TAG_LEN, ChunkSource, DEFAULT_CHUNK_SIZE, DEFAULT_STREAM_CACHE_BYTES,
+    DEFAULT_STREAM_CACHE_CHUNKS, EncryptedChunkStream, FileChunkCipher, FileCryptoContext,
+    LARGE_CHUNK_SIZE, MAX_CHUNK_SIZE, MEDIUM_CHUNK_SIZE, cache_chunks_for_budget, decrypt_chunk,
+    encrypt_chunk, select_chunk_size,
 };
 pub use error::CryptoError;
 pub use header::{
@@ -373,5 +375,84 @@ mod tests {
                 .unlock_with_fido2_secret(&cred_id, &hmac_secret)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn dynamic_chunk_size_selection_and_stream_cache_budget() {
+        assert_eq!(
+            select_chunk_size(None, "application/octet-stream"),
+            DEFAULT_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(128 * 1024), "image/jpeg"),
+            DEFAULT_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(600 * 1024), "image/jpeg"),
+            MEDIUM_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(4 * 1024 * 1024), "image/jpeg"),
+            LARGE_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(4 * 1024 * 1024), "video/mp4"),
+            MEDIUM_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(4 * 1024 * 1024), "audio/flac"),
+            MEDIUM_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(4 * 1024 * 1024), "application/pdf"),
+            MEDIUM_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(32 * 1024 * 1024), "video/mp4"),
+            LARGE_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(32 * 1024 * 1024), "application/octet-stream"),
+            MAX_CHUNK_SIZE
+        );
+        assert_eq!(
+            select_chunk_size(Some(256 * 1024 * 1024), "video/mp4"),
+            MAX_CHUNK_SIZE
+        );
+
+        assert_eq!(
+            cache_chunks_for_budget(DEFAULT_CHUNK_SIZE, DEFAULT_STREAM_CACHE_BYTES, 1, 4),
+            4
+        );
+        assert_eq!(
+            cache_chunks_for_budget(MEDIUM_CHUNK_SIZE, DEFAULT_STREAM_CACHE_BYTES, 1, 4),
+            4
+        );
+        assert_eq!(
+            cache_chunks_for_budget(LARGE_CHUNK_SIZE, DEFAULT_STREAM_CACHE_BYTES, 1, 4),
+            2
+        );
+        assert_eq!(
+            cache_chunks_for_budget(MAX_CHUNK_SIZE, DEFAULT_STREAM_CACHE_BYTES, 1, 4),
+            1
+        );
+
+        for (cs, expected_cap) in [
+            (DEFAULT_CHUNK_SIZE, 4),
+            (MEDIUM_CHUNK_SIZE, 4),
+            (LARGE_CHUNK_SIZE, 2),
+            (MAX_CHUNK_SIZE, 1),
+        ] {
+            let ctx = FileCryptoContext {
+                vault_id: random_bytes_16(),
+                file_id: random_bytes_16(),
+                dek: FileDek::generate(),
+                nonce_prefix: random_bytes_16(),
+                chunk_size: cs,
+                plain_size: 0,
+            };
+            let stream = EncryptedChunkStream::new(ctx, MemChunks(vec![])).unwrap();
+            assert_eq!(stream.cache_capacity(), expected_cap);
+        }
     }
 }

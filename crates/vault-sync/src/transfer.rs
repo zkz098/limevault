@@ -1,13 +1,14 @@
 //! Concurrent encrypted chunk upload/download with progress tracking and safe local cache eviction.
 
 use std::sync::{
-    Arc,
+    Arc, Mutex as StdMutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use foldhash::{HashSet, HashSetExt};
 use futures::stream::{self, StreamExt, TryStreamExt};
 use opendal::Operator;
+use tokio::sync::Semaphore;
 use vault_store::{EvictReport, FileRecord, Vault, encode_hex};
 
 use crate::{
@@ -15,11 +16,16 @@ use crate::{
     crdt::VaultCrdt,
     error::SyncError,
     maintenance::remote_chunk_path,
-    policy::{BandwidthLimiter, TransferPolicy},
+    policy::{BandwidthLimiter, DEFAULT_TRANSFER_CONCURRENCY, TransferPolicy},
     progress::{SyncPhase, SyncProgress, check_cancelled},
 };
 
-pub(crate) const CHUNK_TRANSFER_CONCURRENCY: usize = 12;
+pub(crate) const CHUNK_TRANSFER_CONCURRENCY: usize = DEFAULT_TRANSFER_CONCURRENCY;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_INFLIGHT_UPLOAD_KIB: usize = 16 * 1024;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_INFLIGHT_UPLOAD_KIB: usize = 32 * 1024;
 
 /// Runtime rate-limiting and concurrency controls for chunk transfers.
 #[derive(Clone)]
@@ -71,6 +77,7 @@ pub(crate) async fn upload_missing_chunks<F>(
     cancel: &Option<Arc<AtomicBool>>,
     on_progress: &Arc<F>,
     bytes_counter: &Arc<AtomicU64>,
+    confirmed_remote: &Arc<StdMutex<Vec<[u8; 32]>>>,
 ) -> Result<u64, SyncError>
 where
     F: Fn(SyncProgress) + Send + Sync + 'static,
@@ -89,6 +96,7 @@ where
 
     let total = unique_chunks.len() as u64;
     let done_counter = Arc::new(AtomicU64::new(0));
+    let mem_sem = Arc::new(Semaphore::new(MAX_INFLIGHT_UPLOAD_KIB));
     if total > 0 {
         on_progress(SyncProgress {
             phase: SyncPhase::Uploading,
@@ -106,22 +114,40 @@ where
             let done_counter = Arc::clone(&done_counter);
             let bytes_counter = Arc::clone(bytes_counter);
             let limiter = control.upload_limiter.clone();
+            let mem_sem = Arc::clone(&mem_sem);
+            let confirmed_remote = Arc::clone(confirmed_remote);
             async move {
                 check_cancelled(&cancel)?;
                 let path = remote_chunk_path(&cid);
                 let res = if !skip_exists_check && op.exists(&path).await? {
+                    record_confirmed(&confirmed_remote, cid);
                     0u64
                 } else {
+                    let v_size = Arc::clone(&v);
+                    let chunk_len = tokio::task::spawn_blocking(move || {
+                        v_size.chunk_store().chunk_size_bytes(&cid)
+                    })
+                    .await
+                    .map_err(|e| SyncError::Config(format!("chunk stat task panicked: {e}")))?;
+                    if let Some(ref lim) = limiter {
+                        lim.acquire(chunk_len, &cancel).await?;
+                    }
+                    let permits = usize::try_from(chunk_len.div_ceil(1024))
+                        .unwrap_or(MAX_INFLIGHT_UPLOAD_KIB)
+                        .clamp(1, MAX_INFLIGHT_UPLOAD_KIB) as u32;
+                    let _mem_permit = mem_sem
+                        .acquire_many(permits)
+                        .await
+                        .map_err(|_| SyncError::Config("upload memory semaphore closed".into()))?;
                     let data = tokio::task::spawn_blocking(move || v.chunk_store().get_chunk(&cid))
                         .await
                         .map_err(|e| {
                             SyncError::Config(format!("chunk read task panicked: {e}"))
                         })??;
                     let len = data.len() as u64;
-                    if let Some(ref lim) = limiter {
-                        lim.acquire(len, &cancel).await?;
-                    }
                     op.write(&path, data).await?;
+                    drop(_mem_permit);
+                    record_confirmed(&confirmed_remote, cid);
                     bytes_counter.fetch_add(len, Ordering::Relaxed);
                     1u64
                 };
@@ -142,6 +168,12 @@ where
     Ok(uploaded.into_iter().sum())
 }
 
+fn record_confirmed(confirmed: &StdMutex<Vec<[u8; 32]>>, cid: [u8; 32]) {
+    if let Ok(mut guard) = confirmed.lock() {
+        guard.push(cid);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn download_missing_chunks<F>(
     vault: &Arc<Vault>,
@@ -151,6 +183,7 @@ pub(crate) async fn download_missing_chunks<F>(
     cancel: &Option<Arc<AtomicBool>>,
     on_progress: &Arc<F>,
     bytes_counter: &Arc<AtomicU64>,
+    confirmed_remote: Option<&Arc<StdMutex<Vec<[u8; 32]>>>>,
 ) -> Result<u64, SyncError>
 where
     F: Fn(SyncProgress) + Send + Sync + 'static,
@@ -172,6 +205,7 @@ where
             let done_counter = Arc::clone(&done_counter);
             let bytes_counter = Arc::clone(bytes_counter);
             let limiter = control.download_limiter.clone();
+            let confirmed_remote = confirmed_remote.cloned();
             async move {
                 check_cancelled(&cancel)?;
                 let path = remote_chunk_path(&cid);
@@ -194,6 +228,9 @@ where
                 .await
                 .map_err(|e| SyncError::Config(format!("chunk store task panicked: {e}")))??;
 
+                if let Some(ref tracker) = confirmed_remote {
+                    record_confirmed(tracker, cid);
+                }
                 bytes_counter.fetch_add(data_len, Ordering::Relaxed);
                 let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(SyncProgress {

@@ -57,6 +57,7 @@ impl ProcessedImage {
             thumbhash: Some(self.thumbhash),
             thumbnail: Some(self.thumbnail),
             preview: self.preview,
+            ..ImportOptions::default()
         }
     }
 }

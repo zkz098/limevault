@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{
-    Arc,
+    Arc, Mutex as StdMutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::Duration;
@@ -9,7 +9,7 @@ use std::time::Duration;
 use foldhash::HashSet;
 use opendal::Operator;
 use uuid::Uuid;
-use vault_store::{EvictReport, FileRecord, Vault};
+use vault_store::{EvictReport, Vault};
 
 use crate::{
     config::{RemoteConfig, load_sync_preferences},
@@ -27,6 +27,10 @@ use crate::{
     },
     policy::{SyncRuntimeEnv, load_transfer_policy},
     progress::{SyncPhase, SyncProgress, check_cancelled},
+    remote_cache::{
+        PreparedLocalPush, clear_remote_known_chunks, prepare_local_push_sync,
+        record_remote_known_chunks, remote_scope_key,
+    },
     transfer::{
         TransferControl, download_missing_chunks, evict_synced_local_cache, upload_missing_chunks,
     },
@@ -39,6 +43,7 @@ pub struct SyncEngine {
     vault: Arc<Vault>,
     op: Operator,
     profile_id: Option<String>,
+    config_fingerprint: Option<String>,
     runtime_env: SyncRuntimeEnv,
 }
 
@@ -48,13 +53,27 @@ impl SyncEngine {
             vault,
             op,
             profile_id: None,
+            config_fingerprint: None,
             runtime_env: SyncRuntimeEnv::default(),
         }
     }
 
     pub fn from_config(vault: Arc<Vault>, cfg: &RemoteConfig) -> Result<Self, SyncError> {
         let op = cfg.build_operator()?;
-        Ok(Self::new(vault, op))
+        Ok(Self {
+            vault,
+            op,
+            profile_id: None,
+            config_fingerprint: Some(cfg.target_fingerprint()),
+            runtime_env: SyncRuntimeEnv::default(),
+        })
+    }
+
+    fn remote_scope_key(&self) -> Option<String> {
+        remote_scope_key(
+            self.profile_id.as_deref(),
+            self.config_fingerprint.as_deref(),
+        )
     }
 
     /// Attach a remote profile ID so multi-remote (3-2-1) mirroring tracks per-remote state.
@@ -106,6 +125,12 @@ impl SyncEngine {
         });
 
         let remote_was_new = ensure_remote_header_op(&self.vault, &self.op).await?;
+        if remote_was_new && let Some(scope) = self.remote_scope_key() {
+            let v_clear = Arc::clone(&self.vault);
+            tokio::task::spawn_blocking(move || clear_remote_known_chunks(&v_clear, &scope))
+                .await
+                .map_err(|e| SyncError::Config(format!("clear known chunks panicked: {e}")))??;
+        }
         let (prefs, control, device_id, has_snapshot, crdt, prev_mirror_hash) =
             self.prepare_sync_context().await?;
         let mut report = SyncReport::default();
@@ -231,12 +256,14 @@ impl SyncEngine {
             .await
             .map_err(|e| SyncError::Config(format!("CRDT extract task panicked: {e}")))??;
 
+            let scope = self.remote_scope_key();
             project_converged_state_op(
                 &self.vault,
                 &self.op,
                 &converged,
                 mode,
                 control,
+                scope.as_deref(),
                 new_snapshot.as_deref(),
                 applied_cursors,
                 snapshot_epoch,
@@ -305,7 +332,8 @@ impl SyncEngine {
         if missing.is_empty() {
             return Ok(0);
         }
-        download_missing_chunks(
+        let confirmed = Arc::new(StdMutex::new(Vec::new()));
+        let dl_res = download_missing_chunks(
             &self.vault,
             &self.op,
             missing,
@@ -313,8 +341,21 @@ impl SyncEngine {
             &None,
             &Arc::new(|_| {}),
             &Arc::new(AtomicU64::new(0)),
+            Some(&confirmed),
         )
-        .await
+        .await;
+        if let Some(scope) = self.remote_scope_key() {
+            let downloaded = confirmed.lock().map(|g| g.clone()).unwrap_or_default();
+            if !downloaded.is_empty() {
+                let v_cache = Arc::clone(&self.vault);
+                tokio::task::spawn_blocking(move || {
+                    record_remote_known_chunks(&v_cache, &scope, &downloaded, None)
+                })
+                .await
+                .map_err(|e| SyncError::Config(format!("save hydrate cache panicked: {e}")))??;
+            }
+        }
+        dl_res
     }
 
     /// Sync first, then compact remote `meta/logs/` into a single encrypted `meta/snapshot.enc`.
@@ -369,27 +410,42 @@ impl SyncEngine {
     where
         F: Fn(SyncProgress) + Send + Sync + 'static,
     {
-        let prep = self
+        if let Some(prep) = self
             .prepare_local_push(crdt, remote_was_new, prev_mirror_hash)
-            .await?;
-
-        if let Some((candidate_chunks, delta_bytes, post_push_snap)) = prep {
-            if !candidate_chunks.is_empty() {
-                report.uploaded_chunks += upload_missing_chunks(
+            .await?
+        {
+            if !prep.candidate_chunks.is_empty() {
+                let confirmed = Arc::new(StdMutex::new(Vec::new()));
+                let upload_res = upload_missing_chunks(
                     &self.vault,
                     &self.op,
-                    candidate_chunks,
-                    remote_was_new,
+                    prep.candidate_chunks,
+                    prep.skip_exists_check,
                     control,
                     cancel,
                     on_progress,
                     bytes_counter,
+                    &confirmed,
                 )
-                .await?;
+                .await;
+                if let Some(scope) = self.remote_scope_key() {
+                    let uploaded_ids = confirmed.lock().map(|g| g.clone()).unwrap_or_default();
+                    if !uploaded_ids.is_empty() {
+                        let v_cache = Arc::clone(&self.vault);
+                        tokio::task::spawn_blocking(move || {
+                            record_remote_known_chunks(&v_cache, &scope, &uploaded_ids, None)
+                        })
+                        .await
+                        .map_err(|e| {
+                            SyncError::Config(format!("save known chunks panicked: {e}"))
+                        })??;
+                    }
+                }
+                report.uploaded_chunks += upload_res?;
             }
             check_cancelled(cancel)?;
-            push_encrypted_delta_op(&self.vault, &self.op, device_id, &delta_bytes).await?;
-            if let Some(snap) = post_push_snap {
+            push_encrypted_delta_op(&self.vault, &self.op, device_id, &prep.delta_bytes).await?;
+            if let Some(snap) = prep.post_push_snap {
                 let v_save = Arc::clone(&self.vault);
                 tokio::task::spawn_blocking(move || {
                     v_save.save_sync_state_batch(Some(&snap), &BTreeMap::new())
@@ -407,45 +463,22 @@ impl SyncEngine {
         crdt: &Arc<VaultCrdt>,
         remote_was_new: bool,
         prev_mirror_hash: Option<[u8; 32]>,
-    ) -> Result<Option<(Vec<[u8; 32]>, Vec<u8>, Option<Vec<u8>>)>, SyncError> {
+    ) -> Result<Option<PreparedLocalPush>, SyncError> {
         let v_rec = Arc::clone(&self.vault);
         let c_rec = Arc::clone(crdt);
         let has_profile = self.profile_id.is_some();
+        let scope = self.remote_scope_key();
         tokio::task::spawn_blocking(move || {
             let local_state = collect_local_state_from_vault(&v_rec)?;
-            if let Some(local_delta) =
-                c_rec.reconcile_local_and_export_delta_with_chunks(&local_state)?
-            {
-                let chunks: Vec<[u8; 32]> = if remote_was_new || has_profile {
-                    local_state
-                        .files
-                        .iter()
-                        .flat_map(FileRecord::all_chunk_ids)
-                        .collect()
-                } else {
-                    local_delta.changed_chunks
-                };
-                let snap = c_rec.export_snapshot()?;
-                return Ok(Some((chunks, local_delta.delta_bytes, Some(snap))));
-            }
-            let current_snap = v_rec.load_crdt_snapshot()?;
-            let mirror_stale = has_profile
-                && current_snap
-                    .as_deref()
-                    .is_some_and(|s| Some(*blake3::hash(s).as_bytes()) != prev_mirror_hash);
-            if !(remote_was_new && !local_state.files.is_empty()) && !mirror_stale {
-                return Ok(None);
-            }
-            let all_chunks = local_state
-                .files
-                .iter()
-                .flat_map(FileRecord::all_chunk_ids)
-                .collect();
-            let full_snap = match current_snap {
-                Some(s) => s,
-                None => c_rec.export_snapshot()?,
-            };
-            Ok(Some((all_chunks, full_snap, None)))
+            prepare_local_push_sync(
+                &v_rec,
+                &c_rec,
+                &local_state,
+                remote_was_new,
+                has_profile,
+                prev_mirror_hash,
+                scope.as_deref(),
+            )
         })
         .await
         .map_err(|e| SyncError::Config(format!("reconcile task panicked: {e}")))?

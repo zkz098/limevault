@@ -279,10 +279,18 @@ impl Vault {
         file_id: Uuid,
         new_bytes: &[u8],
     ) -> Result<Option<FileRecord>, StoreError> {
-        if self.get_file(file_id)?.is_none() {
+        let Some(existing) = self.get_file(file_id)? else {
             return Ok(None);
-        }
-        let blob = self.encrypt_stream_to_cas(*file_id.as_bytes(), new_bytes, false)?;
+        };
+        let size_hint = Some(new_bytes.len() as u64);
+        let chunk_size = vault_crypto::select_chunk_size(size_hint, &existing.mime_type);
+        let blob = self.encrypt_stream_to_cas(
+            *file_id.as_bytes(),
+            new_bytes,
+            chunk_size,
+            size_hint,
+            false,
+        )?;
         self.chunks.sync_chunks(&blob.chunks)?;
 
         let mut chunks_to_delete = Vec::new();

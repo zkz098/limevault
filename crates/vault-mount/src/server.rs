@@ -445,7 +445,11 @@ fn handle_put(
         BodyEncoding::Empty => vault.import_reader(path, mime, io::empty()),
         BodyEncoding::ContentLength(len) => {
             let body = ExactBodyReader::new(reader, len);
-            vault.import_reader(path, mime, body)
+            let opts = vault_store::ImportOptions {
+                size_hint: Some(len),
+                ..vault_store::ImportOptions::default()
+            };
+            vault.import_reader_with_options(path, mime, body, opts)
         }
         BodyEncoding::Chunked => {
             let body = ChunkedReader::new(reader, MAX_PUT_BYTES);

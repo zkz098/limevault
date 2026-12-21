@@ -17,9 +17,10 @@ const STREAM_CHANNEL_CAPACITY: usize = 4;
 
 /// Streaming encrypted import writer for large mobile files (videos, audio, PDFs).
 ///
-/// Feeds 256 KiB chunks over a bounded back-pressured channel directly into
-/// `Vault::import_reader_with_options`, keeping RAM usage under ~2 MiB even for multi-GB videos
-/// and ensuring zero plaintext ever touches flash storage.
+/// Feeds plaintext over a bounded back-pressured channel directly into
+/// `Vault::import_reader_with_options` with dynamic chunk sizing (2 MiB for videos, 1 MiB
+/// for other large streams), keeping RAM bounded even for multi-GB videos and ensuring zero
+/// plaintext ever touches flash storage.
 #[derive(uniffi::Object)]
 pub struct ImportStreamWriter {
     aborted: Arc<AtomicBool>,
@@ -42,7 +43,14 @@ impl ImportStreamWriter {
         let mime = resolve_mime(&clean_name, mime_hint.as_deref());
         let virtual_path = format!("/{clean_name}");
 
-        let mut opts = ImportOptions::default();
+        let mut opts = ImportOptions {
+            chunk_size_override: Some(if mime.starts_with("video/") {
+                vault_crypto::LARGE_CHUNK_SIZE
+            } else {
+                vault_crypto::MEDIUM_CHUNK_SIZE
+            }),
+            ..ImportOptions::default()
+        };
         if let Some(m) = meta {
             apply_external_meta(&mut opts, m);
         }
@@ -197,7 +205,8 @@ pub fn import_bytes_into_vault(
     let clean_name = sanitize_name(filename);
     let mime = resolve_mime(&clean_name, mime_hint);
     let virtual_path = format!("/{clean_name}");
-    let opts = build_import_options(&mime, bytes, meta);
+    let mut opts = build_import_options(&mime, bytes, meta);
+    opts.size_hint = Some(bytes.len() as u64);
 
     let rec = vault.import_reader_with_options(virtual_path, mime, bytes, opts)?;
     Ok(rec)

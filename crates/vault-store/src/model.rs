@@ -105,6 +105,10 @@ pub struct ImportOptions {
     pub thumbhash: Option<Vec<u8>>,
     pub thumbnail: Option<DerivativeInput>,
     pub preview: Option<DerivativeInput>,
+    /// Optional expected plaintext byte size for dynamic chunk-size selection.
+    pub size_hint: Option<u64>,
+    /// Optional explicit plaintext chunk size override (clamped to valid bounds).
+    pub chunk_size_override: Option<u32>,
 }
 
 /// Encrypted metadata record stored inside the page-encrypted `redb` database.

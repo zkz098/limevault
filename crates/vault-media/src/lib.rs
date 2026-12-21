@@ -164,9 +164,10 @@ pub fn import_rgba_frame_to_vault(
     frame: &RgbaImageBuf,
 ) -> Result<FileRecord, MediaError> {
     let png = encode_rgba_as_png(frame)?;
-    let options = process_image_bytes(&png)
+    let mut options = process_image_bytes(&png)
         .map(ProcessedImage::into_import_options)
         .unwrap_or_default();
+    options.size_hint = Some(png.len() as u64);
     let rec = vault.prepare_reader_with_options(
         virtual_path.to_string(),
         "image/png".to_string(),
@@ -185,13 +186,14 @@ pub fn import_bytes_to_vault(
     mime_type: &str,
     bytes: &[u8],
 ) -> Result<FileRecord, MediaError> {
-    let options = if is_supported_image_mime(mime_type) {
+    let mut options = if is_supported_image_mime(mime_type) {
         process_image_bytes(bytes)
             .map(ProcessedImage::into_import_options)
             .unwrap_or_default()
     } else {
         ImportOptions::default()
     };
+    options.size_hint = Some(bytes.len() as u64);
     let rec = vault.prepare_reader_with_options(
         virtual_path.to_string(),
         mime_type.to_string(),
@@ -221,7 +223,7 @@ fn prepare_with_default_vpath(
     virtual_path: Option<&str>,
     mime: String,
     bytes: &[u8],
-    options: ImportOptions,
+    mut options: ImportOptions,
 ) -> Result<FileRecord, MediaError> {
     let default_name = src
         .file_name()
@@ -230,6 +232,9 @@ fn prepare_with_default_vpath(
     let vpath = virtual_path
         .map(str::to_string)
         .unwrap_or_else(|| format!("/{default_name}"));
+    if options.size_hint.is_none() {
+        options.size_hint = Some(bytes.len() as u64);
+    }
     Ok(vault.prepare_reader_with_options(vpath, mime, bytes, options)?)
 }
 

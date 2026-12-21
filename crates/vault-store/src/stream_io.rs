@@ -5,16 +5,28 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use uuid::Uuid;
-use vault_crypto::{EncryptedChunkStream, random_bytes_16};
+use vault_crypto::{
+    AEAD_TAG_LEN, EncryptedChunkStream, FileChunkCipher, FileCryptoContext, FileDek,
+    random_bytes_16, select_chunk_size,
+};
 use zeroize::Zeroizing;
 
 use crate::{
     cas::{CasFileChunkSource, encode_hex},
     error::StoreError,
-    model::{EncryptedAssetRef, FileRecord},
-    util::sync_dir,
+    model::{DerivativeInput, EncryptedAssetRef, FileRecord},
+    util::{read_chunk_into, sync_dir},
     vault::Vault,
 };
+
+pub(crate) struct EncryptedBlobMeta {
+    pub(crate) dek: FileDek,
+    pub(crate) nonce_prefix: [u8; 16],
+    pub(crate) chunk_size: u32,
+    pub(crate) plain_size: u64,
+    pub(crate) plain_blake3: [u8; 32],
+    pub(crate) chunks: Vec<[u8; 32]>,
+}
 
 impl Vault {
     /// Open a memory-only, seekable decrypting stream (`Read + Seek`) for a stored file.
@@ -142,5 +154,98 @@ impl Vault {
             sync_dir(parent)?;
         }
         Ok(total)
+    }
+
+    pub(crate) fn encrypt_stream_to_cas<R: Read>(
+        &self,
+        object_id: [u8; 16],
+        mut reader: R,
+        chunk_size: u32,
+        size_hint: Option<u64>,
+        sync_chunks: bool,
+    ) -> Result<EncryptedBlobMeta, StoreError> {
+        let dek = FileDek::generate();
+        let nonce_prefix = random_bytes_16();
+        let max_chunk = chunk_size.max(1) as usize;
+        let initial_cap = size_hint
+            .map(|s| usize::try_from(s).unwrap_or(max_chunk).min(max_chunk))
+            .unwrap_or(64 * 1024)
+            .min(max_chunk);
+
+        let cipher = FileChunkCipher::new(FileCryptoContext {
+            vault_id: self.vault_id,
+            file_id: object_id,
+            dek: dek.clone(),
+            nonce_prefix,
+            chunk_size,
+            plain_size: 0,
+        });
+
+        let mut plain_hasher = blake3::Hasher::new();
+        let mut chunk_ids: Vec<[u8; 32]> = Vec::new();
+        let mut total_plain = 0u64;
+
+        let mut current = Zeroizing::new(Vec::with_capacity(initial_cap));
+        let mut next = Zeroizing::new(Vec::new());
+        let mut ciphertext = Vec::with_capacity(initial_cap + AEAD_TAG_LEN);
+
+        read_chunk_into(&mut reader, &mut current, max_chunk)?;
+        let mut chunk_index = 0u64;
+
+        while !current.is_empty() {
+            read_chunk_into(&mut reader, &mut next, max_chunk)?;
+            let is_final = next.is_empty();
+
+            plain_hasher.update(&current);
+            total_plain += current.len() as u64;
+
+            cipher.encrypt_into(chunk_index, is_final, &current, &mut ciphertext)?;
+            let chunk_id = self.keys.compute_chunk_id(&ciphertext);
+            self.chunks
+                .put_chunk_with_sync(&chunk_id, &ciphertext, sync_chunks)?;
+            chunk_ids.push(chunk_id);
+
+            std::mem::swap(&mut current, &mut next);
+            chunk_index += 1;
+        }
+
+        let plain_blake3 = *plain_hasher.finalize().as_bytes();
+        Ok(EncryptedBlobMeta {
+            dek,
+            nonce_prefix,
+            chunk_size,
+            plain_size: total_plain,
+            plain_blake3,
+            chunks: chunk_ids,
+        })
+    }
+
+    pub(crate) fn encrypt_derivative_to_cas(
+        &self,
+        deriv: DerivativeInput,
+        sync_chunks: bool,
+    ) -> Result<EncryptedAssetRef, StoreError> {
+        let asset_id = *Uuid::now_v7().as_bytes();
+        let size_hint = Some(deriv.bytes.len() as u64);
+        let chunk_size = select_chunk_size(size_hint, &deriv.mime_type);
+        let blob = self.encrypt_stream_to_cas(
+            asset_id,
+            deriv.bytes.as_slice(),
+            chunk_size,
+            size_hint,
+            sync_chunks,
+        )?;
+        Ok(EncryptedAssetRef {
+            asset_id,
+            mime_type: deriv.mime_type,
+            width: deriv.width,
+            height: deriv.height,
+            plain_size: blob.plain_size,
+            plain_blake3: blob.plain_blake3,
+            chunk_size: blob.chunk_size,
+            dek: *blob.dek.as_bytes(),
+            nonce_prefix: blob.nonce_prefix,
+            chunks: blob.chunks,
+        })
     }
 }

@@ -7,7 +7,7 @@ use opendal::{
     services,
 };
 use serde::{Deserialize, Serialize};
-use vault_store::Vault;
+use vault_store::{Vault, encode_hex};
 
 use crate::error::SyncError;
 
@@ -205,6 +205,79 @@ impl RemoteConfig {
             } => format!("Aliyun OSS: {bucket} @ {endpoint}{root}"),
         }
     }
+
+    /// Stable hash of this remote's target location (excluding volatile OAuth tokens/secrets),
+    /// used to scope per-remote known-chunk caches.
+    pub(crate) fn target_fingerprint(&self) -> String {
+        let mut h = blake3::Hasher::new();
+        match self {
+            Self::Fs { root } => {
+                h.update(b"fs\0");
+                h.update(root.to_string_lossy().as_bytes());
+            }
+            Self::WebDav { endpoint, root, .. } => {
+                h.update(b"webdav\0");
+                h.update(endpoint.trim().as_bytes());
+                h.update(b"\0");
+                h.update(normalize_remote_root(root).as_bytes());
+            }
+            Self::S3 {
+                endpoint,
+                region,
+                bucket,
+                root,
+                ..
+            } => {
+                h.update(b"s3\0");
+                h.update(endpoint.trim().as_bytes());
+                h.update(b"\0");
+                h.update(region.trim().as_bytes());
+                h.update(b"\0");
+                h.update(bucket.trim().as_bytes());
+                h.update(b"\0");
+                h.update(normalize_remote_root(root).as_bytes());
+            }
+            Self::GDrive { root, .. } => {
+                h.update(b"gdrive\0");
+                h.update(normalize_remote_root(root).as_bytes());
+            }
+            Self::OneDrive { root, .. } => {
+                h.update(b"onedrive\0");
+                h.update(normalize_remote_root(root).as_bytes());
+            }
+            Self::Dropbox { root, .. } => {
+                h.update(b"dropbox\0");
+                h.update(normalize_remote_root(root).as_bytes());
+            }
+            Self::B2 {
+                bucket,
+                bucket_id,
+                root,
+                ..
+            } => {
+                h.update(b"b2\0");
+                h.update(bucket.trim().as_bytes());
+                h.update(b"\0");
+                h.update(bucket_id.trim().as_bytes());
+                h.update(b"\0");
+                h.update(normalize_remote_root(root).as_bytes());
+            }
+            Self::Oss {
+                endpoint,
+                bucket,
+                root,
+                ..
+            } => {
+                h.update(b"oss\0");
+                h.update(endpoint.trim().as_bytes());
+                h.update(b"\0");
+                h.update(bucket.trim().as_bytes());
+                h.update(b"\0");
+                h.update(normalize_remote_root(root).as_bytes());
+            }
+        }
+        encode_hex(&h.finalize().as_bytes()[..16])
+    }
 }
 
 /// Persist `RemoteConfig` encrypted-at-rest inside the vault's page-encrypted `redb` database.
@@ -256,7 +329,7 @@ fn require_non_empty(value: &str, field: &str) -> Result<(), SyncError> {
 fn apply_network_layers(op: Operator) -> Operator {
     op.layer(
         TimeoutLayer::new()
-            .with_timeout(Duration::from_secs(30))
+            .with_timeout(Duration::from_secs(60))
             .with_io_timeout(Duration::from_secs(120)),
     )
     .layer(

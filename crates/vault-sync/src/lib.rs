@@ -19,6 +19,7 @@ pub mod p2p_protocol;
 pub mod p2p_sync;
 pub mod policy;
 pub mod progress;
+mod remote_cache;
 pub mod remotes;
 pub mod transfer;
 pub mod updater;

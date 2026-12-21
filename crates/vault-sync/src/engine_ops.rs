@@ -9,7 +9,7 @@ use foldhash::{HashMap, HashMapExt, HashSet};
 use futures::stream::{self, StreamExt, TryStreamExt};
 use opendal::{EntryMode, Operator};
 use vault_crypto::VaultHeader;
-use vault_store::{SyncedProjection, Vault};
+use vault_store::{FileRecord, SyncedProjection, Vault};
 
 use crate::{
     config::SyncMode,
@@ -20,6 +20,7 @@ use crate::{
         REMOTE_LOGS_PREFIX, parse_remote_log_path, remote_log_path, save_local_snapshot_epoch,
     },
     progress::{SyncPhase, SyncProgress, check_cancelled},
+    remote_cache::record_remote_known_chunks,
     transfer::{
         CHUNK_TRANSFER_CONCURRENCY, TransferControl, desired_chunks_for_mode,
         download_missing_chunks,
@@ -189,6 +190,7 @@ pub(crate) async fn project_converged_state_op<F>(
     converged: &ConvergedVaultState,
     mode: SyncMode,
     control: &TransferControl,
+    remote_scope: Option<&str>,
     crdt_snapshot: Option<&[u8]>,
     peer_cursors: &BTreeMap<[u8; 16], u64>,
     snapshot_epoch: Option<u64>,
@@ -217,17 +219,44 @@ where
     .await
     .map_err(|e| SyncError::Config(format!("check missing chunks panicked: {e}")))?;
 
-    if !missing_chunks.is_empty() {
-        report.downloaded_chunks += download_missing_chunks(
-            vault,
-            op,
-            missing_chunks,
-            control,
-            cancel,
-            on_progress,
-            bytes_counter,
+    let confirmed_dl = Arc::new(StdMutex::new(Vec::new()));
+    let dl_res = if !missing_chunks.is_empty() {
+        Some(
+            download_missing_chunks(
+                vault,
+                op,
+                missing_chunks,
+                control,
+                cancel,
+                on_progress,
+                bytes_counter,
+                Some(&confirmed_dl),
+            )
+            .await,
         )
-        .await?;
+    } else {
+        None
+    };
+
+    if let Some(scope) = remote_scope {
+        let downloaded = confirmed_dl.lock().map(|g| g.clone()).unwrap_or_default();
+        if !downloaded.is_empty() || dl_res.is_none() {
+            let live_chunks: HashSet<[u8; 32]> = converged
+                .files
+                .values()
+                .flat_map(FileRecord::all_chunk_ids)
+                .collect();
+            let v_cache = Arc::clone(vault);
+            let sc = scope.to_string();
+            tokio::task::spawn_blocking(move || {
+                record_remote_known_chunks(&v_cache, &sc, &downloaded, Some(&live_chunks))
+            })
+            .await
+            .map_err(|e| SyncError::Config(format!("save known chunks panicked: {e}")))??;
+        }
+    }
+    if let Some(res) = dl_res {
+        report.downloaded_chunks += res?;
     }
 
     check_cancelled(cancel)?;

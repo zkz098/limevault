@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use uuid::Uuid;
-use vault_crypto::{FileChunkCipher, VaultKeys, random_bytes_32};
+use vault_crypto::{FileChunkCipher, VaultKeys, cache_chunks_for_budget, random_bytes_32};
 use vault_store::{ChunkStore, FileRecord, Vault, encode_hex};
 use zeroize::Zeroizing;
 
@@ -17,7 +17,9 @@ use crate::MediaError;
 
 const MAX_HTTP_LINE_BYTES: usize = 8 * 1024;
 const MAX_HTTP_HEADERS: usize = 64;
-const SHARED_CHUNK_CACHE_CAP: usize = 16; // 16 * 256 KiB = 4 MiB shared across connections
+const SHARED_CHUNK_CACHE_BUDGET_BYTES: usize = 8 * 1024 * 1024;
+const SHARED_CHUNK_CACHE_MIN_CHUNKS: usize = 2;
+const SHARED_CHUNK_CACHE_MAX_CHUNKS: usize = 16;
 const INITIAL_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const KEEP_ALIVE_READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -34,12 +36,19 @@ struct SharedRangeSource {
     plain_size: u64,
     mime_type: String,
     expected_path: String,
+    cache_cap: usize,
     cache: Mutex<VecDeque<(u64, SharedPlainChunk)>>,
 }
 
 impl SharedRangeSource {
     fn new(vault: &Vault, rec: &FileRecord, expected_path: String) -> Result<Self, MediaError> {
         let ctx = rec.crypto_context(vault.vault_id());
+        let cache_cap = cache_chunks_for_budget(
+            ctx.chunk_size,
+            SHARED_CHUNK_CACHE_BUDGET_BYTES,
+            SHARED_CHUNK_CACHE_MIN_CHUNKS,
+            SHARED_CHUNK_CACHE_MAX_CHUNKS,
+        );
         let chunk_count = ctx
             .chunk_count()
             .map_err(|e| MediaError::Video(e.to_string()))?;
@@ -52,7 +61,8 @@ impl SharedRangeSource {
             plain_size: rec.plain_size,
             mime_type: rec.mime_type.clone(),
             expected_path,
-            cache: Mutex::new(VecDeque::with_capacity(SHARED_CHUNK_CACHE_CAP)),
+            cache_cap,
+            cache: Mutex::new(VecDeque::with_capacity(cache_cap)),
         })
     }
 
@@ -102,7 +112,7 @@ impl SharedRangeSource {
         if let Ok(mut guard) = self.cache.lock()
             && !guard.iter().any(|(idx, _)| *idx == chunk_index)
         {
-            if guard.len() >= SHARED_CHUNK_CACHE_CAP {
+            if guard.len() >= self.cache_cap {
                 guard.pop_front();
             }
             guard.push_back((chunk_index, Arc::clone(&arc_plain)));
@@ -445,4 +455,69 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+    use vault_crypto::{Argon2Params, DEFAULT_CHUNK_SIZE, LARGE_CHUNK_SIZE, MAX_CHUNK_SIZE};
+    use vault_store::ImportOptions;
+
+    use super::*;
+
+    #[test]
+    fn range_server_uses_byte_budgeted_cache_for_large_chunks() {
+        let dir = tempdir().unwrap();
+        let (vault, _) =
+            Vault::init(dir.path(), b"range-dyn-pw", Argon2Params::fast_for_tests()).unwrap();
+        let vault = Arc::new(vault);
+
+        let payload: Vec<u8> = (0..2_300_000u32)
+            .map(|i| (i.wrapping_mul(41) & 0xff) as u8)
+            .collect();
+        let rec = vault
+            .import_reader_with_options(
+                "/big.mp4",
+                "video/mp4",
+                payload.as_slice(),
+                ImportOptions {
+                    size_hint: Some(payload.len() as u64),
+                    chunk_size_override: Some(LARGE_CHUNK_SIZE),
+                    ..ImportOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(rec.chunk_size, LARGE_CHUNK_SIZE);
+        assert_eq!(rec.chunks.len(), 2);
+
+        let src_2m = SharedRangeSource::new(&vault, &rec, "/p/stream".into()).unwrap();
+        assert_eq!(src_2m.cache_cap, 4); // 8 MiB / 2 MiB = 4 chunks
+
+        let mut rec_4m = rec.clone();
+        rec_4m.chunk_size = MAX_CHUNK_SIZE;
+        let src_4m = SharedRangeSource::new(&vault, &rec_4m, "/p/stream".into()).unwrap();
+        assert_eq!(src_4m.cache_cap, 2); // 8 MiB / 4 MiB = 2 chunks
+
+        let mut rec_256k = rec.clone();
+        rec_256k.chunk_size = DEFAULT_CHUNK_SIZE;
+        let src_256k = SharedRangeSource::new(&vault, &rec_256k, "/p/stream".into()).unwrap();
+        assert_eq!(src_256k.cache_cap, SHARED_CHUNK_CACHE_MAX_CHUNKS);
+
+        let server = EncryptedRangeServer::start(Arc::clone(&vault), rec.uuid()).unwrap();
+        let path = server
+            .url()
+            .strip_prefix(&format!("http://{}", server.addr()))
+            .unwrap()
+            .to_string();
+        let mut conn = TcpStream::connect(server.addr()).unwrap();
+        write!(
+            conn,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2097000-2097511\r\n\r\n"
+        )
+        .unwrap();
+        let mut resp = Vec::new();
+        conn.read_to_end(&mut resp).unwrap();
+        let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        assert_eq!(&resp[split + 4..], &payload[2_097_000..2_097_512]);
+    }
 }

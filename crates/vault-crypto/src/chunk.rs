@@ -9,12 +9,66 @@ use zeroize::Zeroizing;
 
 use crate::{error::CryptoError, keys::FileDek};
 
-/// Default plaintext chunk size (256 KiB), optimized for random Seek and video streaming.
+/// Default plaintext chunk size (256 KiB), optimized for random Seek and small/unknown-length streams.
 pub const DEFAULT_CHUNK_SIZE: u32 = 256 * 1024;
+/// Medium plaintext chunk size (1 MiB) for medium files and seek-sensitive media.
+pub const MEDIUM_CHUNK_SIZE: u32 = 1024 * 1024;
+/// Large plaintext chunk size (2 MiB) for larger files and seek-sensitive videos.
+pub const LARGE_CHUNK_SIZE: u32 = 2 * 1024 * 1024;
+/// Maximum dynamic plaintext chunk size (4 MiB) for large files and S3 throughput optimization.
+pub const MAX_CHUNK_SIZE: u32 = 4 * 1024 * 1024;
 /// XChaCha20-Poly1305 authentication tag length.
 pub const AEAD_TAG_LEN: usize = 16;
-/// Default number of decrypted chunks retained in memory for read-ahead/seek locality.
+/// Default maximum number of decrypted chunks retained in memory for read-ahead/seek locality.
 pub const DEFAULT_STREAM_CACHE_CHUNKS: usize = 4;
+/// Default byte budget (4 MiB) for [`EncryptedChunkStream`] decrypted-chunk LRU caching.
+pub const DEFAULT_STREAM_CACHE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Select an adaptive plaintext chunk size from an optional byte-length hint and MIME type.
+///
+/// Unknown-length streams (`None`) stay at 256 KiB to avoid speculative multi-MiB buffering,
+/// while known-size payloads scale up to 1–4 MiB to reduce S3 request overhead and metadata bloat.
+pub fn select_chunk_size(size_hint: Option<u64>, mime_type: &str) -> u32 {
+    let Some(size) = size_hint else {
+        return DEFAULT_CHUNK_SIZE;
+    };
+    let seek_sensitive = mime_type.starts_with("video/")
+        || mime_type.starts_with("audio/")
+        || mime_type == "application/pdf";
+
+    if size <= u64::from(DEFAULT_CHUNK_SIZE) {
+        DEFAULT_CHUNK_SIZE
+    } else if size <= u64::from(MEDIUM_CHUNK_SIZE) {
+        MEDIUM_CHUNK_SIZE
+    } else if size <= 16 * 1024 * 1024 {
+        if seek_sensitive {
+            MEDIUM_CHUNK_SIZE
+        } else {
+            LARGE_CHUNK_SIZE
+        }
+    } else if size <= 128 * 1024 * 1024 {
+        if seek_sensitive {
+            LARGE_CHUNK_SIZE
+        } else {
+            MAX_CHUNK_SIZE
+        }
+    } else {
+        MAX_CHUNK_SIZE
+    }
+}
+
+/// Compute how many chunks of `chunk_size` fit inside `budget_bytes`, clamped to `[min_chunks, max_chunks]`.
+pub fn cache_chunks_for_budget(
+    chunk_size: u32,
+    budget_bytes: usize,
+    min_chunks: usize,
+    max_chunks: usize,
+) -> usize {
+    let cs = (chunk_size as usize).max(1);
+    let min = min_chunks.max(1);
+    let max = max_chunks.max(min);
+    (budget_bytes / cs).clamp(min, max)
+}
 
 /// Cryptographic binding parameters for a single encrypted file.
 #[derive(Debug, Clone)]
@@ -232,7 +286,22 @@ pub struct EncryptedChunkStream<S: ChunkSource> {
 
 impl<S: ChunkSource> EncryptedChunkStream<S> {
     pub fn new(ctx: FileCryptoContext, source: S) -> Result<Self, CryptoError> {
-        Self::with_cache_capacity(ctx, source, DEFAULT_STREAM_CACHE_CHUNKS)
+        let cap = cache_chunks_for_budget(
+            ctx.chunk_size,
+            DEFAULT_STREAM_CACHE_BYTES,
+            1,
+            DEFAULT_STREAM_CACHE_CHUNKS,
+        );
+        Self::with_cache_capacity(ctx, source, cap)
+    }
+
+    pub fn with_byte_budget(
+        ctx: FileCryptoContext,
+        source: S,
+        budget_bytes: usize,
+    ) -> Result<Self, CryptoError> {
+        let cap = cache_chunks_for_budget(ctx.chunk_size, budget_bytes, 1, usize::MAX);
+        Self::with_cache_capacity(ctx, source, cap)
     }
 
     pub fn with_cache_capacity(
@@ -249,6 +318,10 @@ impl<S: ChunkSource> EncryptedChunkStream<S> {
             cache_capacity: cache_capacity.max(1),
             cache: VecDeque::new(),
         })
+    }
+
+    pub fn cache_capacity(&self) -> usize {
+        self.cache_capacity
     }
 
     pub fn plain_size(&self) -> u64 {

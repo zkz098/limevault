@@ -3,7 +3,18 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use vault_crypto::random_bytes_16;
+use vault_crypto::{MAX_CHUNK_SIZE, random_bytes_16, select_chunk_size};
+
+pub(crate) fn resolve_chunk_size(
+    size_hint: Option<u64>,
+    mime_type: &str,
+    override_size: Option<u32>,
+) -> u32 {
+    match override_size {
+        Some(sz) => sz.clamp(16 * 1024, MAX_CHUNK_SIZE),
+        None => select_chunk_size(size_hint, mime_type),
+    }
+}
 
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -44,16 +55,52 @@ pub(crate) fn read_chunk_into<R: Read>(
     buf: &mut Vec<u8>,
     max_len: usize,
 ) -> io::Result<usize> {
-    buf.resize(max_len, 0);
+    const INITIAL_STEP: usize = 64 * 1024;
+    if max_len == 0 {
+        buf.clear();
+        return Ok(0);
+    }
+    if buf.capacity() >= max_len {
+        buf.resize(max_len, 0);
+        let mut filled = 0usize;
+        while filled < max_len {
+            match reader.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    buf.truncate(filled);
+                    return Err(e);
+                }
+            }
+        }
+        buf.truncate(filled);
+        return Ok(filled);
+    }
+
     let mut filled = 0usize;
+    buf.clear();
     while filled < max_len {
-        match reader.read(&mut buf[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                buf.truncate(filled);
-                return Err(e);
+        let next_cap = if filled == 0 {
+            INITIAL_STEP.min(max_len)
+        } else {
+            (buf.len().saturating_mul(2)).min(max_len)
+        };
+        if buf.len() < next_cap {
+            buf.resize(next_cap, 0);
+        }
+        while filled < next_cap {
+            match reader.read(&mut buf[filled..next_cap]) {
+                Ok(0) => {
+                    buf.truncate(filled);
+                    return Ok(filled);
+                }
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    buf.truncate(filled);
+                    return Err(e);
+                }
             }
         }
     }

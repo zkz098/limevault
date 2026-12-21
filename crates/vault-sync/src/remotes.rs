@@ -14,6 +14,7 @@ use crate::{
     oauth::{DEFAULT_REFRESH_LEEWAY_SECS, OAuthProvider, OAuthTokenBundle, refresh_access_token},
     policy::{SyncRuntimeEnv, load_transfer_policy},
     progress::{SyncProgress, check_cancelled},
+    remote_cache::remove_profile_sync_cache,
 };
 
 const REMOTE_PROFILES_KEY: &str = "remote_profiles_v1";
@@ -209,17 +210,21 @@ pub fn upsert_remote_profile(vault: &Vault, profile: RemoteProfile) -> Result<()
 /// Remove a remote profile by `id`. Returns `true` if a profile was removed.
 pub fn remove_remote_profile(vault: &Vault, profile_id: &str) -> Result<bool, SyncError> {
     let mut profiles = load_remote_profiles(vault)?;
-    let before = profiles.len();
-    profiles.retain(|p| p.id != profile_id);
-    if profiles.len() == before {
+    let removed_fp = profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .map(|p| p.config.target_fingerprint());
+    let Some(fp) = removed_fp else {
         return Ok(false);
-    }
+    };
+    profiles.retain(|p| p.id != profile_id);
     if !profiles.iter().any(|p| p.role == RemoteRole::Primary)
         && let Some(first) = profiles.first_mut()
     {
         first.role = RemoteRole::Primary;
     }
     save_remote_profiles(vault, &profiles)?;
+    remove_profile_sync_cache(vault, profile_id, &fp)?;
     Ok(true)
 }
 

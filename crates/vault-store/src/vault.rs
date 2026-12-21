@@ -5,11 +5,7 @@ use std::sync::RwLock;
 
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata};
 use uuid::Uuid;
-use vault_crypto::{
-    AEAD_TAG_LEN, Argon2Params, DEFAULT_CHUNK_SIZE, FileChunkCipher, FileCryptoContext, FileDek,
-    RecoveryKey, VaultHeader, VaultKeys, VaultMasterKey, random_bytes_16,
-};
-use zeroize::Zeroizing;
+use vault_crypto::{Argon2Params, RecoveryKey, VaultHeader, VaultKeys, VaultMasterKey};
 
 use crate::{
     audit::{AuditEvent, record_audit_in_db},
@@ -17,26 +13,17 @@ use crate::{
     cas::ChunkStore,
     encrypted_backend::EncryptedPageBackend,
     error::StoreError,
-    model::{DerivativeInput, EncryptedAssetRef, FileRecord, ImportOptions, MediaMeta, VaultStats},
+    model::{FileRecord, ImportOptions, MediaMeta, VaultStats},
     tables::{
         CHUNK_REFCOUNT_TABLE, FILES_TABLE, TIMELINE_TABLE, TRASH_TABLE, cleanup_file_org_in_txn,
         init_all_tables,
     },
-    util::{guess_mime, normalize_virtual_path, read_chunk_into, unix_now, write_atomic},
+    util::{guess_mime, normalize_virtual_path, resolve_chunk_size, unix_now, write_atomic},
 };
 
 pub(crate) const HEADER_FILENAME: &str = "vault.header";
 const INDEX_FILENAME: &str = "index.redb.enc";
 const CHUNKS_DIRNAME: &str = "chunks";
-
-pub(crate) struct EncryptedBlobMeta {
-    pub(crate) dek: FileDek,
-    pub(crate) nonce_prefix: [u8; 16],
-    pub(crate) chunk_size: u32,
-    pub(crate) plain_size: u64,
-    pub(crate) plain_blake3: [u8; 32],
-    pub(crate) chunks: Vec<[u8; 32]>,
-}
 
 /// Unlocked handle to a LimeVault directory.
 pub struct Vault {
@@ -266,7 +253,15 @@ impl Vault {
         let mime_type = mime_type.into();
 
         let file_id = *Uuid::now_v7().as_bytes();
-        let blob = self.encrypt_stream_to_cas(file_id, reader, sync_chunks)?;
+        let chunk_size =
+            resolve_chunk_size(options.size_hint, &mime_type, options.chunk_size_override);
+        let blob = self.encrypt_stream_to_cas(
+            file_id,
+            reader,
+            chunk_size,
+            options.size_hint,
+            sync_chunks,
+        )?;
 
         let thumbnail = match options.thumbnail {
             Some(deriv) => Some(self.encrypt_derivative_to_cas(deriv, sync_chunks)?),
@@ -327,86 +322,6 @@ impl Vault {
         self.commit_batch_entries(&entries)
     }
 
-    pub(crate) fn encrypt_stream_to_cas<R: Read>(
-        &self,
-        object_id: [u8; 16],
-        mut reader: R,
-        sync_chunks: bool,
-    ) -> Result<EncryptedBlobMeta, StoreError> {
-        let dek = FileDek::generate();
-        let nonce_prefix = random_bytes_16();
-        let chunk_size = DEFAULT_CHUNK_SIZE;
-        let max_chunk = chunk_size as usize;
-
-        let cipher = FileChunkCipher::new(FileCryptoContext {
-            vault_id: self.vault_id,
-            file_id: object_id,
-            dek: dek.clone(),
-            nonce_prefix,
-            chunk_size,
-            plain_size: 0,
-        });
-
-        let mut plain_hasher = blake3::Hasher::new();
-        let mut chunk_ids: Vec<[u8; 32]> = Vec::new();
-        let mut total_plain = 0u64;
-
-        let mut current = Zeroizing::new(Vec::with_capacity(max_chunk));
-        let mut next = Zeroizing::new(Vec::with_capacity(max_chunk));
-        let mut ciphertext = Vec::with_capacity(max_chunk + AEAD_TAG_LEN);
-
-        read_chunk_into(&mut reader, &mut current, max_chunk)?;
-        let mut chunk_index = 0u64;
-
-        while !current.is_empty() {
-            read_chunk_into(&mut reader, &mut next, max_chunk)?;
-            let is_final = next.is_empty();
-
-            plain_hasher.update(&current);
-            total_plain += current.len() as u64;
-
-            cipher.encrypt_into(chunk_index, is_final, &current, &mut ciphertext)?;
-            let chunk_id = self.keys.compute_chunk_id(&ciphertext);
-            self.chunks
-                .put_chunk_with_sync(&chunk_id, &ciphertext, sync_chunks)?;
-            chunk_ids.push(chunk_id);
-
-            std::mem::swap(&mut current, &mut next);
-            chunk_index += 1;
-        }
-
-        let plain_blake3 = *plain_hasher.finalize().as_bytes();
-        Ok(EncryptedBlobMeta {
-            dek,
-            nonce_prefix,
-            chunk_size,
-            plain_size: total_plain,
-            plain_blake3,
-            chunks: chunk_ids,
-        })
-    }
-
-    fn encrypt_derivative_to_cas(
-        &self,
-        deriv: DerivativeInput,
-        sync_chunks: bool,
-    ) -> Result<EncryptedAssetRef, StoreError> {
-        let asset_id = *Uuid::now_v7().as_bytes();
-        let blob = self.encrypt_stream_to_cas(asset_id, deriv.bytes.as_slice(), sync_chunks)?;
-        Ok(EncryptedAssetRef {
-            asset_id,
-            mime_type: deriv.mime_type,
-            width: deriv.width,
-            height: deriv.height,
-            plain_size: blob.plain_size,
-            plain_blake3: blob.plain_blake3,
-            chunk_size: blob.chunk_size,
-            dek: *blob.dek.as_bytes(),
-            nonce_prefix: blob.nonce_prefix,
-            chunks: blob.chunks,
-        })
-    }
-
     /// Convenience helper to import a file from disk into the vault.
     pub fn import_file(
         &self,
@@ -433,7 +348,7 @@ impl Vault {
         &self,
         source_path: impl AsRef<Path>,
         virtual_path: Option<&str>,
-        options: ImportOptions,
+        mut options: ImportOptions,
     ) -> Result<FileRecord, StoreError> {
         let src = source_path.as_ref();
         let default_name = src
@@ -445,6 +360,9 @@ impl Vault {
             .unwrap_or_else(|| format!("/{default_name}"));
         let mime = guess_mime(src);
         let file = File::open(src)?;
+        if options.size_hint.is_none() {
+            options.size_hint = file.metadata().ok().map(|m| m.len());
+        }
         self.prepare_reader_with_options(vpath, mime, file, options)
     }
 

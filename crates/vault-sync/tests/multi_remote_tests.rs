@@ -231,3 +231,318 @@ async fn secrets_and_mfa_entries_converge_across_devices_via_crdt() {
     assert_eq!(synced[0].password, "S3cur3!Pass");
     assert!(synced[0].totp.is_some());
 }
+
+#[derive(Clone, Debug, Default)]
+struct ChunkOpCounters {
+    chunk_stats: Arc<std::sync::atomic::AtomicUsize>,
+    chunk_writes: Arc<std::sync::atomic::AtomicUsize>,
+    fail_after_writes: Arc<std::sync::atomic::AtomicUsize>,
+    stat_paths: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl ChunkOpCounters {
+    fn reset(&self) {
+        self.chunk_stats
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        self.chunk_writes
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut guard) = self.stat_paths.lock() {
+            guard.clear();
+        }
+    }
+
+    fn stats(&self) -> usize {
+        self.chunk_stats.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn writes(&self) -> usize {
+        self.chunk_writes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn stat_paths(&self) -> Vec<String> {
+        self.stat_paths
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CountingLayer(ChunkOpCounters);
+
+impl opendal::raw::Layer for CountingLayer {
+    fn apply_service(&self, inner: opendal::raw::Servicer) -> opendal::raw::Servicer {
+        Arc::new(CountingService {
+            inner,
+            counters: self.0.clone(),
+        })
+    }
+}
+
+#[derive(Debug)]
+struct CountingService {
+    inner: opendal::raw::Servicer,
+    counters: ChunkOpCounters,
+}
+
+impl opendal::raw::Service for CountingService {
+    type Reader = opendal::raw::oio::Reader;
+    type Writer = opendal::raw::oio::Writer;
+    type Lister = opendal::raw::oio::Lister;
+    type Deleter = opendal::raw::oio::Deleter;
+    type Copier = opendal::raw::oio::Copier;
+    type Composer = opendal::raw::oio::Composer;
+
+    fn info(&self) -> opendal::raw::ServiceInfo {
+        self.inner.info()
+    }
+
+    fn capability(&self) -> opendal::Capability {
+        self.inner.capability()
+    }
+
+    fn hints(&self) -> opendal::Hints {
+        self.inner.hints()
+    }
+
+    async fn create_dir(
+        &self,
+        ctx: &opendal::OperationContext,
+        path: &str,
+        args: opendal::raw::OpCreateDir,
+    ) -> opendal::Result<opendal::raw::RpCreateDir> {
+        self.inner.create_dir(ctx, path, args).await
+    }
+
+    fn read(
+        &self,
+        ctx: &opendal::OperationContext,
+        path: &str,
+        args: opendal::raw::OpRead,
+    ) -> opendal::Result<Self::Reader> {
+        self.inner.read(ctx, path, args)
+    }
+
+    fn write(
+        &self,
+        ctx: &opendal::OperationContext,
+        path: &str,
+        args: opendal::raw::OpWrite,
+    ) -> opendal::Result<Self::Writer> {
+        if path.starts_with("chunks/") {
+            let n = self
+                .counters
+                .chunk_writes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            let limit = self
+                .counters
+                .fail_after_writes
+                .load(std::sync::atomic::Ordering::SeqCst);
+            if limit > 0 && n > limit {
+                return Err(opendal::Error::new(
+                    opendal::ErrorKind::Unexpected,
+                    "injected write failure",
+                ));
+            }
+        }
+        self.inner.write(ctx, path, args)
+    }
+
+    async fn stat(
+        &self,
+        ctx: &opendal::OperationContext,
+        path: &str,
+        args: opendal::raw::OpStat,
+    ) -> opendal::Result<opendal::raw::RpStat> {
+        if path.starts_with("chunks/") {
+            self.counters
+                .chunk_stats
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Ok(mut guard) = self.counters.stat_paths.lock() {
+                guard.push(path.to_string());
+            }
+        }
+        self.inner.stat(ctx, path, args).await
+    }
+
+    fn delete(&self, ctx: &opendal::OperationContext) -> opendal::Result<Self::Deleter> {
+        self.inner.delete(ctx)
+    }
+
+    fn copy(
+        &self,
+        ctx: &opendal::OperationContext,
+        from: &str,
+        to: &str,
+        args: opendal::raw::OpCopy,
+    ) -> opendal::Result<Self::Copier> {
+        self.inner.copy(ctx, from, to, args)
+    }
+
+    async fn rename(
+        &self,
+        ctx: &opendal::OperationContext,
+        from: &str,
+        to: &str,
+        args: opendal::raw::OpRename,
+    ) -> opendal::Result<opendal::raw::RpRename> {
+        self.inner.rename(ctx, from, to, args).await
+    }
+
+    async fn restore(
+        &self,
+        ctx: &opendal::OperationContext,
+        path: &str,
+        args: opendal::raw::OpRestore,
+    ) -> opendal::Result<opendal::raw::RpRestore> {
+        self.inner.restore(ctx, path, args).await
+    }
+
+    fn list(
+        &self,
+        ctx: &opendal::OperationContext,
+        path: &str,
+        args: opendal::raw::OpList,
+    ) -> opendal::Result<Self::Lister> {
+        self.inner.list(ctx, path, args)
+    }
+
+    fn compose(
+        &self,
+        ctx: &opendal::OperationContext,
+        to: &str,
+        args: opendal::raw::OpCompose,
+    ) -> opendal::Result<Self::Composer> {
+        self.inner.compose(ctx, to, args)
+    }
+
+    async fn presign(
+        &self,
+        ctx: &opendal::OperationContext,
+        path: &str,
+        args: opendal::raw::OpPresign,
+    ) -> opendal::Result<opendal::raw::RpPresign> {
+        self.inner.presign(ctx, path, args).await
+    }
+}
+
+#[tokio::test]
+async fn sync_skips_chunk_head_requests_and_recovers_partial_uploads() {
+    let tmp = tempdir().unwrap();
+    let remote_dir = tmp.path().join("remote-counted");
+    let (vault, _) = Vault::init(
+        tmp.path().join("v"),
+        b"cnt-pw",
+        Argon2Params::fast_for_tests(),
+    )
+    .unwrap();
+    let vault = Arc::new(vault);
+
+    // Import 2 initial files (1 chunk each)
+    vault
+        .import_reader("/f1.txt", "text/plain", &b"first-file"[..])
+        .unwrap();
+    vault
+        .import_reader("/f2.txt", "text/plain", &b"second-file"[..])
+        .unwrap();
+
+    let counters = ChunkOpCounters::default();
+    let cfg = RemoteConfig::Fs {
+        root: remote_dir.clone(),
+    };
+    let counted_op = cfg
+        .build_operator()
+        .unwrap()
+        .layer(CountingLayer(counters.clone()));
+    let eng = SyncEngine::new(Arc::clone(&vault), counted_op.clone()).with_profile_id("primary");
+
+    // 1. Initial sync to empty remote: 0 HEAD/stat calls on chunks/, 2 writes
+    let rep1 = eng.sync().await.unwrap();
+    assert_eq!(rep1.uploaded_chunks, 2);
+    assert_eq!(counters.stats(), 0);
+    assert_eq!(counters.writes(), 2);
+
+    // 2. Add a multi-chunk file (700 KiB = 3 chunks at default 256 KiB) with max_concurrency = 1
+    // so chunk #1 completes op.write().await deterministically before chunk #2 fails.
+    save_transfer_policy(
+        &vault,
+        &TransferPolicy {
+            max_concurrency: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    counters.reset();
+    counters
+        .fail_after_writes
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    vault
+        .import_reader(
+            "/big.bin",
+            "application/octet-stream",
+            &vec![0x5Au8; 700 * 1024][..],
+        )
+        .unwrap();
+    assert!(eng.sync().await.is_err());
+
+    // 3. Restore default concurrency, clear injected failure, and retry:
+    // the 1 already-confirmed chunk must NOT be re-uploaded or stat'd!
+    save_transfer_policy(&vault, &TransferPolicy::default()).unwrap();
+    counters.reset();
+    counters
+        .fail_after_writes
+        .store(0, std::sync::atomic::Ordering::SeqCst);
+    let rep_retry = eng.sync().await.unwrap();
+    assert_eq!(rep_retry.uploaded_chunks, 2);
+    assert_eq!(counters.stats(), 0);
+    assert_eq!(counters.writes(), 2);
+
+    // 4. Add one more file under multi-remote profile mode: 0 stat calls for the 5 existing chunks!
+    counters.reset();
+    vault
+        .import_reader("/f4.txt", "text/plain", &b"fourth-file"[..])
+        .unwrap();
+    let rep4 = eng.sync().await.unwrap();
+    assert_eq!(rep4.uploaded_chunks, 1);
+    assert_eq!(counters.stats(), 0);
+    assert_eq!(counters.writes(), 1);
+
+    // 5. Mirror to a Backup remote, add another file, and mirror again:
+    // initial mirror uploads all 6 chunks with 0 stat calls; second mirror uploads only 1 chunk with 0 stat calls!
+    let backup_dir = tmp.path().join("backup-counted");
+    let backup_counters = ChunkOpCounters::default();
+    let backup_cfg = RemoteConfig::Fs {
+        root: backup_dir.clone(),
+    };
+    let backup_op = backup_cfg
+        .build_operator()
+        .unwrap()
+        .layer(CountingLayer(backup_counters.clone()));
+    let backup_eng = SyncEngine::new(Arc::clone(&vault), backup_op).with_profile_id("backup");
+    let rep_b1 = backup_eng.sync().await.unwrap();
+    assert_eq!(rep_b1.uploaded_chunks, 6);
+    assert_eq!(backup_counters.stats(), 0);
+    assert_eq!(backup_counters.writes(), 6);
+
+    let f5 = vault
+        .import_reader("/f5.txt", "text/plain", &b"fifth-file"[..])
+        .unwrap();
+    let f5_hex = vault_store::encode_hex(&f5.chunks[0]);
+    let f5_remote_path = format!("chunks/{}/{f5_hex}", &f5_hex[0..2]);
+    eng.sync().await.unwrap();
+    backup_counters.reset();
+    let rep_b2 = backup_eng.sync().await.unwrap();
+    assert_eq!(rep_b2.uploaded_chunks, 1);
+    assert_eq!(backup_counters.stat_paths(), vec![f5_remote_path]);
+    assert_eq!(backup_counters.writes(), 1);
+
+    // 6. Wiping primary remote invalidates known_remote cache and cleanly re-uploads all 7 chunks
+    std::fs::remove_dir_all(&remote_dir).unwrap();
+    std::fs::create_dir_all(&remote_dir).unwrap();
+    counters.reset();
+    let rep_wiped = eng.sync().await.unwrap();
+    assert_eq!(rep_wiped.uploaded_chunks, 7);
+    assert_eq!(counters.stats(), 0);
+    assert_eq!(counters.writes(), 7);
+}
