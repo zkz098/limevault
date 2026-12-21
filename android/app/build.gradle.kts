@@ -1,3 +1,7 @@
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -79,6 +83,37 @@ android {
     }
 }
 
+abstract class RustlsVersion : ValueSource<String, RustlsVersion.Params> {
+    interface Params : ValueSourceParameters {
+        val lockFile: RegularFileProperty
+    }
+
+    companion object {
+        const val CRATE_NAME = "rustls-platform-verifier-android"
+    }
+
+    override fun obtain(): String {
+        val lockFile = parameters.lockFile.get().asFile
+        val version = lockFile.readLines().let { lines ->
+            val nameIdx = lines.indexOfFirst { it.trim() == "name = \"$CRATE_NAME\"" }
+            if (nameIdx < 0) {
+                null
+            } else {
+                lines.drop(nameIdx + 1)
+                    .firstOrNull { it.trimStart().startsWith("version = ") }
+                    ?.substringAfter('"', "")
+                    ?.substringBefore('"', "")
+                    ?.takeIf { it.isNotEmpty() }
+            }
+        }
+        return version ?: error("$CRATE_NAME not found in $lockFile")
+    }
+}
+
+val rustlsPlatformVerifierVersion = providers.of(RustlsVersion::class.java) {
+    parameters.lockFile.set(layout.projectDirectory.file("../../Cargo.lock"))
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
@@ -98,6 +133,9 @@ dependencies {
 
     // UniFFI Kotlin runtime requires JNA AAR for Android native library loading
     implementation("net.java.dev.jna:jna:5.15.0@aar")
+
+    // Android JVM certificate verifier component required by rustls-platform-verifier
+    implementation("org.rustls:rustls-platform-verifier:${rustlsPlatformVerifierVersion.get()}")
 
     // Zero-disk-cache in-memory image decoding (+ animated GIF / WebP support)
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")

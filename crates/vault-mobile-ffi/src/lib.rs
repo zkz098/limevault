@@ -3,6 +3,8 @@
 //! Exposes a safe, zero-`unsafe` FFI surface over `vault-crypto`, `vault-store`,
 //! `vault-media`, and `vault-sync` for native Jetpack Compose clients.
 
+#[cfg(target_os = "android")]
+pub mod android_tls;
 pub mod error;
 pub mod import;
 pub mod media_ops;

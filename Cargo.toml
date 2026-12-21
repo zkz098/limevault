@@ -98,6 +98,8 @@ proptest = "1.6"
 tempfile = "3.19"
 
 # Mobile FFI
+jni = { version = "0.22", default-features = false }
+rustls-platform-verifier = "0.7"
 uniffi = { version = "0.33", features = ["tokio"] }
 
 [profile.release]

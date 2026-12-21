@@ -8537,7 +8537,9 @@ name = "vault-mobile-ffi"
 version = "0.1.4"
 dependencies = [
  "chacha20poly1305",
+ "jni",
  "proptest",
+ "rustls-platform-verifier",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
