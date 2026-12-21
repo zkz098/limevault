@@ -26,7 +26,7 @@ use vault_store::{Vault, encode_hex, guess_mime};
 use zeroize::Zeroizing;
 
 const DROP_HTML: &str = include_str!("lan_drop_web.html");
-const AAD_PREFIX: &[u8] = b"PVLT-LANDROP-V1";
+const AAD_PREFIX: &[u8] = b"LVLT-LANDROP-V1";
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
 const LAN_DROP_ALBUM_NAME: &str = "LAN Drop";

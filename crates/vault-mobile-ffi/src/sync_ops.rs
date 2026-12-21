@@ -342,7 +342,7 @@ pub fn push_file_to_lan_drop(
     ct_buf.extend_from_slice(&payload);
     drop(payload);
 
-    let mut aad = Vec::from(b"PVLT-LANDROP-V1".as_slice());
+    let mut aad = Vec::from(b"LVLT-LANDROP-V1".as_slice());
     aad.extend_from_slice(&sid);
     let nonce = random_nonce_24();
     let cipher = XChaCha20Poly1305::new((&*key).into());

@@ -62,8 +62,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $outMsi = "dist/PrivateVault-${{ steps.ver.outputs.tag }}-x64.msi"
-          wix build packaging/windows/private-vault.wxs `
+          $outMsi = "dist/LimeVault-${{ steps.ver.outputs.tag }}-x64.msi"
+          wix build packaging/windows/limevault.wxs `
             -arch x64 `
             -d Version=${{ steps.ver.outputs.msi }} `
             -d BinDir=target/release `
@@ -141,21 +141,21 @@ jobs:
           mkdir -p dist
           pushd android >/dev/null
           ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "../dist/PrivateVault-${{ steps.ver.outputs.tag }}-arm64-v8a-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "../dist/LimeVault-${{ steps.ver.outputs.tag }}-arm64-v8a-debug.apk"
 
           if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/release.jks
             export ANDROID_KEYSTORE_PATH=/tmp/release.jks
             ./gradlew assembleRelease --no-daemon
-            cp app/build/outputs/apk/release/app-release.apk "../dist/PrivateVault-${{ steps.ver.outputs.tag }}-arm64-v8a-release.apk"
+            cp app/build/outputs/apk/release/app-release.apk "../dist/LimeVault-${{ steps.ver.outputs.tag }}-arm64-v8a-release.apk"
             rm -f /tmp/release.jks
           else
             ./gradlew assembleRelease --no-daemon
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "../dist/PrivateVault-${{ steps.ver.outputs.tag }}-arm64-v8a-release-unsigned.apk"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "../dist/LimeVault-${{ steps.ver.outputs.tag }}-arm64-v8a-release-unsigned.apk"
           fi
           popd >/dev/null
 
-          (cd dist && sha256sum *.apk > "PrivateVault-${{ steps.ver.outputs.tag }}-android.sha256")
+          (cd dist && sha256sum *.apk > "LimeVault-${{ steps.ver.outputs.tag }}-android.sha256")
           ls -lh dist
 
       - name: Upload Android APK artifact

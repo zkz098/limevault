@@ -32,9 +32,9 @@ struct BackendLenState {
 /// Pure-Rust page-level AEAD-encrypted `redb::StorageBackend`.
 ///
 /// Every logical 4 KiB page is stored on disk as an independent 4136-byte slot:
-/// `random_nonce(24B) || XChaCha20-Poly1305(page_plain, AAD = "PVDB1" || db_salt || page_index)`.
+/// `random_nonce(24B) || XChaCha20-Poly1305(page_plain, AAD = "LVDB1" || db_salt || page_index)`.
 ///
-/// Uses a dual-slot ping-pong header (`PVDB\x02`), exclusive OS file locking, `sync_all`
+/// Uses a dual-slot ping-pong header (`LVDB\x02`), exclusive OS file locking, `sync_all`
 /// size-change barriers, cached cipher with in-place AEAD, positional `pread`/`pwrite` I/O,
 /// batched multi-page transfers, and `RwLock` for concurrent readers.
 pub struct EncryptedPageBackend {
@@ -125,7 +125,7 @@ impl EncryptedPageBackend {
 
     fn page_aad(&self, page_index: u64) -> [u8; 45] {
         let mut aad = [0u8; 45];
-        aad[0..5].copy_from_slice(b"PVDB1");
+        aad[0..5].copy_from_slice(b"LVDB1");
         aad[5..37].copy_from_slice(&self.db_salt);
         aad[37..45].copy_from_slice(&page_index.to_be_bytes());
         aad

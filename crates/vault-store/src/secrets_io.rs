@@ -83,7 +83,7 @@ impl Vault {
             })
             .collect();
         let envelope = PortableExportEnvelope {
-            format: "private-vault-secrets".into(),
+            format: "limevault-secrets".into(),
             version: 1,
             items,
         };

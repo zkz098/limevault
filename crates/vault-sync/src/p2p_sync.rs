@@ -151,7 +151,7 @@ pub async fn sync_with_p2p_peer(
     endpoint.set_default_client_config(client_cfg);
 
     let connecting = endpoint
-        .connect(peer_addr, "private-vault.local")
+        .connect(peer_addr, "limevault.local")
         .map_err(|e| SyncError::Config(format!("QUIC connect failed: {e}")))?;
     let conn = tokio::time::timeout(P2P_CONNECT_TIMEOUT, connecting)
         .await

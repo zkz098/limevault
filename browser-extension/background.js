@@ -1,4 +1,4 @@
-const HOST_NAME = "com.privatevault.autofill";
+const HOST_NAME = "com.limevault.autofill";
 
 let port = null;
 const pending = [];

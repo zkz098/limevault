@@ -295,7 +295,7 @@ fn dispatch_request(
 }
 
 fn send_unauthorized(stream: &mut TcpStream) -> io::Result<()> {
-    let hdr = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Private Vault\"\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+    let hdr = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"LimeVault\"\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
     stream.write_all(hdr.as_bytes())
 }
 

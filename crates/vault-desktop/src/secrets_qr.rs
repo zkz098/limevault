@@ -17,9 +17,9 @@ use crate::{
     i18n::{tr, tr_fmt},
 };
 
-const NATIVE_HOST_NAME: &str = "com.privatevault.autofill";
-const DEFAULT_CHROME_EXT_ID: &str = "privatevaultautofillextensionid0";
-const DEFAULT_FIREFOX_EXT_ID: &str = "autofill@privatevault.local";
+const NATIVE_HOST_NAME: &str = "com.limevault.autofill";
+const DEFAULT_CHROME_EXT_ID: &str = "limevaultautofillextensionid0000";
+const DEFAULT_FIREFOX_EXT_ID: &str = "autofill@limevault.local";
 
 pub fn scan_qr_from_file_dialog(ui: &MainWindow) -> bool {
     let Some(path) = rfd::FileDialog::new()
@@ -122,7 +122,7 @@ pub fn export_mfa_backup_pdf_dialog(ui: &MainWindow, vault: &Vault) {
     }
     let Some(dest) = rfd::FileDialog::new()
         .set_title(tr("Export MFA & Recovery Codes PDF"))
-        .set_file_name("private-vault-mfa-backup.pdf")
+        .set_file_name("limevault-mfa-backup.pdf")
         .add_filter("PDF", &["pdf"])
         .save_file()
     else {
@@ -132,7 +132,7 @@ pub fn export_mfa_backup_pdf_dialog(ui: &MainWindow, vault: &Vault) {
         .root()
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("Private Vault");
+        .unwrap_or("LimeVault");
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     match generate_mfa_backup_pdf(label, &date, &items)
         .map_err(|e| e.to_string())
@@ -186,9 +186,9 @@ fn apply_decoded_totp(ui: &MainWindow, uri: &str, otp: &OtpConfig) {
 fn resolve_cli_host_binary() -> Result<PathBuf, String> {
     let current = std::env::current_exe().map_err(|e| e.to_string())?;
     let cli_name = if cfg!(windows) {
-        "vault-cli.exe"
+        "limevault-cli.exe"
     } else {
-        "vault-cli"
+        "limevault-cli"
     };
     if let Some(dir) = current.parent() {
         let sibling = dir.join(cli_name);
@@ -215,7 +215,7 @@ fn register_all_browser_manifests() -> Result<usize, String> {
         let manifest = if is_firefox {
             json!({
                 "name": NATIVE_HOST_NAME,
-                "description": "Private Vault Password & MFA Autofill Native Messaging Host",
+                "description": "LimeVault Password & MFA Autofill Native Messaging Host",
                 "path": host_bin.to_string_lossy(),
                 "type": "stdio",
                 "allowed_extensions": [DEFAULT_FIREFOX_EXT_ID]
@@ -223,7 +223,7 @@ fn register_all_browser_manifests() -> Result<usize, String> {
         } else {
             json!({
                 "name": NATIVE_HOST_NAME,
-                "description": "Private Vault Password & MFA Autofill Native Messaging Host",
+                "description": "LimeVault Password & MFA Autofill Native Messaging Host",
                 "path": host_bin.to_string_lossy(),
                 "type": "stdio",
                 "allowed_origins": [format!("chrome-extension://{DEFAULT_CHROME_EXT_ID}/")]
@@ -259,7 +259,7 @@ fn browser_manifest_targets(home: &Path) -> Vec<(bool, PathBuf)> {
         let local = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join("AppData/Local"));
-        let dir = local.join("PrivateVault/NativeMessagingHosts");
+        let dir = local.join("LimeVault/NativeMessagingHosts");
         vec![
             (false, dir.join(&file)),
             (true, dir.join(format!("{NATIVE_HOST_NAME}.firefox.json"))),

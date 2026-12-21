@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>Private Vault — Encrypted LAN Drop</title>
+<title>LimeVault — Encrypted LAN Drop</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -25,7 +25,7 @@
 </head>
 <body>
 <div class="card">
-  <h1>Private Vault · LAN Drop</h1>
+  <h1>LimeVault · LAN Drop</h1>
   <p class="sub">Files are encrypted in your browser with XChaCha20-Poly1305 before leaving this device. The session key stays inside the URL fragment (#) and never travels over the network.</p>
   <div class="badge" id="keyBadge">Checking session key...</div>
   <label class="drop" id="dropZone">
@@ -166,7 +166,7 @@ sendBtn.addEventListener("click", async () => {
   if (!sessionKey || !fileInput.files.length) return;
   sendBtn.disabled = true;
   const enc = new TextEncoder();
-  const aadPrefix = enc.encode("PVLT-LANDROP-V1");
+  const aadPrefix = enc.encode("LVLT-LANDROP-V1");
   const aad = new Uint8Array(aadPrefix.length + 16);
   aad.set(aadPrefix, 0); aad.set(sessionIdBytes, aadPrefix.length);
 

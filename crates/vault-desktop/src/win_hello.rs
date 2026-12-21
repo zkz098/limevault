@@ -12,7 +12,7 @@ use vault_crypto::VaultMasterKey;
 use vault_store::Vault;
 use zeroize::Zeroizing;
 
-const HELLO_SERVICE: &str = "PrivateVault.QuickUnlock";
+const HELLO_SERVICE: &str = "LimeVault.QuickUnlock";
 
 /// Human-readable name of the active platform's biometric / OS unlock provider.
 pub fn provider_name() -> &'static str {
@@ -147,7 +147,7 @@ fn verify_user_consent(prompt: &str) -> Result<(), String> {
 import Foundation
 import LocalAuthentication
 let ctx = LAContext()
-let reason = ProcessInfo.processInfo.environment["PV_AUTH_PROMPT"] ?? "Unlock Private Vault"
+let reason = ProcessInfo.processInfo.environment["LV_AUTH_PROMPT"] ?? "Unlock LimeVault"
 var err: NSError?
 guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
     fputs(err?.localizedDescription ?? "unavailable", stderr)
@@ -174,7 +174,7 @@ exit(1)
     let out = Command::new("/usr/bin/swift")
         .arg("-e")
         .arg(SWIFT_SCRIPT)
-        .env("PV_AUTH_PROMPT", prompt)
+        .env("LV_AUTH_PROMPT", prompt)
         .output()
         .map_err(|e| format!("Touch ID / LocalAuthentication launch failed: {e}"))?;
     if out.status.success() {

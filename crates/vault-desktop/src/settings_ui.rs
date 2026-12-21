@@ -244,10 +244,7 @@ fn wire_windows_hello_toggle(ui: &MainWindow, state: Rc<AppState>) {
         }
 
         let vmk = vault.keys().vmk().clone();
-        let prompt = tr_fmt(
-            "Verify your identity to enable {} for Private Vault",
-            &[&prov],
-        );
+        let prompt = tr_fmt("Verify your identity to enable {} for LimeVault", &[&prov]);
         ui.set_settings_hello_busy(true);
         ui.set_settings_hello_feedback("".into());
         let ui_weak_inner = ui.as_weak();

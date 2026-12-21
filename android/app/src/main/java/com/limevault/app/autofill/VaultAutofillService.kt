@@ -1,4 +1,4 @@
-package com.privatevault.app.autofill
+package com.limevault.app.autofill
 
 import android.app.PendingIntent
 import android.content.Intent
@@ -17,7 +17,7 @@ import uniffi.vault_mobile_ffi.SecretEntryDto
 import uniffi.vault_mobile_ffi.VaultSession
 
 /**
- * Android system [AutofillService] backed by Private Vault's encrypted secrets table.
+ * Android system [AutofillService] backed by LimeVault's encrypted secrets table.
  *
  * - When the vault is unlocked in memory, matches credentials by web domain or Android
  *   package name and fills username, password, and live TOTP codes.
@@ -55,7 +55,7 @@ class VaultAutofillService : AutofillService() {
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         val session = VaultAutofillSessionStore.getSession()
         if (session == null) {
-            callback.onFailure("Private Vault is locked. Unlock the vault to save credentials.")
+            callback.onFailure("LimeVault is locked. Unlock the vault to save credentials.")
             return
         }
         val structure = request.fillContexts.lastOrNull()?.structure
@@ -108,7 +108,7 @@ class VaultAutofillService : AutofillService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
         )
         val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
-            setTextViewText(android.R.id.text1, "Unlock Private Vault to Autofill")
+            setTextViewText(android.R.id.text1, "Unlock LimeVault to Autofill")
         }
         return FillResponse.Builder()
             .setAuthentication(arrayOf(anchor), pending.intentSender, presentation)

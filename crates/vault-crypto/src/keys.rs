@@ -5,10 +5,10 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::error::CryptoError;
 
 /// Domain-separation context strings for BLAKE3 `derive_key`.
-const CTX_RECOVERY_KEK: &str = "private-vault.v1.recovery-kek";
-const CTX_LOCAL_DB_KEY: &str = "private-vault.v1.local-db-key";
-const CTX_CHUNK_ID_KEY: &str = "private-vault.v1.chunk-id-key";
-const CTX_META_LOG_KEY: &str = "private-vault.v1.meta-log-key";
+const CTX_RECOVERY_KEK: &str = "limevault.v1.recovery-kek";
+const CTX_LOCAL_DB_KEY: &str = "limevault.v1.local-db-key";
+const CTX_CHUNK_ID_KEY: &str = "limevault.v1.chunk-id-key";
+const CTX_META_LOG_KEY: &str = "limevault.v1.meta-log-key";
 
 /// Generate 32 cryptographically secure random bytes from the OS CSPRNG.
 pub fn random_bytes_32() -> [u8; 32] {

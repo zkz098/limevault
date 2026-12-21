@@ -1,4 +1,4 @@
-package com.privatevault.app.media
+package com.limevault.app.media
 
 import android.graphics.Bitmap
 import android.util.LruCache

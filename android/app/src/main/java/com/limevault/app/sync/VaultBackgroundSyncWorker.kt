@@ -1,4 +1,4 @@
-package com.privatevault.app.sync
+package com.limevault.app.sync
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,7 +14,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.privatevault.app.autofill.VaultAutofillSessionStore
+import com.limevault.app.autofill.VaultAutofillSessionStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -50,7 +50,7 @@ class VaultBackgroundSyncWorker(
     private fun buildForegroundInfo(text: String): ForegroundInfo {
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Private Vault 加密同步")
+            .setContentTitle("LimeVault 加密同步")
             .setContentText(text)
             .setOngoing(true)
             .setProgress(0, 0, true)
@@ -71,7 +71,7 @@ class VaultBackgroundSyncWorker(
             ?: return
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-            .setContentTitle("Private Vault")
+            .setContentTitle("LimeVault")
             .setContentText(text)
             .setAutoCancel(true)
             .build()
@@ -79,8 +79,8 @@ class VaultBackgroundSyncWorker(
     }
 
     companion object {
-        private const val UNIQUE_WORK_NAME = "private_vault_periodic_sync"
-        private const val CHANNEL_ID = "private_vault_sync"
+        private const val UNIQUE_WORK_NAME = "limevault_periodic_sync"
+        private const val CHANNEL_ID = "limevault_sync"
         private const val NOTIFICATION_ID = 4102
 
         fun ensureChannel(context: Context) {

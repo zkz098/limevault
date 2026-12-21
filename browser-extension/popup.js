@@ -72,7 +72,7 @@ async function init() {
     $("unlocked-box").style.display = "block";
     await refreshMatches();
   } else if (!st?.ok) {
-    setStatus(st?.error || "Native host not registered. Run `vault-cli autofill register`.");
+    setStatus(st?.error || "Native host not registered. Run `limevault-cli autofill register`.");
   }
 }
 

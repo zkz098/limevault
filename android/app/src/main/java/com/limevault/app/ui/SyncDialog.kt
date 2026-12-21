@@ -1,4 +1,4 @@
-package com.privatevault.app.ui
+package com.limevault.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column

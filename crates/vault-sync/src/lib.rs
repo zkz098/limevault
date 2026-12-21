@@ -1,4 +1,4 @@
-//! Pure-Rust zero-knowledge cross-device sync engine for Private Vault.
+//! Pure-Rust zero-knowledge cross-device sync engine for LimeVault.
 //!
 //! Combines Apache OpenDAL (Local/NAS FS, WebDAV, S3-compatible object storage) with
 //! Loro CRDT Append-Only encrypted metadata logs (`meta/logs/<device_id>/<seq>.enc`)

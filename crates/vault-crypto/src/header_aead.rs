@@ -13,8 +13,8 @@ use crate::{
 pub const HEADER_VERSION_V1: u16 = 1;
 pub const HEADER_VERSION_V2: u16 = 2;
 
-pub(crate) const HEADER_MAGIC_V1: &[u8; 6] = b"PVLT\x00\x01";
-pub(crate) const HEADER_MAGIC_V2: &[u8; 6] = b"PVLT\x00\x02";
+pub(crate) const HEADER_MAGIC_V1: &[u8; 6] = b"LVLT\x00\x01";
+pub(crate) const HEADER_MAGIC_V2: &[u8; 6] = b"LVLT\x00\x02";
 
 /// An AEAD-wrapped Vault Master Key slot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,8 +24,8 @@ pub struct KeySlot {
 }
 
 const MAX_SLOT_LABEL_LEN: usize = 64;
-const CTX_KEYFILE_KEK: &str = "private-vault.v2.keyfile-kek";
-const CTX_FIDO2_KEK: &str = "private-vault.v2.fido2-hmac-kek";
+const CTX_KEYFILE_KEK: &str = "limevault.v2.keyfile-kek";
+const CTX_FIDO2_KEK: &str = "limevault.v2.fido2-hmac-kek";
 
 /// Generate 64 cryptographically random bytes suitable for saving as a new keyfile.
 pub fn generate_keyfile_bytes() -> [u8; 64] {

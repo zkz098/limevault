@@ -4,7 +4,7 @@ use std::process::Command;
 use tempfile::tempdir;
 
 fn cli_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_vault-cli")
+    env!("CARGO_BIN_EXE_limevault-cli")
 }
 
 #[test]

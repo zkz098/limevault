@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.privatevault.app"
+    namespace = "com.limevault.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.privatevault.app"
+        applicationId = "com.limevault.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

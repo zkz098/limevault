@@ -41,8 +41,8 @@ use crate::{
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "vault-cli",
-    about = "Private Vault CLI (pure-Rust crypto, encrypted redb, media pipeline & sync)"
+    name = "limevault-cli",
+    about = "LimeVault CLI (pure-Rust crypto, encrypted redb, media pipeline & sync)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -240,8 +240,8 @@ enum Command {
 fn is_native_messaging_launch() -> bool {
     std::env::args().nth(1).is_some_and(|arg| {
         arg.starts_with("chrome-extension://")
-            || arg.ends_with("com.privatevault.autofill.json")
-            || arg.ends_with("com.privatevault.autofill.firefox.json")
+            || arg.ends_with("com.limevault.autofill.json")
+            || arg.ends_with("com.limevault.autofill.firefox.json")
     })
 }
 

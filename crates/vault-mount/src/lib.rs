@@ -1,4 +1,4 @@
-//! Loopback WebDAV virtual encrypted drive mounting for Private Vault.
+//! Loopback WebDAV virtual encrypted drive mounting for LimeVault.
 //!
 //! 100% pure Rust, zero `unsafe`, zero plaintext written to disk.
 

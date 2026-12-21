@@ -3,12 +3,12 @@ use std::io;
 
 use vault_crypto::LocalDbKey;
 
-const DB_MAGIC_V1: &[u8; 8] = b"PVDB\x01\x00\x00\x00";
+const DB_MAGIC_V1: &[u8; 8] = b"LVDB\x01\x00\x00\x00";
 const V1_HEADER_BODY_LEN: usize = 8 + 32 + 8; // magic(8) + db_salt(32) + logical_len(8)
 const HEADER_MAC_LEN: usize = 32;
 pub const V1_HEADER_SIZE: u64 = (V1_HEADER_BODY_LEN + HEADER_MAC_LEN) as u64; // 80 bytes
 
-const DB_MAGIC_V2: &[u8; 8] = b"PVDB\x02\x00\x00\x00";
+const DB_MAGIC_V2: &[u8; 8] = b"LVDB\x02\x00\x00\x00";
 const V2_SLOT_BODY_LEN: usize = 8 + 32 + 8 + 8; // magic(8) + db_salt(32) + logical_len(8) + generation(8)
 pub const V2_SLOT_LEN: usize = V2_SLOT_BODY_LEN + HEADER_MAC_LEN; // 88 bytes
 pub const HEADER_SIZE: u64 = (V2_SLOT_LEN * 2) as u64; // 176 bytes (dual ping-pong header)

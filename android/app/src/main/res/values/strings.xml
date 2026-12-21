@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Private Vault</string>
-    <string name="autofill_service_label">Private Vault Password &amp; MFA Autofill</string>
+    <string name="app_name">LimeVault</string>
+    <string name="autofill_service_label">LimeVault Password &amp; MFA Autofill</string>
 </resources>

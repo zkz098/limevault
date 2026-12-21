@@ -19,7 +19,7 @@ const SHARE_PREFIX: &str = "PVS1";
 const SECRET_LEN: usize = 32;
 const CHECKSUM_LEN: usize = 2;
 const WIRE_LEN: usize = 4 + SECRET_LEN + CHECKSUM_LEN;
-const CTX_SHARE_CHECKSUM: &str = "private-vault.v1.shamir-checksum";
+const CTX_SHARE_CHECKSUM: &str = "limevault.v1.shamir-checksum";
 
 /// A single M-of-N Shamir share of a 32-byte [`RecoveryKey`].
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]

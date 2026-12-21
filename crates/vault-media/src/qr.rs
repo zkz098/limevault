@@ -153,7 +153,7 @@ mod tests {
 
         // Dark-mode inverted QR screenshot should also decode cleanly
         let mut rgba = render_qr_rgba(uri, 6).unwrap();
-        for px in rgba.pixels.chunks_exact_mut(4) {
+        for px in rgba.pixels.as_chunks_mut::<4>().0 {
             px[0] = 255 - px[0];
             px[1] = 255 - px[1];
             px[2] = 255 - px[2];

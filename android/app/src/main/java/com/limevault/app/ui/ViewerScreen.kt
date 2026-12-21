@@ -1,4 +1,4 @@
-package com.privatevault.app.ui
+package com.limevault.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
@@ -77,10 +77,10 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
-import com.privatevault.app.media.VaultImageRequest
-import com.privatevault.app.media.VaultMediaDataSource
-import com.privatevault.app.media.VaultPdfProxy
-import com.privatevault.app.security.SensitiveClipboard
+import com.limevault.app.media.VaultImageRequest
+import com.limevault.app.media.VaultMediaDataSource
+import com.limevault.app.media.VaultPdfProxy
+import com.limevault.app.security.SensitiveClipboard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

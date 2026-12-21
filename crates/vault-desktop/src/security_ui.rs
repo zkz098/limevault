@@ -361,7 +361,7 @@ fn wire_enroll_keyfile_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             };
             let Some(dest) = rfd::FileDialog::new()
                 .set_title(tr("Save Generated Keyfile"))
-                .set_file_name("private-vault.key")
+                .set_file_name("limevault.key")
                 .save_file()
             else {
                 return;

@@ -1,4 +1,4 @@
-//! Pure-Rust cryptographic core for Private Vault.
+//! Pure-Rust cryptographic core for LimeVault.
 //!
 //! Zero filesystem or network I/O: handles Argon2id key derivation, recovery-key wrapping,
 //! domain-separated subkey derivation, and random-access chunked XChaCha20-Poly1305 AEAD.
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(v1.version, HEADER_VERSION_V1);
 
         let v1_bytes = v1.to_bytes().unwrap();
-        assert_eq!(&v1_bytes[..6], b"PVLT\x00\x01");
+        assert_eq!(&v1_bytes[..6], b"LVLT\x00\x01");
         let parsed_v1 = VaultHeader::from_bytes(&v1_bytes).unwrap();
         assert_eq!(parsed_v1, v1);
         assert_eq!(
@@ -279,7 +279,7 @@ mod tests {
             .unwrap();
 
         let v2_bytes = v1.to_bytes().unwrap();
-        assert_eq!(&v2_bytes[..6], b"PVLT\x00\x02");
+        assert_eq!(&v2_bytes[..6], b"LVLT\x00\x02");
         let mut parsed_v2 = VaultHeader::from_bytes(&v2_bytes).unwrap();
         assert_eq!(parsed_v2, v1);
 
@@ -338,7 +338,7 @@ mod tests {
             .add_fido2_slot(
                 keys.vmk(),
                 "YubiKey 5C",
-                "private-vault.local",
+                "limevault.local",
                 cred_id.clone(),
                 salt,
                 &hmac_secret,

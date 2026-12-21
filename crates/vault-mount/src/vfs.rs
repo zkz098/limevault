@@ -127,7 +127,7 @@ fn propfind_regular(
     if path == "/" {
         let root = VfsNode::Directory {
             href_path: "/".into(),
-            display_name: "PrivateVault".into(),
+            display_name: "LimeVault".into(),
             modified_unix: 0,
         };
         if !include_children {
@@ -236,7 +236,7 @@ pub fn resolve_node(vault: &Vault, path: &str) -> Result<Option<VfsNode>, MountE
     if path == "/" {
         return Ok(Some(VfsNode::Directory {
             href_path: "/".into(),
-            display_name: "PrivateVault".into(),
+            display_name: "LimeVault".into(),
             modified_unix: 0,
         }));
     }

@@ -432,7 +432,7 @@ async fn accept_callback_code(
                 let _ = write_http_response(
                     &mut stream,
                     200,
-                    "Authorization complete! You may close this tab and return to Private Vault.",
+                    "Authorization complete! You may close this tab and return to LimeVault.",
                 )
                 .await;
                 return Ok(code);
@@ -484,7 +484,7 @@ async fn write_http_response(
         _ => "Bad Request",
     };
     let html = format!(
-        "<!doctype html><html><body style=\"font-family:sans-serif;padding:24px\"><h3>Private Vault OAuth2</h3><p>{message}</p></body></html>"
+        "<!doctype html><html><body style=\"font-family:sans-serif;padding:24px\"><h3>LimeVault OAuth2</h3><p>{message}</p></body></html>"
     );
     let resp = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",

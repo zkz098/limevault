@@ -78,7 +78,7 @@ pub fn refresh_tray_language() {
     TRAY_INSTANCE.with(|cell| {
         if let Some(tray) = cell.borrow_mut().as_mut() {
             tray.set_menu(Some(Box::new(build_tray_menu())));
-            let _ = tray.set_tooltip(Some(tr("Private Vault")));
+            let _ = tray.set_tooltip(Some(tr("LimeVault")));
         }
     });
 }
@@ -105,7 +105,7 @@ fn hide_window_to_tray(ui: &MainWindow) {
 fn try_create_tray_icon() -> bool {
     let built = TrayIconBuilder::new()
         .with_menu(Box::new(build_tray_menu()))
-        .with_tooltip(tr("Private Vault"))
+        .with_tooltip(tr("LimeVault"))
         .with_icon(create_shield_tray_icon())
         .build();
     match built {
@@ -119,7 +119,7 @@ fn try_create_tray_icon() -> bool {
 
 fn build_tray_menu() -> Menu {
     let menu = Menu::new();
-    let show = MenuItem::with_id(TRAY_MENU_SHOW, tr("Show Private Vault"), true, None);
+    let show = MenuItem::with_id(TRAY_MENU_SHOW, tr("Show LimeVault"), true, None);
     let lock = MenuItem::with_id(TRAY_MENU_LOCK, tr("Quick Lock Vault"), true, None);
     let sep = PredefinedMenuItem::separator();
     let quit = MenuItem::with_id(TRAY_MENU_QUIT, tr("Quit"), true, None);

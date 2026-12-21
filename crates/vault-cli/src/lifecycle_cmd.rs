@@ -131,7 +131,7 @@ pub enum RemoteAction {
         /// Role in 3-2-1 topology: primary or backup
         #[arg(long, default_value = "primary")]
         role: String,
-        #[arg(long, default_value = "/PrivateVault")]
+        #[arg(long, default_value = "/LimeVault")]
         remote_root: String,
         #[arg(long, default_value_t = 0)]
         port: u16,

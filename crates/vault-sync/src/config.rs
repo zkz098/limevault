@@ -324,7 +324,7 @@ mod tests {
         let configs = vec![
             RemoteConfig::GDrive {
                 access_token: "ya29.test-token".into(),
-                root: "/PrivateVault".into(),
+                root: "/LimeVault".into(),
             },
             RemoteConfig::OneDrive {
                 access_token: "od-test-token".into(),
@@ -332,7 +332,7 @@ mod tests {
             },
             RemoteConfig::Dropbox {
                 access_token: "sl.test-token".into(),
-                root: "/Apps/PrivateVault".into(),
+                root: "/Apps/LimeVault".into(),
             },
             RemoteConfig::B2 {
                 application_key_id: "0011223344".into(),

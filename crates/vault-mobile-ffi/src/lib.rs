@@ -1,4 +1,4 @@
-//! UniFFI mobile bridge for Private Vault (Android / Kotlin).
+//! UniFFI mobile bridge for LimeVault (Android / Kotlin).
 //!
 //! Exposes a safe, zero-`unsafe` FFI surface over `vault-crypto`, `vault-store`,
 //! `vault-media`, and `vault-sync` for native Jetpack Compose clients.
@@ -191,7 +191,7 @@ mod tests {
         assert!(vault_exists(path.clone()));
 
         // Import, read range, annotate, album, trash/restore
-        let payload = b"hello private vault on android!".to_vec();
+        let payload = b"hello LimeVault on android!".to_vec();
         let item = created
             .session
             .import_bytes(
@@ -205,9 +205,9 @@ mod tests {
 
         let slice = created
             .session
-            .read_file_range(item.id.clone(), 6, 7)
+            .read_file_range(item.id.clone(), 6, 9)
             .unwrap();
-        assert_eq!(slice, b"private");
+        assert_eq!(slice, b"LimeVault");
 
         created.session.set_favorite(item.id.clone(), true).unwrap();
         created

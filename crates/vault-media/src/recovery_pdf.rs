@@ -116,7 +116,7 @@ fn render_recovery_kit_page(opts: &RecoveryKitPdfOptions) -> Result<String, Medi
         18.0,
         MARGIN + 16.0,
         PAGE_H - 66.0,
-        "PRIVATE VAULT - EMERGENCY RECOVERY KIT",
+        "LIMEVAULT - EMERGENCY RECOVERY KIT",
     );
     draw_text_white(
         &mut s,
@@ -187,7 +187,7 @@ fn render_recovery_kit_page(opts: &RecoveryKitPdfOptions) -> Result<String, Medi
         9.0,
         MARGIN + 14.0,
         key_box_y + 196.0,
-        "Scan the QR code below or type the Base32 key into Private Vault -> Unlock with Recovery Key.",
+        "Scan the QR code below or type the Base32 key into LimeVault -> Unlock with Recovery Key.",
     );
     draw_vector_qr(
         &mut s,
@@ -261,7 +261,7 @@ fn render_recovery_kit_page(opts: &RecoveryKitPdfOptions) -> Result<String, Medi
         "HOW TO RECOVER YOUR VAULT OFFLINE",
     );
     let instructions = [
-        "1. Install Private Vault (Desktop, CLI, or Android) on a trusted device.",
+        "1. Install LimeVault (Desktop, CLI, or Android) on a trusted device.",
         "2. Copy your encrypted vault folder (or clone it from your WebDAV/S3/Cloud backup).",
         "3. Choose 'Unlock with Recovery Key' and enter or scan the Recovery Key above.",
         "4. Immediately set a new Master Password and rotate your Recovery Key if compromised.",
@@ -282,7 +282,7 @@ fn render_recovery_kit_page(opts: &RecoveryKitPdfOptions) -> Result<String, Medi
         );
     }
 
-    draw_footer(&mut s, 1, "Private Vault Emergency Recovery Kit");
+    draw_footer(&mut s, 1, "LimeVault Emergency Recovery Kit");
     Ok(s)
 }
 
@@ -304,7 +304,7 @@ fn render_shamir_share_page(
         17.0,
         MARGIN + 16.0,
         PAGE_H - 66.0,
-        &format!("PRIVATE VAULT - SHAMIR RECOVERY SHARE {index} OF {total}"),
+        &format!("LIMEVAULT - SHAMIR RECOVERY SHARE {index} OF {total}"),
     );
     draw_text_white(
         &mut s,
@@ -451,7 +451,7 @@ fn render_mfa_appendix_pages(
         draw_footer(
             &mut s,
             page_idx + 1,
-            "Private Vault MFA & Recovery Codes Appendix",
+            "LimeVault MFA & Recovery Codes Appendix",
         );
         pages.push(s);
     }
@@ -551,7 +551,7 @@ mod tests {
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.starts_with("%PDF-1.4\n"));
         assert!(text.contains("/Count 3"));
-        assert!(text.contains("PRIVATE VAULT - EMERGENCY RECOVERY KIT"));
+        assert!(text.contains("LIMEVAULT - EMERGENCY RECOVERY KIT"));
         assert!(text.contains("MFA & RECOVERY CODES BACKUP"));
         assert!(text.ends_with("%%EOF\n"));
     }

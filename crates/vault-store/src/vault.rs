@@ -38,7 +38,7 @@ pub(crate) struct EncryptedBlobMeta {
     pub(crate) chunks: Vec<[u8; 32]>,
 }
 
-/// Unlocked handle to a Private Vault directory.
+/// Unlocked handle to a LimeVault directory.
 pub struct Vault {
     pub(crate) root: PathBuf,
     pub(crate) vault_id: [u8; 16],
@@ -592,7 +592,7 @@ pub(crate) fn open_encrypted_db(
 
 /// Deterministically derive an innocuous encrypted DB filename for a decoy `LocalDbKey`.
 pub(crate) fn derive_decoy_db_filename(local_db_key: &vault_crypto::LocalDbKey) -> String {
-    const CTX_DECOY_DB_NAME: &str = "private-vault.v1.decoy-db-name";
+    const CTX_DECOY_DB_NAME: &str = "limevault.v1.decoy-db-name";
     let digest = blake3::derive_key(CTX_DECOY_DB_NAME, local_db_key.as_bytes());
     let hex = crate::cas::encode_hex(&digest[..6]);
     format!("cache_{hex}.redb.enc")

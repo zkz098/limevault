@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "limevault"
+path = "src/main.rs"
+
 [features]
 default = []
 audio-cpal = ["vault-media/audio-cpal"]

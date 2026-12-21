@@ -137,7 +137,7 @@ pub enum PassAction {
         /// Shamir shares (`PVS1-...`), repeat `--share` for each share
         #[arg(long = "share", required = true)]
         shares: Vec<String>,
-        #[arg(long, default_value = "Private Vault")]
+        #[arg(long, default_value = "LimeVault")]
         label: String,
     },
 }
@@ -489,7 +489,7 @@ fn cmd_export_pdf(
     let label = vault_dir
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("Private Vault")
+        .unwrap_or("LimeVault")
         .to_string();
     let date = iso_today();
     let mfa_items = if include_mfa {

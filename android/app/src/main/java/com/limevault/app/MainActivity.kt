@@ -1,4 +1,4 @@
-package com.privatevault.app
+package com.limevault.app
 
 import android.app.Activity
 import android.content.Intent
@@ -26,12 +26,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
-import com.privatevault.app.ui.GalleryScreen
-import com.privatevault.app.ui.LockScreen
-import com.privatevault.app.ui.SecuritySettingsSheet
-import com.privatevault.app.ui.SyncDialog
-import com.privatevault.app.ui.VaultViewModel
-import com.privatevault.app.ui.ViewerScreen
+import com.limevault.app.ui.GalleryScreen
+import com.limevault.app.ui.LockScreen
+import com.limevault.app.ui.SecuritySettingsSheet
+import com.limevault.app.ui.SyncDialog
+import com.limevault.app.ui.VaultViewModel
+import com.limevault.app.ui.ViewerScreen
 import uniffi.vault_mobile_ffi.FileItem
 import uniffi.vault_mobile_ffi.GalleryFilter
 

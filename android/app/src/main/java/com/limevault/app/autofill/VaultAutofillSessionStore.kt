@@ -1,4 +1,4 @@
-package com.privatevault.app.autofill
+package com.limevault.app.autofill
 
 import uniffi.vault_mobile_ffi.VaultSession
 import java.util.concurrent.atomic.AtomicReference

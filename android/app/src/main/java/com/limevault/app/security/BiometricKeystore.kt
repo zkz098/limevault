@@ -1,4 +1,4 @@
-package com.privatevault.app.security
+package com.limevault.app.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
@@ -104,7 +104,7 @@ class BiometricKeystore(private val context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
 
             val promptInfo = BiometricPrompt.PromptInfo.Builder()
-                .setTitle("解锁 Private Vault")
+                .setTitle("解锁 LimeVault")
                 .setSubtitle("验证生物识别以解密保管库")
                 .setNegativeButtonText("使用密码")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
@@ -154,7 +154,7 @@ class BiometricKeystore(private val context: Context) {
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val KEY_ALIAS = "private_vault_vmk_wrap_v1"
+        private const val KEY_ALIAS = "limevault_vmk_wrap_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val PREFS_NAME = "vault_biometric_seal"
         private const val KEY_WRAPPED_VMK = "wrapped_vmk"

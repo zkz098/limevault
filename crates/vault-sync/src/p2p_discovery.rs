@@ -1,4 +1,4 @@
-//! Privacy-preserving LAN mDNS service advertisement and discovery (`_privatevault._udp.local.`).
+//! Privacy-preserving LAN mDNS service advertisement and discovery (`_limevault._udp.local.`).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -10,7 +10,7 @@ use vault_store::encode_hex;
 
 use crate::{error::SyncError, p2p_auth::compute_blind_vault_tag};
 
-pub const MDNS_SERVICE_TYPE: &str = "_privatevault._udp.local.";
+pub const MDNS_SERVICE_TYPE: &str = "_limevault._udp.local.";
 
 /// Peer discovered on the local network matching the open vault's blind tag.
 #[derive(Debug, Clone, PartialEq, Eq)]

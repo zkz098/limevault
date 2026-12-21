@@ -90,7 +90,7 @@ fn recent_file_path() -> Option<PathBuf> {
     {
         std::env::var_os("APPDATA").map(|dir| {
             PathBuf::from(dir)
-                .join("PrivateVault")
+                .join("LimeVault")
                 .join("recent_vaults.json")
         })
     }
@@ -100,7 +100,7 @@ fn recent_file_path() -> Option<PathBuf> {
             PathBuf::from(home)
                 .join("Library")
                 .join("Application Support")
-                .join("PrivateVault")
+                .join("LimeVault")
                 .join("recent_vaults.json")
         })
     }
@@ -109,14 +109,14 @@ fn recent_file_path() -> Option<PathBuf> {
         if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
             return Some(
                 PathBuf::from(xdg)
-                    .join("private-vault")
+                    .join("limevault")
                     .join("recent_vaults.json"),
             );
         }
         std::env::var_os("HOME").map(|home| {
             PathBuf::from(home)
                 .join(".config")
-                .join("private-vault")
+                .join("limevault")
                 .join("recent_vaults.json")
         })
     }

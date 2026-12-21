@@ -16,9 +16,9 @@ use vault_store::encode_hex;
 use crate::error::SyncError;
 
 pub const P2P_ALPN: &[u8] = b"pv-sync-1";
-pub const P2P_TLS_BINDING_LABEL: &[u8] = b"private-vault-p2p-v1";
-const CTX_P2P_AUTH: &str = "private-vault.v1.p2p-auth";
-const CTX_MDNS_TAG: &str = "private-vault.v1.mdns-vault-tag";
+pub const P2P_TLS_BINDING_LABEL: &[u8] = b"limevault-p2p-v1";
+const CTX_P2P_AUTH: &str = "limevault.v1.p2p-auth";
+const CTX_MDNS_TAG: &str = "limevault.v1.mdns-vault-tag";
 
 /// Derive the vault-scoped P2P mutual authentication key from `MetaLogKey`.
 pub fn derive_p2p_auth_key(meta_log_key: &MetaLogKey) -> [u8; 32] {
@@ -60,7 +60,7 @@ pub fn verify_auth_proof(expected: &[u8; 32], provided: &[u8; 32]) -> bool {
 
 /// Build an ephemeral self-signed `quinn::ServerConfig` using `ring`.
 pub fn build_quic_server_config() -> Result<quinn::ServerConfig, SyncError> {
-    let cert = rcgen::generate_simple_self_signed(vec!["private-vault.local".to_string()])
+    let cert = rcgen::generate_simple_self_signed(vec!["limevault.local".to_string()])
         .map_err(|e| SyncError::Config(format!("failed to generate ephemeral cert: {e}")))?;
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
     let cert_der = CertificateDer::from(cert.cert);

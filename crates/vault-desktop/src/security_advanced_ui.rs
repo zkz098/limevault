@@ -181,7 +181,7 @@ fn wire_shamir_split_callbacks(ui: &MainWindow) {
             }
             let Some(dest) = rfd::FileDialog::new()
                 .set_title(tr("Save Recovery Key Shares"))
-                .set_file_name("private-vault-recovery-shares.txt")
+                .set_file_name("limevault-recovery-shares.txt")
                 .save_file()
             else {
                 return;
@@ -189,7 +189,7 @@ fn wire_shamir_split_callbacks(ui: &MainWindow) {
             let m = s.get_shamir_threshold();
             let n = s.get_shamir_total();
             let body = format!(
-                "# Private Vault Recovery Key Shares ({m}-of-{n})\n\
+                "# LimeVault Recovery Key Shares ({m}-of-{n})\n\
                  # Store each share in a separate physical location.\n\
                  # Any {m} shares reconstruct the full recovery key.\n\n\
                  {shares}\n"
@@ -268,7 +268,7 @@ fn export_recovery_kit_pdf_action(ui: &MainWindow, state: &AppState) {
     }
     let Some(dest) = rfd::FileDialog::new()
         .set_title(tr("Export Emergency Recovery Kit PDF"))
-        .set_file_name("private-vault-emergency-kit.pdf")
+        .set_file_name("limevault-emergency-kit.pdf")
         .add_filter("PDF", &["pdf"])
         .save_file()
     else {
@@ -279,7 +279,7 @@ fn export_recovery_kit_pdf_action(ui: &MainWindow, state: &AppState) {
         .as_ref()
         .and_then(|v| v.root().file_name())
         .and_then(|n| n.to_str())
-        .unwrap_or("Private Vault")
+        .unwrap_or("LimeVault")
         .to_string();
     let mfa_items = active
         .as_ref()
@@ -308,7 +308,7 @@ fn export_shares_pdf_action(ui: &MainWindow, state: &AppState) {
     }
     let Some(dest) = rfd::FileDialog::new()
         .set_title(tr("Export Shamir Shares PDF"))
-        .set_file_name("private-vault-shamir-shares.pdf")
+        .set_file_name("limevault-shamir-shares.pdf")
         .add_filter("PDF", &["pdf"])
         .save_file()
     else {
@@ -324,7 +324,7 @@ fn export_shares_pdf_action(ui: &MainWindow, state: &AppState) {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
         })
-        .unwrap_or_else(|| "Private Vault".to_string());
+        .unwrap_or_else(|| "LimeVault".to_string());
     let threshold = s.get_shamir_threshold().clamp(2, 16) as u8;
     let date = Local::now().format("%Y-%m-%d").to_string();
     match generate_shamir_shares_pdf(&vault_label, &date, threshold, &shares)

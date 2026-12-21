@@ -1,14 +1,14 @@
-package com.privatevault.app.autofill
+package com.limevault.app.autofill
 
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
-import com.privatevault.app.MainActivity
+import com.limevault.app.MainActivity
 
 /**
  * Trampoline activity invoked by Android's Autofill framework when the user taps
- * "Unlock Private Vault to Autofill" while the vault is locked.
+ * "Unlock LimeVault to Autofill" while the vault is locked.
  * Opens [MainActivity] so the user can authenticate with Master Password or Biometrics.
  */
 class VaultAutofillAuthActivity : FragmentActivity() {

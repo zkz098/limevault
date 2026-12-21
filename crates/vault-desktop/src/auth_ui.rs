@@ -39,7 +39,7 @@ fn wire_browse_vault_dir(ui: &MainWindow) {
     let ui_weak = ui.as_weak();
     ui.on_browse_vault_dir(move || {
         if let Some(folder) = rfd::FileDialog::new()
-            .set_title(tr("Select Private Vault Directory"))
+            .set_title(tr("Select LimeVault Directory"))
             .pick_folder()
             && let Some(ui) = ui_weak.upgrade()
         {
@@ -166,7 +166,7 @@ fn wire_submit_windows_hello(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<V
         let slot = Arc::clone(&vault_slot);
         let ui_weak_inner = ui.as_weak();
         let vault_path = PathBuf::from(path.trim());
-        let prompt = tr("Verify your identity to unlock Private Vault").to_string();
+        let prompt = tr("Verify your identity to unlock LimeVault").to_string();
 
         workers::spawn_io(move || {
             let res: Result<Vault, String> = (|| {

@@ -1,4 +1,4 @@
-//! Photo & encrypted zero-disk-plaintext video streaming pipeline for Private Vault.
+//! Photo & encrypted zero-disk-plaintext video streaming pipeline for LimeVault.
 //!
 //! - Photos: pure-Rust EXIF parsing, orientation correction, SIMD `fast_image_resize`
 //!   320px thumbnail / 1600px preview generation, and `ThumbHash` placeholders.

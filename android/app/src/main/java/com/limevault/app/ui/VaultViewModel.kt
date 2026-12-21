@@ -1,4 +1,4 @@
-package com.privatevault.app.ui
+package com.limevault.app.ui
 
 import android.app.Application
 import android.content.Context
@@ -12,11 +12,11 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
-import com.privatevault.app.autofill.VaultAutofillSessionStore
-import com.privatevault.app.media.ThumbHashCache
-import com.privatevault.app.media.createZeroDiskImageLoader
-import com.privatevault.app.security.BiometricKeystore
-import com.privatevault.app.sync.VaultBackgroundSyncWorker
+import com.limevault.app.autofill.VaultAutofillSessionStore
+import com.limevault.app.media.ThumbHashCache
+import com.limevault.app.media.createZeroDiskImageLoader
+import com.limevault.app.security.BiometricKeystore
+import com.limevault.app.sync.VaultBackgroundSyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -97,7 +97,7 @@ data class VaultUiState(
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val vaultDir: String = File(application.filesDir, "private_vault").absolutePath
+    private val vaultDir: String = File(application.filesDir, "limevault").absolutePath
     private val prefs = application.getSharedPreferences("pv_device_prefs", Context.MODE_PRIVATE)
     val biometricKeystore = BiometricKeystore(application)
 
@@ -984,7 +984,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     val wifi = getApplication<Application>().applicationContext
                         .getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                    val mcastLock = wifi?.createMulticastLock("privatevault-mdns")?.apply {
+                    val mcastLock = wifi?.createMulticastLock("limevault-mdns")?.apply {
                         setReferenceCounted(false)
                         acquire()
                     }

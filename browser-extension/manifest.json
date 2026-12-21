@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "Private Vault Autofill",
+  "name": "LimeVault Autofill",
   "version": "0.1.0",
-  "description": "Zero-knowledge local password & TOTP autofill bridge for Private Vault.",
+  "description": "Zero-knowledge local password & TOTP autofill bridge for LimeVault.",
   "permissions": ["activeTab", "nativeMessaging", "scripting", "storage"],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Private Vault Autofill"
+    "default_title": "LimeVault Autofill"
   },
   "background": {
     "service_worker": "background.js"
@@ -20,7 +20,7 @@
   ],
   "browser_specific_settings": {
     "gecko": {
-      "id": "autofill@privatevault.local"
+      "id": "autofill@limevault.local"
     }
   }
 }

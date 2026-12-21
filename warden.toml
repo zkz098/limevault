@@ -1,4 +1,4 @@
-# cargo-warden configuration for Private Vault
+# cargo-warden configuration for LimeVault
 
 [dag]
 roots = [

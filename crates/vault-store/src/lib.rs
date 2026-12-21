@@ -1,4 +1,4 @@
-//! Pure-Rust encrypted storage engine for Private Vault.
+//! Pure-Rust encrypted storage engine for LimeVault.
 //!
 //! Combines a page-level AEAD-encrypted `redb` database (`EncryptedPageBackend`)
 //! with an immutable content-addressed encrypted chunk store (`ChunkStore`).

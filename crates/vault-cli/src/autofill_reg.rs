@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-pub const NATIVE_HOST_NAME: &str = "com.privatevault.autofill";
-pub const DEFAULT_CHROME_EXTENSION_ID: &str = "privatevaultautofillextensionid0";
-pub const DEFAULT_FIREFOX_EXTENSION_ID: &str = "autofill@privatevault.local";
+pub const NATIVE_HOST_NAME: &str = "com.limevault.autofill";
+pub const DEFAULT_CHROME_EXTENSION_ID: &str = "limevaultautofillextensionid0000";
+pub const DEFAULT_FIREFOX_EXTENSION_ID: &str = "autofill@limevault.local";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserTarget {
@@ -63,7 +63,7 @@ pub fn build_manifest_json(
             .unwrap_or(DEFAULT_FIREFOX_EXTENSION_ID);
         json!({
             "name": NATIVE_HOST_NAME,
-            "description": "Private Vault Password & MFA Autofill Native Messaging Host",
+            "description": "LimeVault Password & MFA Autofill Native Messaging Host",
             "path": bin,
             "type": "stdio",
             "allowed_extensions": [ext]
@@ -79,7 +79,7 @@ pub fn build_manifest_json(
         };
         json!({
             "name": NATIVE_HOST_NAME,
-            "description": "Private Vault Password & MFA Autofill Native Messaging Host",
+            "description": "LimeVault Password & MFA Autofill Native Messaging Host",
             "path": bin,
             "type": "stdio",
             "allowed_origins": [origin]
@@ -107,7 +107,7 @@ pub fn manifest_path_for(browser: BrowserTarget) -> Result<PathBuf, String> {
         let local_app = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join("AppData/Local"));
-        local_app.join("PrivateVault/NativeMessagingHosts")
+        local_app.join("LimeVault/NativeMessagingHosts")
     } else {
         let cfg_home = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -186,13 +186,13 @@ pub fn check_registration_status() -> Vec<(BrowserTarget, PathBuf, bool)> {
 fn windows_registry_key(browser: BrowserTarget) -> &'static str {
     match browser {
         BrowserTarget::Chrome | BrowserTarget::Chromium => {
-            r"HKCU\Software\Google\Chrome\NativeMessagingHosts\com.privatevault.autofill"
+            r"HKCU\Software\Google\Chrome\NativeMessagingHosts\com.limevault.autofill"
         }
         BrowserTarget::Edge => {
-            r"HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.privatevault.autofill"
+            r"HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.limevault.autofill"
         }
         BrowserTarget::Firefox => {
-            r"HKCU\Software\Mozilla\NativeMessagingHosts\com.privatevault.autofill"
+            r"HKCU\Software\Mozilla\NativeMessagingHosts\com.limevault.autofill"
         }
         BrowserTarget::All => unreachable!(),
     }
@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn builds_valid_chrome_and_firefox_manifests() {
-        let bin = PathBuf::from("/usr/local/bin/vault-cli");
+        let bin = PathBuf::from("/usr/local/bin/limevault-cli");
         let chrome = build_manifest_json(BrowserTarget::Chrome, &bin, Some("abcdef123456"));
         assert_eq!(chrome["name"], NATIVE_HOST_NAME);
         assert_eq!(

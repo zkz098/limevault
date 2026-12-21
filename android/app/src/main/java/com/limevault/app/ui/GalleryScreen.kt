@@ -1,4 +1,4 @@
-package com.privatevault.app.ui
+package com.limevault.app.ui
 
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -75,9 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
-import com.privatevault.app.media.ThumbHashCache
-import com.privatevault.app.media.VaultImageRequest
-import com.privatevault.app.security.SensitiveClipboard
+import com.limevault.app.media.ThumbHashCache
+import com.limevault.app.media.VaultImageRequest
+import com.limevault.app.security.SensitiveClipboard
 import uniffi.vault_mobile_ffi.FileItem
 import uniffi.vault_mobile_ffi.GalleryFilter
 
@@ -188,7 +188,7 @@ fun GalleryScreen(
                 TopAppBar(
                     title = {
                         val count = state.summary?.fileCount ?: 0uL
-                        val title = if (state.isDecoySession) "Private Vault · ($count)" else "Private Vault ($count)"
+                        val title = if (state.isDecoySession) "LimeVault · ($count)" else "LimeVault ($count)"
                         Text(title)
                     },
                     actions = {

@@ -1,4 +1,4 @@
-package com.privatevault.app.ui
+package com.limevault.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -77,7 +77,7 @@ fun LockScreen(
             tint = MaterialTheme.colorScheme.primary,
         )
         Spacer(Modifier.height(12.dp))
-        Text("Private Vault", style = MaterialTheme.typography.headlineMedium)
+        Text("LimeVault", style = MaterialTheme.typography.headlineMedium)
         Text(
             text = if (state.hasExistingVault) "输入主密码、密钥文件或恢复密钥解锁" else "创建本地加密保管库或从远端克隆",
             style = MaterialTheme.typography.bodyMedium,

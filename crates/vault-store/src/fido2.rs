@@ -19,7 +19,7 @@ use crate::{
     vault::{Vault, load_header},
 };
 
-pub const DEFAULT_FIDO2_RP_ID: &str = "private-vault.local";
+pub const DEFAULT_FIDO2_RP_ID: &str = "limevault.local";
 
 /// Public summary of an enrolled FIDO2 hardware key slot in `vault.header`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +94,7 @@ impl Fido2Driver for Libfido2CliDriver {
         salt: &[u8; 32],
         pin: Option<&str>,
     ) -> Result<(Vec<u8>, [u8; 32]), StoreError> {
-        let client_data_hash = b64_encode(blake3::hash(b"private-vault-fido2-enroll").as_bytes());
+        let client_data_hash = b64_encode(blake3::hash(b"limevault-fido2-enroll").as_bytes());
         let user_id = b64_encode(&random_bytes_32()[..16]);
         let input = format!("{client_data_hash}\n{rp_id}\n{user_name}\n{user_id}\n");
         let cred_out =
@@ -113,7 +113,7 @@ impl Fido2Driver for Libfido2CliDriver {
         salt: &[u8; 32],
         pin: Option<&str>,
     ) -> Result<[u8; 32], StoreError> {
-        let client_data_hash = b64_encode(blake3::hash(b"private-vault-fido2-assert").as_bytes());
+        let client_data_hash = b64_encode(blake3::hash(b"limevault-fido2-assert").as_bytes());
         let cred_b64 = b64_encode(credential_id);
         let salt_b64 = b64_encode(salt);
         let input = format!("{client_data_hash}\n{rp_id}\n{cred_b64}\n{salt_b64}\n");

@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PrivateVault"
+rootProject.name = "LimeVault"
 include(":app")

@@ -1,4 +1,4 @@
-package com.privatevault.app.ui
+package com.limevault.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,7 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.privatevault.app.security.SensitiveClipboard
+import com.limevault.app.security.SensitiveClipboard
 import uniffi.vault_mobile_ffi.BruteForcePolicyDto
 import java.util.Locale
 

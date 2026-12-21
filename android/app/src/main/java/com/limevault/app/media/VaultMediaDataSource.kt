@@ -1,4 +1,4 @@
-package com.privatevault.app.media
+package com.limevault.app.media
 
 import android.net.Uri
 import androidx.annotation.OptIn

@@ -33,7 +33,7 @@ pub enum ProfileAction {
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
         #[command(flatten)]
-        remote: RemoteArgs,
+        remote: Box<RemoteArgs>,
     },
     /// Remove a remote profile by ID
     Remove {
@@ -104,7 +104,7 @@ pub fn run_profile(action: ProfileAction) -> Result<(), Box<dyn std::error::Erro
             remote,
         } => {
             let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
-            let cfg = remote.into_remote_config()?;
+            let cfg = (*remote).into_remote_config()?;
             let role = RemoteRole::parse_str(&role)?;
             let profile = RemoteProfile::new(name, role, cfg);
             let id = profile.id.clone();

@@ -133,8 +133,8 @@ struct VaultHeaderV2Wire {
 
 /// Persistent header stored in `<vault-root>/vault.header`.
 ///
-/// Supports reading legacy v1 (`PVLT\x00\x01`) headers losslessly and creating/upgrading
-/// to v2 (`PVLT\x00\x02`) headers with dynamic multi-slot authentication (Keyfile / extra passwords).
+/// Supports reading legacy v1 (`LVLT\x00\x01`) headers losslessly and creating/upgrading
+/// to v2 (`LVLT\x00\x02`) headers with dynamic multi-slot authentication (Keyfile / extra passwords).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultHeader {
     pub version: u16,
@@ -388,7 +388,7 @@ impl VaultHeader {
                 "FIDO2 credential_id cannot be empty".into(),
             ));
         }
-        let rp_id = sanitize_label(rp_id.into(), "private-vault.local");
+        let rp_id = sanitize_label(rp_id.into(), "limevault.local");
         self.ensure_slot_capacity()?;
         let slot_id = random_bytes_16();
         let kek = derive_fido2_kek(&salt, hmac_secret);

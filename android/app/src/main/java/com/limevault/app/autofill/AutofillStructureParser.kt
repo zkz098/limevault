@@ -1,4 +1,4 @@
-package com.privatevault.app.autofill
+package com.limevault.app.autofill
 
 import android.app.assist.AssistStructure
 import android.text.InputType

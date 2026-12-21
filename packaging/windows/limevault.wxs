@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
-    Name="Private Vault"
-    Manufacturer="Private Vault"
+    Name="LimeVault"
+    Manufacturer="LimeVault"
     Version="$(var.Version)"
     UpgradeCode="8A6B2D4E-4C1F-49A2-9E71-3F5D2B6A9C01"
     Scope="perMachine">
@@ -13,18 +13,18 @@
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="Private Vault">
+      <Directory Id="INSTALLFOLDER" Name="LimeVault">
         <Directory Id="BROWSEREXTFOLDER" Name="browser-extension" />
       </Directory>
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="Private Vault" />
+      <Directory Id="ApplicationProgramsFolder" Name="LimeVault" />
     </StandardDirectory>
 
     <StandardDirectory Id="DesktopFolder" />
 
-    <Feature Id="MainFeature" Title="Private Vault" Level="1">
+    <Feature Id="MainFeature" Title="LimeVault" Level="1">
       <ComponentGroupRef Id="AppBinaries" />
       <ComponentGroupRef Id="BrowserExtensionFiles" />
       <ComponentRef Id="ApplicationShortcuts" />
@@ -35,13 +35,13 @@
       <Component Id="VaultDesktopExe" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7A01">
         <File
           Id="VaultDesktopBinary"
-          Source="$(var.BinDir)\vault-desktop.exe"
+          Source="$(var.BinDir)\limevault.exe"
           KeyPath="yes" />
       </Component>
       <Component Id="VaultCliExe" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7A02">
         <File
           Id="VaultCliBinary"
-          Source="$(var.BinDir)\vault-cli.exe"
+          Source="$(var.BinDir)\limevault-cli.exe"
           KeyPath="yes" />
         <Environment
           Id="AddInstallFolderToPath"
@@ -75,20 +75,20 @@
     <Component Id="ApplicationShortcuts" Directory="ApplicationProgramsFolder" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7C01">
       <Shortcut
         Id="StartMenuShortcut"
-        Name="Private Vault"
+        Name="LimeVault"
         Description="Pure-Rust Encrypted Photo, Video, File, Password &amp; MFA Safe"
-        Target="[INSTALLFOLDER]vault-desktop.exe"
+        Target="[INSTALLFOLDER]limevault.exe"
         WorkingDirectory="INSTALLFOLDER" />
       <Shortcut
         Id="UninstallShortcut"
-        Name="Uninstall Private Vault"
-        Description="Uninstall Private Vault"
+        Name="Uninstall LimeVault"
+        Description="Uninstall LimeVault"
         Target="[System64Folder]msiexec.exe"
         Arguments="/x [ProductCode]" />
       <RemoveFolder Id="CleanUpShortCutFolder" On="uninstall" />
       <RegistryValue
         Root="HKCU"
-        Key="Software\PrivateVault"
+        Key="Software\LimeVault"
         Name="installed"
         Type="integer"
         Value="1"
@@ -98,13 +98,13 @@
     <Component Id="DesktopShortcutComponent" Directory="DesktopFolder" Guid="91D4C3E2-7B5A-4E19-A2F0-1C8D5E6F7C02">
       <Shortcut
         Id="DesktopShortcut"
-        Name="Private Vault"
+        Name="LimeVault"
         Description="Pure-Rust Encrypted Photo, Video, File, Password &amp; MFA Safe"
-        Target="[INSTALLFOLDER]vault-desktop.exe"
+        Target="[INSTALLFOLDER]limevault.exe"
         WorkingDirectory="INSTALLFOLDER" />
       <RegistryValue
         Root="HKCU"
-        Key="Software\PrivateVault"
+        Key="Software\LimeVault"
         Name="desktop_shortcut"
         Type="integer"
         Value="1"

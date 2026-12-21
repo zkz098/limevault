@@ -1,4 +1,4 @@
-package com.privatevault.app.security
+package com.limevault.app.security
 
 import android.content.ClipData
 import android.content.ClipDescription

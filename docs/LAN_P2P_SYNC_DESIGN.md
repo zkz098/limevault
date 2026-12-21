@@ -1,8 +1,8 @@
 # 局域网 mDNS 自动发现 + QUIC / P2P 端到端加密同步调研与实施方案
 
-本文档调研并给出 **Private Vault** 实施「零服务器局域网 mDNS 自动发现 + QUIC/P2P 端到端加密同步」的技术选型、密码学握手协议、多路复用同步线协议与工程落地路线。
+本文档调研并给出 **LimeVault** 实施「零服务器局域网 mDNS 自动发现 + QUIC/P2P 端到端加密同步」的技术选型、密码学握手协议、多路复用同步线协议与工程落地路线。
 
-设计严格对齐现有架构约束（见 [ARCHITECTURE.md](file:///home/zkz098/projects/new-project/docs/ARCHITECTURE.md) 与 [warden.toml](file:///home/zkz098/projects/new-project/warden.toml)）：
+设计严格对齐现有架构约束（见 [ARCHITECTURE.md](file:///home/zkz098/projects/limevault/docs/ARCHITECTURE.md) 与 [warden.toml](file:///home/zkz098/projects/limevault/warden.toml)）：
 - **100% 纯 Rust / `forbid_unsafe = true`**：不引入 C 库（如 Avahi/Bonjour/OpenSSL），全平台（Linux / Windows / macOS / Android NDK `aarch64-linux-android`）无痛交叉编译。
 - **分层 DAG 合规**：位于 `services` 层（仅依赖 `vault-crypto` 与 `vault-store`，可作为 `vault-sync` 子模块或独立 `vault-p2p` crate）。
 - **零明文落盘与零知识元数据隐私**：局域网广播不泄露保管库名称/设备明文，传输全程复用 `MetaLogKey` 与密文块 `ChunkStore`，本地状态复用 `Loro CRDT` 与 `SYNC_PEER_CURSOR_TABLE`。
@@ -33,11 +33,11 @@
 
 在公共 Wi-Fi（咖啡馆、公司内网）下直接广播明文保管库名或用户名会暴露隐私，因此采用**盲化保管库标签（Blind Vault Tag）**：
 
-1. **服务类型**：`_privatevault._udp.local.`
+1. **服务类型**：`_limevault._udp.local.`
 2. **实例名称**：`<ephemeral_node_id_8hex>`（每次启动随机生成，不暴露主机名或设备序列号）。
 3. **盲化标签派生**（基于已有公开随机 `vault_id: [u8; 16]`）：
    ```text
-   vault_tag = BLAKE3::derive_key("private-vault.v1.mdns-vault-tag", &vault_id)[0..8]
+   vault_tag = BLAKE3::derive_key("limevault.v1.mdns-vault-tag", &vault_id)[0..8]
    ```
    - 只有本地也持有同一 `vault_id` 的已克隆设备能本地计算出相同的 `vault_tag` 并自动匹配；
    - 局域网旁观者只能看到 16 位十六进制匿名哈希，无法关联设备身份或保管库数量（也可进一步加入按分钟轮换的 HMAC 时间盐 `BLAKE3(MetaLogKey, unix_minute || vault_id)[..8]`，连同网段长期追踪一并防止）。
@@ -47,7 +47,7 @@
    - `peer=<32hex>`：本端 `device_id`（对应 `SYNC_PEER_CURSOR_TABLE` 中的键）
    - `caps=crdt,sparse`：能力位（支持 Loro CRDT 与按需稀疏拉取）
 5. **Android 协同发现**：
-   - Android 9+ 后台/熄屏下系统可能抑制原生 UDP 组播；推荐在 Kotlin 侧使用 `NsdManager` 注册/发现 `_privatevault._udp.` 并持有 `WifiManager.MulticastLock`（仅在同步界面打开或主动触发局域网发现时开启，退出即释放）。
+   - Android 9+ 后台/熄屏下系统可能抑制原生 UDP 组播；推荐在 Kotlin 侧使用 `NsdManager` 注册/发现 `_limevault._udp.` 并持有 `WifiManager.MulticastLock`（仅在同步界面打开或主动触发局域网发现时开启，退出即释放）。
 
 ---
 
@@ -57,10 +57,10 @@
 
 ### 3.1 密钥派生（复用 `vault-crypto` 域分离体系）
 
-从同一保管库 `VMK` 派生的 `MetaLogKey`（见 [ARCHITECTURE.md](file:///home/zkz098/projects/new-project/docs/ARCHITECTURE.md) 第 2 节）再派生局域网 P2P 认证密钥：
+从同一保管库 `VMK` 派生的 `MetaLogKey`（见 [ARCHITECTURE.md](file:///home/zkz098/projects/limevault/docs/ARCHITECTURE.md) 第 2 节）再派生局域网 P2P 认证密钥：
 
 ```text
-P2pAuthKey = BLAKE3::derive_key("private-vault.v1.p2p-auth", MetaLogKey.as_bytes())
+P2pAuthKey = BLAKE3::derive_key("limevault.v1.p2p-auth", MetaLogKey.as_bytes())
 ```
 
 ### 3.2 双向认证流程（TLS 1.3 + Channel-Bound Challenge）
@@ -122,6 +122,6 @@ P2pAuthKey = BLAKE3::derive_key("private-vault.v1.p2p-auth", MetaLogKey.as_bytes
 | 阶段 | 目标与改动范围 | 关键交付物 |
 | --- | --- | --- |
 | **Phase 1：纯 Rust 局域网引擎** | 在 `crates/vault-sync`（或 `crates/vault-p2p` `services` 层）新增 `quinn` + `rustls` + `rcgen` + `mdns-sd` 模块 | 1. `P2pAdvertiser` / `P2pBrowser`（盲化标签发现）<br>2. `QuicSyncServer` / `QuicSyncClient`（TLS Binding + `P2pAuthKey` 双向质询）<br>3. 127.0.0.1 双机并发 CRDT + Chunk 同步集成测试 |
-| **Phase 2：桌面端与 CLI 接入** | `crates/vault-desktop` + `crates/vault-cli` | 1. CLI `vault-cli p2p listen` / `vault-cli p2p sync <addr>`<br>2. 桌面端 `SyncModal` 新增「局域网 P2P 附近设备」标签页，自动列出同保管库在线设备并支持一键直连同步与稀疏按需拉取 |
+| **Phase 2：桌面端与 CLI 接入** | `crates/vault-desktop` + `crates/vault-cli` | 1. CLI `limevault-cli p2p listen` / `limevault-cli p2p sync <addr>`<br>2. 桌面端 `SyncModal` 新增「局域网 P2P 附近设备」标签页，自动列出同保管库在线设备并支持一键直连同步与稀疏按需拉取 |
 | **Phase 3：Android 端接入** | `crates/vault-mobile-ffi` + `android/` | 1. Kotlin `NsdManager` + `MulticastLock` 发现并传入 `peer_addr` 给 UniFFI<br>2. Android `SyncDialog` 支持直接点击局域网内的桌面端进行毫秒级双向同步 |
 | **Phase 4：跨网段 NAT 穿透（可选）** | 评估引入 `iroh` 或自建极简 UDP Relay | 在不同 Wi-Fi / 蜂窝网络下实现无中心化直连同步 |

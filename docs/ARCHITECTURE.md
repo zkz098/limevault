@@ -1,4 +1,4 @@
-# Private Vault — 架构与密码学协议规范 (v0.1)
+# LimeVault — 架构与密码学协议规范 (v0.1)
 
 本项目是一个桌面优先、密码学安全、面向照片与视频体验优化的私密文件保管库。
 核心引擎（密码学、本地数据库、内容块存储、跨设备同步）采用 **100% 纯 Rust**，UI 层使用 **Slint**，多媒体解码在桌面端按 feature 支持 FFmpeg 硬件加速，整体以 **GPL-3.0-or-later** 开源。
@@ -21,15 +21,15 @@
    - 用 `KEK` + 随机 24 字节 Nonce 以 `XChaCha20-Poly1305` 封装 `VMK`，AAD 绑定 `magic || version || vault_id || slot_type`。
 3. **恢复密钥槽位与轮换**：
    - 初始化时生成 32 字节随机 Recovery Key（展示为 Base32 分段字符串）。
-   - 用 `BLAKE3 derive_key("private-vault.v1.recovery-kek", recovery_key)` 派生 `RKEK` 并独立封装同一份 `VMK`。
+   - 用 `BLAKE3 derive_key("limevault.v1.recovery-kek", recovery_key)` 派生 `RKEK` 并独立封装同一份 `VMK`。
    - 修改主密码、轮换恢复密钥或用恢复密钥重置密码时，仅重新封装对应槽位，无需重加密库内数据。
 4. **v2 动态多密钥槽位（向下兼容读取 v1）**：
-   - `vault.header` v2（Magic `PVLT\x00\x02`）在保留 v1 主密码/恢复密钥槽位 AAD 兼容性的基础上，支持最多 32 个动态 `ExtraKeySlot`（`Keyfile { salt }` 与额外 `Password { salt, argon2 }`）；
-   - `Keyfile` 槽位以 `BLAKE3 derive_key("private-vault.v2.keyfile-kek", salt || BLAKE3(keyfile_bytes))` 派生 KEK 并以 `PVLT\x00\x02 || v2 || vault_id || slot_type || slot_id` 作为 AAD 独立封装 `VMK`；v1 保管库绑定首个 Keyfile 时可无缝升级为 v2。
+   - `vault.header` v2（Magic `LVLT\x00\x02`）在保留 v1 主密码/恢复密钥槽位 AAD 兼容性的基础上，支持最多 32 个动态 `ExtraKeySlot`（`Keyfile { salt }` 与额外 `Password { salt, argon2 }`）；
+   - `Keyfile` 槽位以 `BLAKE3 derive_key("limevault.v2.keyfile-kek", salt || BLAKE3(keyfile_bytes))` 派生 KEK 并以 `LVLT\x00\x02 || v2 || vault_id || slot_type || slot_id` 作为 AAD 独立封装 `VMK`；v1 保管库绑定首个 Keyfile 时可无缝升级为 v2。
 5. **子密钥域分离（BLAKE3 `derive_key`）**：
-   - `LocalDbKey`：`derive_key("private-vault.v1.local-db-key", VMK)` —— 保护本地 `redb` 加密页后端；
-   - `ChunkIdKey`：`derive_key("private-vault.v1.chunk-id-key", VMK)` —— Keyed BLAKE3 计算密文块内容寻址 ID，防止云端明文确认攻击；
-   - `MetaLogKey`：`derive_key("private-vault.v1.meta-log-key", VMK)` —— 保护后续跨设备 CRDT 增量日志；
+   - `LocalDbKey`：`derive_key("limevault.v1.local-db-key", VMK)` —— 保护本地 `redb` 加密页后端；
+   - `ChunkIdKey`：`derive_key("limevault.v1.chunk-id-key", VMK)` —— Keyed BLAKE3 计算密文块内容寻址 ID，防止云端明文确认攻击；
+   - `MetaLogKey`：`derive_key("limevault.v1.meta-log-key", VMK)` —— 保护后续跨设备 CRDT 增量日志；
    - `DEK`（32 字节随机）：**每个文件独立随机生成**，存于加密元数据中，实现文件级密钥隔离。
 
 ## 3. 分块 AEAD 格式与随机 Seek
@@ -48,10 +48,10 @@
 
 `redb` 本地索引库通过自定义 `StorageBackend` 实现全盘页级认证加密：
 
-- **文件头（64 字节）**：`magic("PVDB\x01\x00\x00\x00") || db_salt(32B) || logical_len(u64 LE) || reserved(16B)`。
+- **文件头（64 字节）**：`magic("LVDB\x01\x00\x00\x00") || db_salt(32B) || logical_len(u64 LE) || reserved(16B)`。
 - **物理页槽（4136 字节 / 页）**：每个 4096 字节逻辑页映射至 `64 + page_index * 4136`：
   - `nonce (24B, 每次写入随机刷新) || ciphertext (4096B) || tag (16B)`
-  - `AAD = "PVDB1" || db_salt(32B) || page_index_be_u64`
+  - `AAD = "LVDB1" || db_salt(32B) || page_index_be_u64`
 - 所有表名、键、时间线、文件名、文件 DEK 在磁盘上均为认证密文；任意 1 bit 篡改均在读取页时立即触发认证失败。
 
 ## 5. 目录布局（单库根目录）
