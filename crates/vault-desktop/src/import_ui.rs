@@ -64,6 +64,7 @@ impl ImportQueueState {
             if let Ok(mut guard) = self.scanned.lock() {
                 guard.clear();
             }
+            state.set_scanning(false);
             state.set_sources(ModelRc::new(
                 VecModel::from(Vec::<ImportSourceEntry>::new()),
             ));
@@ -73,6 +74,7 @@ impl ImportQueueState {
             return;
         }
 
+        state.set_scanning(true);
         let scan_gen = Arc::clone(&self.scan_gen);
         let scanned_slot = Arc::clone(&self.scanned);
         let ui_weak = ui.as_weak();
@@ -100,6 +102,7 @@ impl ImportQueueState {
                         .map(build_source_entry_from_summary)
                         .collect();
                     let st = ui.global::<ImportState>();
+                    st.set_scanning(false);
                     st.set_sources(ModelRc::new(VecModel::from(entries)));
                     st.set_scanned_file_count(file_count);
                     st.set_filtered_out_count(filtered_out);
@@ -116,6 +119,7 @@ impl ImportQueueState {
             guard.clear();
         }
         let state = ui.global::<ImportState>();
+        state.set_scanning(false);
         state.set_sources(ModelRc::new(
             VecModel::from(Vec::<ImportSourceEntry>::new()),
         ));
@@ -159,14 +163,47 @@ fn build_source_entry_from_summary(summary: &SourceScanSummary) -> ImportSourceE
 
 fn reset_progress_ui(state: &ImportState<'_>) {
     state.set_finished(false);
+    state.set_progress_ratio(0.0);
+    state.set_progress_percent(0);
     state.set_progress_done(0);
     state.set_progress_total(0);
     state.set_imported_count(0);
     state.set_skipped_count(0);
     state.set_failed_count(0);
     state.set_current_file("".into());
+    state.set_progress_bytes_text("".into());
     state.set_summary_text("".into());
     state.set_summary_has_error(false);
+}
+
+fn compute_progress_ratio(
+    processed: usize,
+    total: usize,
+    bytes_processed: u64,
+    total_bytes: u64,
+) -> f32 {
+    if total == 0 {
+        return 0.0;
+    }
+    if processed >= total {
+        return 1.0;
+    }
+    if total_bytes > 0 {
+        (bytes_processed as f64 / total_bytes as f64).clamp(0.0, 1.0) as f32
+    } else {
+        (processed as f64 / total as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
+fn ratio_to_percent(ratio: f32) -> i32 {
+    (ratio.clamp(0.0, 1.0) * 100.0).round() as i32
+}
+
+fn format_progress_bytes(done: u64, total: u64) -> String {
+    if total == 0 {
+        return String::new();
+    }
+    format!("{} / {}", format_bytes(done), format_bytes(total))
 }
 
 /// Handle shared with desktop workflow integrations (drag-and-drop, lock cancellation).
@@ -216,6 +253,7 @@ pub fn close_and_cancel_import_on_lock(ui: &MainWindow, cancel_flag: &AtomicBool
     cancel_flag.store(true, Ordering::Relaxed);
     let state = ui.global::<ImportState>();
     state.set_open(false);
+    state.set_scanning(false);
     state.set_running(false);
     reset_progress_ui(&state);
 }
@@ -354,16 +392,20 @@ fn wire_execution_callbacks(
         let st = ui.global::<ImportState>();
         let options = build_batch_options(&st);
         let total = items.len();
+        let total_bytes: u64 = items.iter().map(|i| i.size_bytes).sum();
 
         queue.cancel_flag.store(false, Ordering::Relaxed);
         st.set_running(true);
         st.set_finished(false);
+        st.set_progress_ratio(0.0);
+        st.set_progress_percent(0);
         st.set_progress_done(0);
         st.set_progress_total(total as i32);
         st.set_imported_count(0);
         st.set_skipped_count(0);
         st.set_failed_count(0);
         st.set_current_file("".into());
+        st.set_progress_bytes_text(format_progress_bytes(0, total_bytes).into());
         st.set_summary_text("".into());
         st.set_summary_has_error(false);
 
@@ -386,16 +428,27 @@ fn wire_execution_callbacks(
                 }
                 last_emit = now;
 
+                let ratio = compute_progress_ratio(
+                    prog.processed,
+                    prog.total,
+                    prog.bytes_processed,
+                    prog.total_bytes,
+                );
+                let pct = ratio_to_percent(ratio);
+                let bytes_text = format_progress_bytes(prog.bytes_processed, prog.total_bytes);
                 let ui_prog = ui_weak_inner.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_prog.upgrade() {
                         let st = ui.global::<ImportState>();
+                        st.set_progress_ratio(ratio);
+                        st.set_progress_percent(pct);
                         st.set_progress_done(prog.processed as i32);
                         st.set_progress_total(prog.total as i32);
                         st.set_imported_count(prog.imported as i32);
                         st.set_skipped_count(prog.skipped as i32);
                         st.set_failed_count(prog.failed as i32);
                         st.set_current_file(prog.current_name.into());
+                        st.set_progress_bytes_text(bytes_text.into());
                         ui.set_status_text(
                             tr_fmt(
                                 "Encrypting & importing {}/{} files...",
@@ -450,8 +503,22 @@ fn build_batch_options(state: &ImportState<'_>) -> BatchImportOptions {
 
 fn apply_import_finished(ui: &MainWindow, summary: &BatchImportSummary) {
     let st = ui.global::<ImportState>();
+    let done = summary.imported + summary.skipped + summary.failed;
+    let ratio = compute_progress_ratio(
+        done,
+        summary.total,
+        summary.bytes_processed,
+        summary.total_bytes,
+    );
     st.set_running(false);
     st.set_finished(true);
+    st.set_progress_done(done as i32);
+    st.set_progress_total(summary.total as i32);
+    st.set_progress_ratio(ratio);
+    st.set_progress_percent(ratio_to_percent(ratio));
+    st.set_progress_bytes_text(
+        format_progress_bytes(summary.bytes_processed, summary.total_bytes).into(),
+    );
     st.set_imported_count(summary.imported as i32);
     st.set_skipped_count(summary.skipped as i32);
     st.set_failed_count(summary.failed as i32);
@@ -499,4 +566,30 @@ fn apply_import_finished(ui: &MainWindow, summary: &BatchImportSummary) {
     ui.set_busy(false);
     ui.set_status_text(msg.into());
     trigger_refresh_on_ui(ui);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_progress_ratio_handles_zero_bytes_and_completion() {
+        assert_eq!(compute_progress_ratio(0, 0, 0, 0), 0.0);
+        assert_eq!(compute_progress_ratio(2, 4, 0, 0), 0.5);
+        assert_eq!(compute_progress_ratio(4, 4, 50, 100), 1.0);
+        assert!((compute_progress_ratio(1, 4, 250, 1000) - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ratio_to_percent_clamps_and_rounds() {
+        assert_eq!(ratio_to_percent(-0.2), 0);
+        assert_eq!(ratio_to_percent(0.456), 46);
+        assert_eq!(ratio_to_percent(1.5), 100);
+    }
+
+    #[test]
+    fn format_progress_bytes_formats_or_returns_empty() {
+        assert_eq!(format_progress_bytes(0, 0), "");
+        assert_eq!(format_progress_bytes(512, 1024), "512 B / 1 KB");
+    }
 }

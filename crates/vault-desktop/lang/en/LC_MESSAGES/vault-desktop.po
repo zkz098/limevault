@@ -2117,3 +2117,9 @@ msgstr "Verified v{} saved to {}"
 
 msgid "Update failed: {}"
 msgstr "Update failed: {}"
+
+msgid "Scanning files and folders..."
+msgstr "Scanning files and folders..."
+
+msgid "Preparing batch import..."
+msgstr "Preparing batch import..."

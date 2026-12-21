@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.fragment.app.FragmentActivity
@@ -17,7 +18,11 @@ import com.limevault.app.media.ThumbHashCache
 import com.limevault.app.media.createZeroDiskImageLoader
 import com.limevault.app.security.BiometricKeystore
 import com.limevault.app.sync.VaultBackgroundSyncWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,6 +59,25 @@ import uniffi.vault_mobile_ffi.vaultExists
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+data class BatchImportProgress(
+    val completedFiles: Int,
+    val totalFiles: Int,
+    val currentFileName: String,
+    val bytesProcessed: Long = 0L,
+    val totalBytes: Long = 0L,
+) {
+    val fraction: Float
+        get() = when {
+            totalFiles <= 0 -> 0f
+            completedFiles >= totalFiles -> 1f
+            totalBytes > 0L -> (bytesProcessed.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            else -> (completedFiles.toFloat() / totalFiles.toFloat()).coerceIn(0f, 1f)
+        }
+
+    val percent: Int
+        get() = (fraction * 100f).toInt().coerceIn(0, 100)
+}
+
 data class VaultUiState(
     val hasExistingVault: Boolean = false,
     val hasKeyfileSlots: Boolean = false,
@@ -62,6 +86,7 @@ data class VaultUiState(
     val isDecoySession: Boolean = false,
     val hasDuressSpace: Boolean = false,
     val isBusy: Boolean = false,
+    val importProgress: BatchImportProgress? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val newRecoveryKey: String? = null,
@@ -102,6 +127,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val biometricKeystore = BiometricKeystore(application)
 
     private var session: VaultSession? = null
+    private var importJob: Job? = null
     private val pendingSharedUris = mutableListOf<Uri>()
 
     val imageLoader: ImageLoader = createZeroDiskImageLoader(application) { session }
@@ -311,6 +337,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun lockVault() {
+        importJob?.cancel()
+        importJob = null
         val old = session
         session = null
         VaultAutofillSessionStore.clear()
@@ -491,79 +519,184 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cancelImport() {
+        importJob?.cancel()
+    }
+
     fun importUris(uris: List<Uri>) {
         val active = session ?: return
-        if (uris.isEmpty()) return
+        if (uris.isEmpty() || importJob?.isActive == true) return
         val resolver = getApplication<Application>().contentResolver
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        importJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    importProgress = BatchImportProgress(0, uris.size, ""),
+                    errorMessage = null,
+                )
+            }
             var imported = 0
             val importedMediaUris = mutableListOf<Uri>()
-            runCatching {
+            try {
                 withContext(Dispatchers.IO) {
-                    for (uri in uris) {
+                    val resolvedItems = uris.map { uri ->
                         val (name, sizeBytes) = queryDisplayNameAndSize(uri)
                         val resolvedName = name ?: "import_${System.currentTimeMillis()}"
                         val mime = resolver.getType(uri)
-                        val isSmallImage = mime?.startsWith("image/") == true &&
-                            sizeBytes in 1..MAX_IN_MEMORY_IMAGE_BYTES
+                        ResolvedImportItem(uri, resolvedName, sizeBytes, mime)
+                    }
+                    val allSizesKnown = resolvedItems.all { it.sizeBytes >= 0L }
+                    val totalBytes = if (allSizesKnown) resolvedItems.sumOf { it.sizeBytes } else 0L
+                    val totalFiles = resolvedItems.size
+                    var cumulativeBytes = 0L
+
+                    _uiState.update {
+                        it.copy(
+                            importProgress = BatchImportProgress(
+                                completedFiles = 0,
+                                totalFiles = totalFiles,
+                                currentFileName = resolvedItems.first().name,
+                                bytesProcessed = 0L,
+                                totalBytes = totalBytes,
+                            ),
+                        )
+                    }
+
+                    for (item in resolvedItems) {
+                        currentCoroutineContext().ensureActive()
+                        _uiState.update {
+                            it.copy(
+                                importProgress = BatchImportProgress(
+                                    completedFiles = imported,
+                                    totalFiles = totalFiles,
+                                    currentFileName = item.name,
+                                    bytesProcessed = cumulativeBytes,
+                                    totalBytes = totalBytes,
+                                ),
+                            )
+                        }
+
+                        val isSmallImage = item.mime?.startsWith("image/") == true &&
+                            item.sizeBytes in 1..MAX_IN_MEMORY_IMAGE_BYTES
 
                         if (isSmallImage) {
-                            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: continue
-                            active.importBytes(resolvedName, mime, bytes, null)
+                            val bytes = resolver.openInputStream(item.uri)?.use { it.readBytes() } ?: continue
+                            active.importBytes(item.name, item.mime, bytes, null)
+                            if (allSizesKnown) cumulativeBytes += item.sizeBytes
                         } else {
-                            val meta = if (mime?.startsWith("video/") == true || mime?.startsWith("audio/") == true) {
-                                extractAndroidMediaMeta(uri)
+                            val meta = if (item.mime?.startsWith("video/") == true || item.mime?.startsWith("audio/") == true) {
+                                extractAndroidMediaMeta(item.uri)
                             } else {
                                 null
                             }
-                            streamImportUri(active, uri, resolvedName, mime, meta)
+                            val baseBytes = cumulativeBytes
+                            val written = streamImportUri(active, item.uri, item.name, item.mime, meta) { fileBytesWritten ->
+                                if (allSizesKnown) {
+                                    val currentTotal = (baseBytes + fileBytesWritten).coerceAtMost(totalBytes)
+                                    _uiState.update {
+                                        it.copy(
+                                            importProgress = BatchImportProgress(
+                                                completedFiles = imported,
+                                                totalFiles = totalFiles,
+                                                currentFileName = item.name,
+                                                bytesProcessed = currentTotal,
+                                                totalBytes = totalBytes,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                            if (allSizesKnown) {
+                                cumulativeBytes += if (item.sizeBytes > 0L) item.sizeBytes else written
+                            }
                         }
+
                         imported++
-                        if (uri.scheme == "content" && uri.authority?.contains("media") == true) {
-                            importedMediaUris.add(uri)
+                        if (item.uri.scheme == "content" && item.uri.authority?.contains("media") == true) {
+                            importedMediaUris.add(item.uri)
+                        }
+                        _uiState.update {
+                            it.copy(
+                                importProgress = BatchImportProgress(
+                                    completedFiles = imported,
+                                    totalFiles = totalFiles,
+                                    currentFileName = item.name,
+                                    bytesProcessed = cumulativeBytes,
+                                    totalBytes = totalBytes,
+                                ),
+                            )
                         }
                     }
                 }
-            }.onSuccess {
                 _uiState.update {
                     it.copy(
                         isBusy = false,
+                        importProgress = null,
                         statusMessage = "已加密导入 $imported 个文件",
                         pendingSourceDeleteUris = importedMediaUris,
                     )
                 }
                 refreshLibrary()
-            }.onFailure { err ->
-                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "导入失败") }
+            } catch (_: CancellationException) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        importProgress = null,
+                        statusMessage = "已取消批量导入（已完成 $imported / ${uris.size} 个文件）",
+                        pendingSourceDeleteUris = importedMediaUris,
+                    )
+                }
+                if (imported > 0) refreshLibrary()
+            } catch (err: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        importProgress = null,
+                        errorMessage = err.message ?: "导入失败",
+                        pendingSourceDeleteUris = importedMediaUris,
+                    )
+                }
+                if (imported > 0) refreshLibrary()
             }
         }
     }
 
-    private fun streamImportUri(
+    private suspend fun streamImportUri(
         active: VaultSession,
         uri: Uri,
         filename: String,
         mime: String?,
         meta: MediaImportMeta?,
-    ) {
+        onBytesWritten: (Long) -> Unit = {},
+    ): Long {
         val resolver = getApplication<Application>().contentResolver
         val input = resolver.openInputStream(uri)
             ?: throw IllegalStateException("无法打开文件流：$filename")
         val writer = active.beginStreamImport(filename, mime, meta)
         var committed = false
+        var totalWritten = 0L
+        var lastReportMs = 0L
         try {
             input.use { stream ->
                 val buffer = ByteArray(STREAM_CHUNK_BYTES)
                 while (true) {
+                    currentCoroutineContext().ensureActive()
                     val read = stream.read(buffer)
                     if (read <= 0) break
                     val payload = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
                     writer.writeChunk(payload)
+                    totalWritten += read
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastReportMs >= 50L) {
+                        lastReportMs = now
+                        onBytesWritten(totalWritten)
+                    }
                 }
             }
+            onBytesWritten(totalWritten)
             writer.finish()
             committed = true
+            return totalWritten
         } finally {
             if (!committed) writer.abort()
             writer.close()
@@ -1226,6 +1359,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         private const val STREAM_CHUNK_BYTES = 256 * 1024
     }
 }
+
+private data class ResolvedImportItem(
+    val uri: Uri,
+    val name: String,
+    val sizeBytes: Long,
+    val mime: String?,
+)
 
 private data class LibrarySnapshot(
     val summary: VaultSummary,

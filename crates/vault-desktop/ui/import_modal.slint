@@ -9,6 +9,7 @@ import {
     ToggleSwitch,
 } from "controls.slint";
 import { AlbumEntry, ImportSourceEntry } from "types.slint";
+import { ImportProgressPanel } from "import_progress.slint";
 import { PostImportCleanupSection } from "vault_extras.slint";
 
 export global ImportState {
@@ -26,14 +27,18 @@ export global ImportState {
     in-out property <string> new-album-name: "";
     in-out property <string> tags-input: "";
 
+    in-out property <bool> scanning: false;
     in-out property <bool> running: false;
     in-out property <bool> finished: false;
+    in-out property <float> progress-ratio: 0.0;
+    in-out property <int> progress-percent: 0;
     in-out property <int> progress-done: 0;
     in-out property <int> progress-total: 0;
     in-out property <int> imported-count: 0;
     in-out property <int> skipped-count: 0;
     in-out property <int> failed-count: 0;
     in-out property <string> current-file: "";
+    in-out property <string> progress-bytes-text: "";
     in-out property <string> summary-text: "";
     in-out property <bool> summary-has-error: false;
 
@@ -464,86 +469,24 @@ export component ImportModal inherits Rectangle {
                             }
                         }
                     }
-
-                    // Section 4: Progress & Result
-                    if ImportState.running || ImportState.finished : Rectangle {
-                        background: Theme.bg_card;
-                        border-radius: 10px;
-                        border-width: 1px;
-                        border-color: ImportState.finished
-                            ? (ImportState.summary-has-error ? Theme.status_danger : Theme.accent_primary)
-                            : Theme.border_strong;
-
-                        VerticalLayout {
-                            padding: 14px;
-                            spacing: 10px;
-
-                            HorizontalLayout {
-                                alignment: space-between;
-                                spacing: 10px;
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: ImportState.running
-                                        ? @tr("Encrypting: {}", ImportState.current-file)
-                                        : ImportState.summary-text;
-                                    color: ImportState.finished && ImportState.summary-has-error
-                                        ? Theme.status_danger_text
-                                        : Theme.text_primary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: ImportState.progress-done + " / " + ImportState.progress-total;
-                                    color: Theme.accent_primary;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                }
-                            }
-
-                            Rectangle {
-                                height: 8px;
-                                border-radius: 4px;
-                                background: Theme.border_subtle;
-                                clip: true;
-
-                                Rectangle {
-                                    height: 100%;
-                                    width: ImportState.progress-total > 0
-                                        ? parent.width * Math.clamp(ImportState.progress-done / ImportState.progress-total, 0.0, 1.0)
-                                        : 0px;
-                                    animate width { duration: Theme.anim_fast; easing: ease-out; }
-                                    background: ImportState.summary-has-error && ImportState.finished
-                                        ? Theme.status_amber
-                                        : Theme.accent_primary;
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 16px;
-                                alignment: start;
-                                Text {
-                                    text: @tr("Imported: {}", ImportState.imported-count);
-                                    color: Theme.status_success;
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                }
-                                Text {
-                                    text: @tr("Skipped: {}", ImportState.skipped-count);
-                                    color: Theme.text_muted;
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                }
-                                Text {
-                                    text: @tr("Failed: {}", ImportState.failed-count);
-                                    color: ImportState.failed-count > 0 ? Theme.status_danger_text : Theme.text_dim;
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                }
-                            }
-                        }
-                    }
                 }
+            }
+
+            if ImportState.scanning || ImportState.running || ImportState.finished : ImportProgressPanel {
+                scanning: ImportState.scanning;
+                running: ImportState.running;
+                finished: ImportState.finished;
+                progress-ratio: ImportState.progress-ratio;
+                progress-percent: ImportState.progress-percent;
+                progress-done: ImportState.progress-done;
+                progress-total: ImportState.progress-total;
+                imported-count: ImportState.imported-count;
+                skipped-count: ImportState.skipped-count;
+                failed-count: ImportState.failed-count;
+                current-file: ImportState.current-file;
+                progress-bytes-text: ImportState.progress-bytes-text;
+                summary-text: ImportState.summary-text;
+                summary-has-error: ImportState.summary-has-error;
             }
 
             Rectangle { height: 1px; background: Theme.border_subtle; }
@@ -581,7 +524,7 @@ export component ImportModal inherits Rectangle {
                     if !ImportState.running : PrimaryButton {
                         icon: @image-url("assets/icons/plus.svg");
                         text: @tr("Start Import");
-                        enabled: ImportState.scanned-file-count > 0;
+                        enabled: ImportState.scanned-file-count > 0 && !ImportState.scanning;
                         clicked => { ImportState.start-import(); }
                     }
                 }

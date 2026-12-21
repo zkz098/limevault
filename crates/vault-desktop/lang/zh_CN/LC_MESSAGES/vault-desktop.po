@@ -2117,3 +2117,9 @@ msgstr "已将验证通过的 v{} 保存至 {}"
 
 msgid "Update failed: {}"
 msgstr "更新失败：{}"
+
+msgid "Scanning files and folders..."
+msgstr "正在扫描文件与文件夹..."
+
+msgid "Preparing batch import..."
+msgstr "正在准备批量导入..."

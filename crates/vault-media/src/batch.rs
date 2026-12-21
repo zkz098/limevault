@@ -60,6 +60,8 @@ pub struct BatchProgress {
     pub imported: usize,
     pub skipped: usize,
     pub failed: usize,
+    pub bytes_processed: u64,
+    pub total_bytes: u64,
     pub current_name: String,
 }
 
@@ -70,10 +72,17 @@ pub struct BatchImportSummary {
     pub imported: usize,
     pub skipped: usize,
     pub failed: usize,
+    pub bytes_processed: u64,
+    pub total_bytes: u64,
     pub cleaned_sources: usize,
     pub albums_created: usize,
     pub cancelled: bool,
     pub errors: Vec<String>,
+}
+
+struct ProgressTracker {
+    processed: usize,
+    bytes_processed: u64,
 }
 
 struct AlbumResolver {
@@ -136,8 +145,10 @@ where
     F: FnMut(BatchProgress),
 {
     let total = items.len();
+    let total_bytes: u64 = items.iter().map(|i| i.size_bytes).sum();
     let mut summary = BatchImportSummary {
         total,
+        total_bytes,
         ..BatchImportSummary::default()
     };
     if total == 0 {
@@ -159,7 +170,10 @@ where
         .max(1)
         .min(total);
     let next_idx = AtomicUsize::new(0);
-    let mut processed = 0usize;
+    let mut tracker = ProgressTracker {
+        processed: 0,
+        bytes_processed: 0,
+    };
 
     std::thread::scope(|scope| {
         let (tx, rx) = mpsc::sync_channel::<WorkerOutcome>(worker_count * 2);
@@ -187,7 +201,7 @@ where
                 &mut albums,
                 &mut summary,
                 batch,
-                &mut processed,
+                &mut tracker,
                 &mut on_progress,
             );
         }
@@ -196,6 +210,7 @@ where
     if cancel.load(Ordering::Relaxed) {
         summary.cancelled = true;
     }
+    summary.bytes_processed = tracker.bytes_processed;
     summary.albums_created = albums.created_count;
     summary
 }
@@ -385,7 +400,7 @@ fn commit_coordinator_batch<F>(
     albums: &mut AlbumResolver,
     summary: &mut BatchImportSummary,
     batch: Vec<WorkerOutcome>,
-    processed: &mut usize,
+    tracker: &mut ProgressTracker,
     on_progress: &mut F,
 ) where
     F: FnMut(BatchProgress),
@@ -427,7 +442,7 @@ fn commit_coordinator_batch<F>(
                 &prepared_indices,
                 options.post_import,
                 summary,
-                processed,
+                tracker,
                 on_progress,
             ),
             Err(e) => {
@@ -436,7 +451,7 @@ fn commit_coordinator_batch<F>(
                     summary
                         .errors
                         .push(format!("{}: {e}", items[idx].path.display()));
-                    emit_progress(items, idx, processed, summary, on_progress);
+                    emit_progress(items, idx, tracker, summary, on_progress);
                 }
             }
         }
@@ -446,12 +461,12 @@ fn commit_coordinator_batch<F>(
         match outcome {
             WorkerOutcome::Skipped { idx } => {
                 summary.skipped += 1;
-                emit_progress(items, idx, processed, summary, on_progress);
+                emit_progress(items, idx, tracker, summary, on_progress);
             }
             WorkerOutcome::Failed { idx, error } => {
                 summary.failed += 1;
                 summary.errors.push(error);
-                emit_progress(items, idx, processed, summary, on_progress);
+                emit_progress(items, idx, tracker, summary, on_progress);
             }
             WorkerOutcome::Prepared { .. } => {}
         }
@@ -463,7 +478,7 @@ fn finalize_committed_items<F>(
     indices: &[usize],
     post_import: PostImportAction,
     summary: &mut BatchImportSummary,
-    processed: &mut usize,
+    tracker: &mut ProgressTracker,
     on_progress: &mut F,
 ) where
     F: FnMut(BatchProgress),
@@ -478,7 +493,7 @@ fn finalize_committed_items<F>(
                     .push(format!("cleanup {}: {e}", items[idx].path.display())),
             }
         }
-        emit_progress(items, idx, processed, summary, on_progress);
+        emit_progress(items, idx, tracker, summary, on_progress);
     }
 }
 
@@ -501,13 +516,16 @@ fn resolve_item_album(
 fn emit_progress<F>(
     items: &[ScannedImportItem],
     idx: usize,
-    processed: &mut usize,
+    tracker: &mut ProgressTracker,
     summary: &BatchImportSummary,
     on_progress: &mut F,
 ) where
     F: FnMut(BatchProgress),
 {
-    *processed += 1;
+    tracker.processed += 1;
+    tracker.bytes_processed = tracker
+        .bytes_processed
+        .saturating_add(items[idx].size_bytes);
     let current_name = items[idx]
         .path
         .file_name()
@@ -515,11 +533,13 @@ fn emit_progress<F>(
         .unwrap_or("unnamed")
         .to_string();
     on_progress(BatchProgress {
-        processed: *processed,
+        processed: tracker.processed,
         total: summary.total,
         imported: summary.imported,
         skipped: summary.skipped,
         failed: summary.failed,
+        bytes_processed: tracker.bytes_processed,
+        total_bytes: summary.total_bytes,
         current_name,
     });
 }

@@ -1,0 +1,160 @@
+import { Theme } from "theme.slint";
+
+export component ImportProgressPanel inherits Rectangle {
+    in property <bool> scanning: false;
+    in property <bool> running: false;
+    in property <bool> finished: false;
+    in property <float> progress-ratio: 0.0;
+    in property <int> progress-percent: 0;
+    in property <int> progress-done: 0;
+    in property <int> progress-total: 0;
+    in property <int> imported-count: 0;
+    in property <int> skipped-count: 0;
+    in property <int> failed-count: 0;
+    in property <string> current-file: "";
+    in property <string> progress-bytes-text: "";
+    in property <string> summary-text: "";
+    in property <bool> summary-has-error: false;
+
+    background: Theme.bg_card;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.finished
+        ? (root.summary-has-error ? Theme.status_danger : Theme.accent_primary)
+        : Theme.border_strong;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        if root.scanning && !root.running && !root.finished : VerticalLayout {
+            spacing: 8px;
+
+            Text {
+                text: @tr("Scanning files and folders...");
+                color: Theme.text_primary;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.border_subtle;
+                clip: true;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: 100%;
+                    width: parent.width * 0.35;
+                    border-radius: 4px;
+                    background: Theme.accent_primary;
+                    opacity: 0.7;
+                }
+            }
+        }
+
+        if root.running || root.finished : VerticalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 10px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.running
+                        ? (root.current-file != ""
+                            ? @tr("Encrypting: {}", root.current-file)
+                            : @tr("Preparing batch import..."))
+                        : root.summary-text;
+                    color: root.finished && root.summary-has-error
+                        ? Theme.status_danger_text
+                        : Theme.text_primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: root.progress-done + " / " + root.progress-total;
+                        color: Theme.text_secondary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: root.progress-percent + "%";
+                        color: Theme.accent_primary;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.border_subtle;
+                clip: true;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: 100%;
+                    border-radius: 4px;
+                    width: parent.width * Math.clamp(root.progress-ratio, 0.0, 1.0);
+                    animate width { duration: Theme.anim_fast; easing: ease-out; }
+                    background: root.finished && root.summary-has-error
+                        ? Theme.status_amber
+                        : Theme.accent_primary;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+
+                    Text {
+                        text: @tr("Imported: {}", root.imported-count);
+                        color: Theme.status_success;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        text: @tr("Skipped: {}", root.skipped-count);
+                        color: Theme.text_muted;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        text: @tr("Failed: {}", root.failed-count);
+                        color: root.failed-count > 0 ? Theme.status_danger_text : Theme.text_dim;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                }
+
+                if root.progress-bytes-text != "" : Text {
+                    text: root.progress-bytes-text;
+                    color: Theme.text_muted;
+                    font-size: 11px;
+                    font-weight: 500;
+                }
+            }
+        }
+    }
+}

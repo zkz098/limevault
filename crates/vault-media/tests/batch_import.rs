@@ -208,12 +208,20 @@ fn run_batch_import_parallel_workers_preserve_integrity_and_dedup() {
     };
     let cancel = AtomicBool::new(false);
     let mut last_processed = 0usize;
+    let mut last_bytes = 0u64;
+    let expected_bytes = scan.total_bytes;
     let summary = run_batch_import(&vault, &scan.items, &opts, &cancel, |p| {
         assert!(p.processed > last_processed);
+        assert_eq!(p.total_bytes, expected_bytes);
+        assert!(p.bytes_processed >= last_bytes);
+        assert!(p.bytes_processed <= p.total_bytes);
         last_processed = p.processed;
+        last_bytes = p.bytes_processed;
     });
 
     assert_eq!(last_processed, 20);
+    assert_eq!(summary.total_bytes, expected_bytes);
+    assert_eq!(summary.bytes_processed, summary.total_bytes);
     assert_eq!(summary.imported, 16);
     assert_eq!(summary.skipped, 4);
     assert_eq!(summary.failed, 0);

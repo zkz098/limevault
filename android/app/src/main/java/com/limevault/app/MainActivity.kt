@@ -211,6 +211,7 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onDismissPendingSourceDelete = viewModel::dismissPendingSourceDelete,
                                 onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                                onCancelImport = viewModel::cancelImport,
                                 onCameraClick = { cameraLauncher.launch(null) },
                                 onSyncClick = { viewModel.openSyncDialog(true) },
                                 onSecurityClick = { viewModel.openSecuritySheet(true) },

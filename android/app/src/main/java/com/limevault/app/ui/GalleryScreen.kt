@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -103,6 +104,7 @@ fun GalleryScreen(
     onRequestDeleteSourceUris: (List<Uri>) -> Unit,
     onDismissPendingSourceDelete: () -> Unit,
     onImportClick: () -> Unit,
+    onCancelImport: () -> Unit,
     onCameraClick: () -> Unit,
     onSyncClick: () -> Unit,
     onSecurityClick: () -> Unit,
@@ -217,7 +219,11 @@ fun GalleryScreen(
                     SmallFloatingActionButton(onClick = onCameraClick) {
                         Icon(Icons.Default.CameraAlt, contentDescription = "加密直拍")
                     }
-                    FloatingActionButton(onClick = onImportClick) {
+                    FloatingActionButton(onClick = {
+                        if (state.importProgress == null) {
+                            onImportClick()
+                        }
+                    }) {
                         Icon(Icons.Default.Add, contentDescription = "导入文件")
                     }
                 }
@@ -230,7 +236,56 @@ fun GalleryScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            if (state.isBusy) {
+            val importProgress = state.importProgress
+            if (importProgress != null) {
+                ElevatedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "正在批量导入 (${importProgress.completedFiles}/${importProgress.totalFiles})",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${importProgress.percent}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            TextButton(onClick = onCancelImport) {
+                                Text("取消")
+                            }
+                        }
+                        if (importProgress.currentFileName.isNotEmpty()) {
+                            Text(
+                                text = importProgress.currentFileName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { importProgress.fraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp),
+                        )
+                    }
+                }
+            } else if (state.isBusy) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
