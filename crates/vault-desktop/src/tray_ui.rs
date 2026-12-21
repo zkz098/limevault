@@ -106,7 +106,7 @@ fn try_create_tray_icon() -> bool {
     let built = TrayIconBuilder::new()
         .with_menu(Box::new(build_tray_menu()))
         .with_tooltip(tr("LimeVault"))
-        .with_icon(create_shield_tray_icon())
+        .with_icon(create_tray_icon())
         .build();
     match built {
         Ok(icon) => {
@@ -202,28 +202,21 @@ fn start_tray_event_poller(ui: &MainWindow) -> Timer {
     timer
 }
 
-/// Synthesize a crisp 32x32 RGBA shield icon in pure Rust (zero external file dependency).
-fn create_shield_tray_icon() -> tray_icon::Icon {
-    const SIZE: u32 = 32;
-    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = (x as i32 - 16).abs();
-            let in_top = (4..=17).contains(&y) && dx <= 10;
-            let in_bottom = (18..=27).contains(&y) && dx <= (27 - y as i32);
-            let inside_shield = in_top || in_bottom;
-            let is_keyhole =
-                ((11..=15).contains(&y) && dx <= 2) || ((16..=21).contains(&y) && dx <= 1);
-            let px = ((y * SIZE + x) * 4) as usize;
-            if inside_shield {
-                let color = if is_keyhole {
-                    [20, 24, 28, 255]
-                } else {
-                    [132, 204, 22, 255]
-                };
-                rgba[px..px + 4].copy_from_slice(&color);
-            }
-        }
+/// Decode the embedded 32x32 LimeVault PNG asset into a system tray icon.
+fn create_tray_icon() -> tray_icon::Icon {
+    let rgba = vault_media::decode_rgba_no_exif(include_bytes!("../ui/assets/32x32.png"), None)
+        .expect("embedded 32x32 tray PNG should decode");
+    tray_icon::Icon::from_rgba(rgba.pixels, rgba.width, rgba.height)
+        .expect("valid 32x32 RGBA tray icon")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn embedded_tray_icon_decodes_as_32x32_rgba() {
+        let rgba = vault_media::decode_rgba_no_exif(include_bytes!("../ui/assets/32x32.png"), None)
+            .expect("decode embedded 32x32 tray PNG");
+        assert_eq!((rgba.width, rgba.height), (32, 32));
+        assert_eq!(rgba.pixels.len(), 32 * 32 * 4);
     }
-    tray_icon::Icon::from_rgba(rgba, SIZE, SIZE).expect("valid 32x32 RGBA tray icon")
 }
