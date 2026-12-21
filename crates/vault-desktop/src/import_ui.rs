@@ -456,7 +456,7 @@ fn apply_import_finished(ui: &MainWindow, summary: &BatchImportSummary) {
     st.set_skipped_count(summary.skipped as i32);
     st.set_failed_count(summary.failed as i32);
 
-    let msg = if summary.cancelled {
+    let mut msg = if summary.cancelled {
         tr_fmt(
             "Batch import cancelled: {} imported, {} skipped, {} failed",
             &[&summary.imported, &summary.skipped, &summary.failed],
@@ -487,6 +487,12 @@ fn apply_import_finished(ui: &MainWindow, summary: &BatchImportSummary) {
             &[&summary.imported, &summary.skipped, &summary.failed],
         )
     };
+    if summary.failed > 0
+        && let Some(first_err) = summary.errors.first()
+    {
+        msg.push_str(" — ");
+        msg.push_str(first_err);
+    }
 
     st.set_summary_has_error(summary.failed > 0 || summary.cancelled);
     st.set_summary_text(msg.clone().into());

@@ -601,3 +601,51 @@ fn atomic_export_preserves_existing_destination_on_integrity_failure() {
     assert!(vault.export_file(rec.uuid(), &dest).is_err());
     assert_eq!(fs::read(&dest).unwrap(), b"existing-precious-file");
 }
+
+#[test]
+fn chunk_store_sync_chunks_and_native_paths_work() {
+    let dir = tempdir().unwrap();
+    let (vault, _) = Vault::init(dir.path(), b"cas-pw", Argon2Params::fast_for_tests()).unwrap();
+    let store = vault.chunk_store();
+
+    let id1 = [0xabu8; 32];
+    let id2 = [0xcdu8; 32];
+    let missing_id = [0xefu8; 32];
+    assert!(
+        store
+            .put_chunk_with_sync(&id1, b"chunk-one", false)
+            .unwrap()
+    );
+    assert!(
+        store
+            .put_chunk_with_sync(&id2, b"chunk-two", false)
+            .unwrap()
+    );
+
+    store.sync_chunks(&[id1, id1, id2, missing_id]).unwrap();
+
+    let p1 = store.chunk_path(&id1);
+    let bucket = p1
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str());
+    let name = p1.file_name().and_then(|n| n.to_str());
+    assert_eq!(bucket, Some("ab"));
+    assert_eq!(name, Some(&"ab".repeat(32)[..]));
+    assert_eq!(store.get_chunk(&id1).unwrap(), b"chunk-one");
+
+    let rec = vault
+        .import_reader(
+            "/batch.bin",
+            "application/octet-stream",
+            &b"batch-payload"[..],
+        )
+        .unwrap();
+    let entry = vault_store::BatchCommitEntry {
+        record: &rec,
+        album_id: None,
+        tags: &[],
+    };
+    vault.commit_batch_entries(&[entry]).unwrap();
+    assert!(vault.verify_all().unwrap().is_ok());
+}

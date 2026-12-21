@@ -33,16 +33,16 @@ impl ChunkStore {
 
     pub fn chunk_path(&self, chunk_id: &[u8; 32]) -> PathBuf {
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut rel = [0u8; 67];
-        rel[0] = HEX[(chunk_id[0] >> 4) as usize];
-        rel[1] = HEX[(chunk_id[0] & 0x0f) as usize];
-        rel[2] = b'/';
+        let mut hex = [0u8; 64];
         for (i, &b) in chunk_id.iter().enumerate() {
-            rel[3 + i * 2] = HEX[(b >> 4) as usize];
-            rel[4 + i * 2] = HEX[(b & 0x0f) as usize];
+            hex[i * 2] = HEX[(b >> 4) as usize];
+            hex[i * 2 + 1] = HEX[(b & 0x0f) as usize];
         }
-        let rel_str = std::str::from_utf8(&rel).expect("ascii hex");
-        self.root.join(rel_str)
+        let hex_str = std::str::from_utf8(&hex).expect("ascii hex");
+        let mut path = self.root.clone();
+        path.push(&hex_str[..2]);
+        path.push(hex_str);
+        path
     }
 
     fn ensure_bucket(&self, bucket_byte: u8, parent: &Path) -> Result<(), StoreError> {
@@ -123,13 +123,8 @@ impl ChunkStore {
                 continue;
             }
             let path = self.chunk_path(cid);
-            match File::open(&path) {
-                Ok(f) => {
-                    f.sync_all()?;
-                    touched_buckets[cid[0] as usize] = true;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
+            if sync_chunk_file(&path)? {
+                touched_buckets[cid[0] as usize] = true;
             }
         }
         for (bucket_byte, touched) in touched_buckets.iter().enumerate() {
@@ -249,6 +244,39 @@ impl ChunkSource for CasFileChunkSource {
             return Err(CryptoError::AuthenticationFailed);
         }
         Ok(ciphertext)
+    }
+}
+
+fn sync_chunk_file(path: &Path) -> std::io::Result<bool> {
+    #[cfg(windows)]
+    {
+        match std::fs::OpenOptions::new().write(true).open(path) {
+            Ok(f) => {
+                f.sync_all()?;
+                Ok(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    && fs::metadata(path)
+                        .map(|m| m.permissions().readonly())
+                        .unwrap_or(false) =>
+            {
+                Ok(true)
+            }
+            Err(e) => Err(e),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        match File::open(path) {
+            Ok(f) => {
+                f.sync_all()?;
+                Ok(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 }
 
