@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Timer, TimerMode};
 use vault_store::Vault;
 use vault_sync::{
-    RemoteConfig, SyncEngine, SyncError, SyncMode, SyncPhase, SyncPreferences, SyncProgress,
+    RemoteConfig, SyncEngine, SyncError, SyncMode, SyncPreferences, SyncProgress,
     load_remote_config, load_sync_preferences, save_remote_config, save_sync_preferences,
 };
 
@@ -19,7 +19,9 @@ use crate::{
     i18n::{tr, tr_fmt},
     state::trigger_refresh_on_ui,
     storage_ui::refresh_storage_analysis_ui,
-    sync_backends::{build_config_from_ui, populate_ui_from_config},
+    sync_backends::{
+        build_config_from_ui, format_progress_label, populate_ui_from_config, ratio_to_percent,
+    },
     workers,
 };
 
@@ -37,7 +39,7 @@ pub fn wire_sync_callbacks(
     let in_flight = Arc::new(AtomicBool::new(false));
     let last_sync = Rc::new(Cell::new(Instant::now()));
 
-    wire_open_sync_modal(ui, Arc::clone(&vault_slot));
+    wire_open_sync_modal(ui, Arc::clone(&vault_slot), Arc::clone(&in_flight));
     wire_browse_fs_root(ui);
     wire_submit_sync(
         ui,
@@ -71,10 +73,17 @@ pub fn wire_sync_callbacks(
 
 /// Load persisted sync mode & auto-sync interval into `SyncState` on vault unlock.
 pub fn load_sync_preferences_into_ui(ui: &MainWindow, vault: &Vault) {
+    load_sync_preferences_into_ui_inner(ui, vault, true);
+}
+
+fn load_sync_preferences_into_ui_inner(ui: &MainWindow, vault: &Vault, reset_progress: bool) {
     let ss = ui.global::<SyncState>();
-    ss.set_syncing(false);
-    ss.set_progress_text("".into());
-    ss.set_progress_ratio(0.0);
+    if reset_progress {
+        ss.set_syncing(false);
+        ss.set_progress_text("".into());
+        ss.set_progress_ratio(0.0);
+        ss.set_progress_percent(0);
+    }
     ss.set_maintenance_feedback("".into());
     if vault.is_decoy() {
         ss.set_sync_mode(0);
@@ -99,15 +108,20 @@ pub fn cancel_sync_on_lock(runtime: &SyncRuntime, ui: &MainWindow) {
     ss.set_syncing(false);
     ss.set_progress_text("".into());
     ss.set_progress_ratio(0.0);
+    ss.set_progress_percent(0);
     ss.set_maintenance_feedback("".into());
 }
 
-fn wire_open_sync_modal(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
+fn wire_open_sync_modal(
+    ui: &MainWindow,
+    vault_slot: Arc<Mutex<Option<Arc<Vault>>>>,
+    in_flight: Arc<AtomicBool>,
+) {
     let ui_weak = ui.as_weak();
     ui.on_open_sync_modal(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
         if let Some(vault) = vault_slot.lock().ok().and_then(|g| g.clone()) {
-            load_sync_preferences_into_ui(&ui, &vault);
+            load_sync_preferences_into_ui_inner(&ui, &vault, !in_flight.load(Ordering::SeqCst));
             if !vault.is_decoy()
                 && let Ok(Some(cfg)) = load_remote_config(&vault)
             {
@@ -343,6 +357,7 @@ fn launch_sync_task(
     let ss = ui.global::<SyncState>();
     ss.set_syncing(true);
     ss.set_progress_ratio(0.05);
+    ss.set_progress_percent(0);
     ss.set_progress_text(tr_fmt("Syncing with {}...", &[&summary_name]).into());
     if !is_background {
         ui.set_sync_error("".into());
@@ -357,12 +372,14 @@ fn launch_sync_task(
         let result = run_sync_async(Arc::clone(&vault), cfg, cancel_inner, move |prog| {
             let label = format_progress_label(prog);
             let ratio = prog.ratio();
+            let percent = ratio_to_percent(ratio);
             let weak = ui_prog.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     let ss = ui.global::<SyncState>();
                     ss.set_progress_text(label.into());
                     ss.set_progress_ratio(ratio);
+                    ss.set_progress_percent(percent);
                 }
             });
         })
@@ -376,6 +393,7 @@ fn launch_sync_task(
             match result {
                 Ok((summary, changed)) => {
                     ss.set_progress_ratio(1.0);
+                    ss.set_progress_percent(100);
                     if !is_background {
                         ui.set_sync_modal_open(false);
                         ui.set_status_text(summary.into());
@@ -433,26 +451,6 @@ where
             ),
             true,
         ))
-    }
-}
-
-fn format_progress_label(p: SyncProgress) -> String {
-    let transferred = format_bytes(p.bytes_transferred);
-    match p.phase {
-        SyncPhase::Preparing => tr("Preparing encrypted sync...").to_string(),
-        SyncPhase::Uploading => tr_fmt(
-            "Uploading chunks {}/{} ({})",
-            &[&p.done, &p.total, &transferred],
-        ),
-        SyncPhase::PullingLogs => {
-            tr_fmt("Pulling encrypted peer logs {}/{}...", &[&p.done, &p.total])
-        }
-        SyncPhase::Downloading => tr_fmt(
-            "Downloading chunks {}/{} ({})",
-            &[&p.done, &p.total, &transferred],
-        ),
-        SyncPhase::Applying => tr("Applying converged metadata...").to_string(),
-        SyncPhase::Done => tr("Sync complete").to_string(),
     }
 }
 

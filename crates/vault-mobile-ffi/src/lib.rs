@@ -34,9 +34,9 @@ pub use crate::sync_ops::clone_remote_vault;
 pub use crate::types::{
     AlbumItem, AuditLogItem, BruteForcePolicyDto, ExifDetailsDto, FileItem, GalleryFilter,
     KeySlotInfo, LockoutStatusDto, MediaImportMeta, MultiSyncResultDto, OAuthStartDto, P2pPeerInfo,
-    RemoteProfileDto, RemoteSyncConfig, RemoteSyncOutcomeDto, SyncPrefsDto, SyncResult,
-    SyncRuntimeEnvDto, TagSummaryItem, ThumbHashRgbaDto, TransferPolicyDto, VaultSummary,
-    VerifyReportDto,
+    RemoteProfileDto, RemoteSyncConfig, RemoteSyncOutcomeDto, SyncPhaseDto, SyncPrefsDto,
+    SyncProgressDto, SyncProgressListener, SyncResult, SyncRuntimeEnvDto, TagSummaryItem,
+    ThumbHashRgbaDto, TransferPolicyDto, VaultSummary, VerifyReportDto,
 };
 pub use crate::update_ops::{AppUpdateDto, check_app_update, download_verified_apk_update};
 
@@ -435,5 +435,61 @@ mod tests {
         assert!(decoy.is_decoy());
         assert!(decoy.discover_p2p_peers(1).is_err());
         assert!(decoy.sync_with_p2p_peer("127.0.0.1:9000".into()).is_err());
+    }
+
+    #[test]
+    fn sync_now_with_progress_emits_phase_snapshots() {
+        use std::sync::Mutex;
+
+        struct RecordingListener {
+            events: Mutex<Vec<SyncProgressDto>>,
+        }
+
+        impl SyncProgressListener for RecordingListener {
+            fn on_progress(&self, progress: SyncProgressDto) {
+                self.events.lock().unwrap().push(progress);
+            }
+        }
+
+        let vault_dir = tempdir().unwrap();
+        let remote_dir = tempdir().unwrap();
+        let created = create_vault_with_params(
+            vault_dir.path().to_string_lossy().into_owned(),
+            "sync-prog-pw".into(),
+            Argon2Params::fast_for_tests(),
+        )
+        .unwrap();
+
+        created
+            .session
+            .import_bytes(
+                "doc.txt".into(),
+                Some("text/plain".into()),
+                b"hello sync progress".to_vec(),
+                None,
+            )
+            .unwrap();
+        created
+            .session
+            .save_remote_config(RemoteSyncConfig::Fs {
+                root: remote_dir.path().to_string_lossy().into_owned(),
+            })
+            .unwrap();
+
+        let listener = Arc::new(RecordingListener {
+            events: Mutex::new(Vec::new()),
+        });
+        let report = created
+            .session
+            .sync_now_with_progress(listener.clone())
+            .unwrap();
+        assert!(report.uploaded_chunks >= 1);
+
+        let events = listener.events.lock().unwrap();
+        assert!(events.iter().any(|e| e.phase == SyncPhaseDto::Preparing));
+        assert!(events.iter().any(|e| e.phase == SyncPhaseDto::Uploading));
+        let last = events.last().unwrap();
+        assert_eq!(last.phase, SyncPhaseDto::Done);
+        assert!((last.ratio - 1.0).abs() < f32::EPSILON);
     }
 }

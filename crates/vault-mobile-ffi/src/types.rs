@@ -182,6 +182,60 @@ pub struct SyncResult {
     pub deleted_files: u64,
 }
 
+/// Coarse stage of an active sync cycle exported to mobile UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncPhaseDto {
+    Preparing,
+    Uploading,
+    PullingLogs,
+    Downloading,
+    Applying,
+    Done,
+}
+
+impl From<vault_sync::SyncPhase> for SyncPhaseDto {
+    fn from(value: vault_sync::SyncPhase) -> Self {
+        match value {
+            vault_sync::SyncPhase::Preparing => Self::Preparing,
+            vault_sync::SyncPhase::Uploading => Self::Uploading,
+            vault_sync::SyncPhase::PullingLogs => Self::PullingLogs,
+            vault_sync::SyncPhase::Downloading => Self::Downloading,
+            vault_sync::SyncPhase::Applying => Self::Applying,
+            vault_sync::SyncPhase::Done => Self::Done,
+        }
+    }
+}
+
+/// Real-time progress snapshot emitted during mobile sync operations.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncProgressDto {
+    pub profile_name: Option<String>,
+    pub phase: SyncPhaseDto,
+    pub done: u64,
+    pub total: u64,
+    pub bytes_transferred: u64,
+    pub ratio: f32,
+}
+
+impl SyncProgressDto {
+    pub fn from_progress(profile_name: Option<String>, p: vault_sync::SyncProgress) -> Self {
+        Self {
+            profile_name,
+            phase: p.phase.into(),
+            done: p.done,
+            total: p.total,
+            bytes_transferred: p.bytes_transferred,
+            ratio: p.ratio(),
+        }
+    }
+}
+
+/// Foreign callback interface implemented by Kotlin to receive real-time sync progress.
+#[uniffi::export(foreign)]
+pub trait SyncProgressListener: Send + Sync {
+    fn on_progress(&self, progress: SyncProgressDto);
+}
+
 /// Brute-force protection policy DTO.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct BruteForcePolicyDto {

@@ -214,6 +214,7 @@ class MainActivity : FragmentActivity() {
                                 onCancelImport = viewModel::cancelImport,
                                 onCameraClick = { cameraLauncher.launch(null) },
                                 onSyncClick = { viewModel.openSyncDialog(true) },
+                                onCancelSync = viewModel::cancelSync,
                                 onSecurityClick = { viewModel.openSecuritySheet(true) },
                                 onLockClick = viewModel::lockVault,
                                 onDismissRecoveryKey = viewModel::dismissRecoveryKey,
@@ -231,12 +232,14 @@ class MainActivity : FragmentActivity() {
                             bgSyncChargingOnly = state.bgSyncChargingOnly,
                             p2pPeers = state.p2pPeers,
                             p2pDiscovering = state.p2pDiscovering,
+                            syncProgress = state.syncProgress,
                             onDismiss = { viewModel.openSyncDialog(false) },
                             onSaveAndSync = viewModel::saveRemoteAndSync,
                             onQuickSync = {
                                 viewModel.openSyncDialog(false)
                                 viewModel.syncNow()
                             },
+                            onCancelSync = viewModel::cancelSync,
                             onConfigureBackgroundSync = viewModel::configureBackgroundSync,
                             onDiscoverP2p = viewModel::discoverP2pPeers,
                             onSyncP2pPeer = { addr ->

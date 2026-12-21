@@ -21,7 +21,9 @@ use crate::{
     i18n::{tr, tr_fmt},
     state::trigger_refresh_on_ui,
     storage_ui::refresh_storage_analysis_ui,
-    sync_backends::{build_config_from_ui, populate_ui_from_config},
+    sync_backends::{
+        build_config_from_ui, format_progress_label, populate_ui_from_config, ratio_to_percent,
+    },
     workers,
 };
 
@@ -357,6 +359,7 @@ fn wire_sync_all_cb(
         let ss = ui.global::<SyncState>();
         ss.set_syncing(true);
         ss.set_progress_ratio(0.05);
+        ss.set_progress_percent(0);
         ss.set_progress_text(tr("Running 3-2-1 multi-remote sync...").into());
         ui.set_sync_error("".into());
 
@@ -371,14 +374,16 @@ fn wire_sync_all_cb(
                 SyncRuntimeEnv::default(),
                 Some(cancel_inner),
                 move |name, prog| {
-                    let msg = format!("[{name}] {:.0}%", prog.ratio() * 100.0);
+                    let msg = format!("[{name}] {}", format_progress_label(prog));
                     let ratio = prog.ratio();
+                    let percent = ratio_to_percent(ratio);
                     let weak = ui_prog.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak.upgrade() {
                             let ss = ui.global::<SyncState>();
                             ss.set_progress_text(msg.into());
                             ss.set_progress_ratio(ratio);
+                            ss.set_progress_percent(percent);
                         }
                     });
                 },
@@ -394,6 +399,7 @@ fn wire_sync_all_cb(
                 match res {
                     Ok(report) => {
                         ss.set_progress_ratio(1.0);
+                        ss.set_progress_percent(100);
                         let summary = tr_fmt(
                             "3-2-1 Sync: {}/{} ok (+{}↑ / +{}↓ chunks)",
                             &[

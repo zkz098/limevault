@@ -16,7 +16,9 @@ use vault_sync::{
 };
 
 use crate::error::MobileError;
-use crate::types::{P2pPeerInfo, RemoteSyncConfig, SyncPrefsDto, SyncResult};
+use crate::types::{
+    P2pPeerInfo, RemoteSyncConfig, SyncPrefsDto, SyncProgressDto, SyncProgressListener, SyncResult,
+};
 
 pub fn to_remote_config(cfg: RemoteSyncConfig) -> RemoteConfig {
     match cfg {
@@ -195,6 +197,7 @@ pub(crate) fn shared_runtime() -> Result<&'static Runtime, MobileError> {
 pub async fn run_sync(
     vault: Arc<Vault>,
     cancel: Option<Arc<AtomicBool>>,
+    listener: Option<Arc<dyn SyncProgressListener>>,
 ) -> Result<SyncResult, MobileError> {
     let remote = load_remote_config(&vault)?.ok_or_else(|| MobileError::InvalidArgument {
         reason: "remote sync is not configured".into(),
@@ -203,7 +206,13 @@ pub async fn run_sync(
         flag.store(false, Ordering::SeqCst);
     }
     let engine = SyncEngine::from_config(vault, &remote)?;
-    let report = engine.sync_with_progress(cancel, |_| {}).await?;
+    let report = engine
+        .sync_with_progress(cancel, move |p| {
+            if let Some(ref cb) = listener {
+                cb.on_progress(SyncProgressDto::from_progress(None, p));
+            }
+        })
+        .await?;
     Ok(to_sync_result(report))
 }
 

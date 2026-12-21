@@ -107,6 +107,7 @@ fun GalleryScreen(
     onCancelImport: () -> Unit,
     onCameraClick: () -> Unit,
     onSyncClick: () -> Unit,
+    onCancelSync: () -> Unit,
     onSecurityClick: () -> Unit,
     onLockClick: () -> Unit,
     onDismissRecoveryKey: () -> Unit,
@@ -285,7 +286,71 @@ fun GalleryScreen(
                         )
                     }
                 }
-            } else if (state.isBusy) {
+            }
+            val syncProgress = state.syncProgress
+            if (syncProgress != null) {
+                ElevatedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = syncProgress.titleText,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!syncProgress.isIndeterminate) {
+                                Text(
+                                    text = "${syncProgress.percent}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            TextButton(
+                                onClick = onCancelSync,
+                                enabled = !syncProgress.cancelling,
+                            ) {
+                                Text(if (syncProgress.cancelling) "取消中..." else "取消")
+                            }
+                        }
+                        if (syncProgress.bytesText.isNotEmpty()) {
+                            Text(
+                                text = "已传输 ${syncProgress.bytesText}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (syncProgress.isIndeterminate) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { syncProgress.fraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (importProgress == null && syncProgress == null && state.isBusy) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 

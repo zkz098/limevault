@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -17,6 +18,9 @@ import androidx.work.WorkerParameters
 import com.limevault.app.autofill.VaultAutofillSessionStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.vault_mobile_ffi.SyncPhaseDto
+import uniffi.vault_mobile_ffi.SyncProgressDto
+import uniffi.vault_mobile_ffi.SyncProgressListener
 import java.util.concurrent.TimeUnit
 
 /**
@@ -33,10 +37,41 @@ class VaultBackgroundSyncWorker(
             ?: return Result.success()
 
         ensureChannel(applicationContext)
-        runCatching { setForeground(buildForegroundInfo("正在加密同步保管库...")) }
+        runCatching { setForeground(buildForegroundInfo("正在加密同步保管库...", 0, true)) }
+
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        var lastNotifyMs = 0L
+        var lastPhase: SyncPhaseDto? = null
+        val listener = object : SyncProgressListener {
+            override fun onProgress(progress: SyncProgressDto) {
+                val now = SystemClock.elapsedRealtime()
+                val phaseChanged = progress.phase != lastPhase
+                if (!phaseChanged && progress.phase != SyncPhaseDto.DONE && now - lastNotifyMs < 500L) {
+                    return
+                }
+                lastNotifyMs = now
+                lastPhase = progress.phase
+
+                val done = progress.done.toLong()
+                val total = progress.total.toLong()
+                val indeterminate = total <= 0L && progress.phase != SyncPhaseDto.DONE
+                val pct = (progress.ratio.coerceIn(0f, 1f) * 100f).toInt().coerceIn(0, 100)
+                val text = when (progress.phase) {
+                    SyncPhaseDto.PREPARING -> "正在准备加密同步..."
+                    SyncPhaseDto.UPLOADING -> "正在上传加密块 ($done/$total)"
+                    SyncPhaseDto.PULLING_LOGS -> "正在拉取远端日志 ($done/$total)"
+                    SyncPhaseDto.DOWNLOADING -> "正在下载加密块 ($done/$total)"
+                    SyncPhaseDto.APPLYING -> "正在应用元数据变更..."
+                    SyncPhaseDto.DONE -> "同步完成"
+                }
+                runCatching {
+                    nm?.notify(NOTIFICATION_ID, buildProgressNotification(text, pct, indeterminate))
+                }
+            }
+        }
 
         return runCatching {
-            val report = withContext(Dispatchers.IO) { session.syncNow() }
+            val report = withContext(Dispatchers.IO) { session.syncNowWithProgress(listener) }
             postCompletionNotification(
                 "后台同步完成：上传 ${report.uploadedChunks} 块，下载 ${report.downloadedChunks} 块",
             )
@@ -47,14 +82,18 @@ class VaultBackgroundSyncWorker(
         }
     }
 
-    private fun buildForegroundInfo(text: String): ForegroundInfo {
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+    private fun buildProgressNotification(text: String, progress: Int, indeterminate: Boolean) =
+        NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("LimeVault 加密同步")
             .setContentText(text)
             .setOngoing(true)
-            .setProgress(0, 0, true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, progress, indeterminate)
             .build()
+
+    private fun buildForegroundInfo(text: String, progress: Int, indeterminate: Boolean): ForegroundInfo {
+        val notification = buildProgressNotification(text, progress, indeterminate)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
                 NOTIFICATION_ID,

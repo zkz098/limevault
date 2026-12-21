@@ -39,7 +39,10 @@ import uniffi.vault_mobile_ffi.LockoutStatusDto
 import uniffi.vault_mobile_ffi.MediaImportMeta
 import uniffi.vault_mobile_ffi.P2pPeerInfo
 import uniffi.vault_mobile_ffi.RemoteSyncConfig
+import uniffi.vault_mobile_ffi.SyncPhaseDto
 import uniffi.vault_mobile_ffi.SyncPrefsDto
+import uniffi.vault_mobile_ffi.SyncProgressDto
+import uniffi.vault_mobile_ffi.SyncProgressListener
 import uniffi.vault_mobile_ffi.TagSummaryItem
 import uniffi.vault_mobile_ffi.VaultSession
 import uniffi.vault_mobile_ffi.VaultSummary
@@ -78,6 +81,50 @@ data class BatchImportProgress(
         get() = (fraction * 100f).toInt().coerceIn(0, 100)
 }
 
+data class SyncUiProgress(
+    val phase: SyncPhaseDto,
+    val done: Long,
+    val total: Long,
+    val bytesTransferred: Long,
+    val ratio: Float,
+    val profileName: String? = null,
+    val cancelling: Boolean = false,
+) {
+    val isIndeterminate: Boolean
+        get() = total <= 0L && phase != SyncPhaseDto.DONE
+
+    val fraction: Float
+        get() = ratio.coerceIn(0f, 1f)
+
+    val percent: Int
+        get() = (fraction * 100f).toInt().coerceIn(0, 100)
+
+    val titleText: String
+        get() {
+            if (cancelling) return "正在取消同步..."
+            val prefix = profileName?.takeIf { it.isNotBlank() }?.let { "[$it] " } ?: ""
+            val body = when (phase) {
+                SyncPhaseDto.PREPARING -> "正在准备加密同步..."
+                SyncPhaseDto.UPLOADING -> "正在上传加密块 ($done/$total)"
+                SyncPhaseDto.PULLING_LOGS -> "正在拉取远端日志 ($done/$total)"
+                SyncPhaseDto.DOWNLOADING -> "正在下载加密块 ($done/$total)"
+                SyncPhaseDto.APPLYING -> "正在应用元数据变更..."
+                SyncPhaseDto.DONE -> "同步完成"
+            }
+            return "$prefix$body"
+        }
+
+    val bytesText: String
+        get() = if (bytesTransferred > 0L) formatSyncBytes(bytesTransferred) else ""
+}
+
+private fun formatSyncBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> "%.2f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
 data class VaultUiState(
     val hasExistingVault: Boolean = false,
     val hasKeyfileSlots: Boolean = false,
@@ -87,6 +134,7 @@ data class VaultUiState(
     val hasDuressSpace: Boolean = false,
     val isBusy: Boolean = false,
     val importProgress: BatchImportProgress? = null,
+    val syncProgress: SyncUiProgress? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val newRecoveryKey: String? = null,
@@ -339,6 +387,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun lockVault() {
         importJob?.cancel()
         importJob = null
+        session?.cancelSync()
         val old = session
         session = null
         VaultAutofillSessionStore.clear()
@@ -1065,46 +1114,100 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cancelSync() {
+        _uiState.update { it.copy(syncProgress = it.syncProgress?.copy(cancelling = true)) }
+        session?.cancelSync()
+    }
+
+    private fun buildSyncProgressListener(): SyncProgressListener = object : SyncProgressListener {
+        override fun onProgress(progress: SyncProgressDto) {
+            _uiState.update { current ->
+                current.copy(
+                    syncProgress = SyncUiProgress(
+                        phase = progress.phase,
+                        done = progress.done.toLong(),
+                        total = progress.total.toLong(),
+                        bytesTransferred = progress.bytesTransferred.toLong(),
+                        ratio = progress.ratio,
+                        profileName = progress.profileName,
+                        cancelling = current.syncProgress?.cancelling == true,
+                    ),
+                )
+            }
+        }
+    }
+
     fun saveRemoteAndSync(config: RemoteSyncConfig, syncPrefs: SyncPrefsDto) {
         val active = session ?: return
+        if (_uiState.value.syncProgress != null) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, showSyncDialog = false, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    syncProgress = SyncUiProgress(SyncPhaseDto.PREPARING, 0L, 0L, 0L, 0f),
+                    showSyncDialog = false,
+                    errorMessage = null,
+                )
+            }
+            val listener = buildSyncProgressListener()
             runCatching {
                 withContext(Dispatchers.IO) {
                     active.saveRemoteConfig(config)
                     active.setSyncPreferences(syncPrefs)
-                    active.syncNow()
+                    active.syncNowWithProgress(listener)
                 }
             }.onSuccess { rep ->
                 _uiState.update {
                     it.copy(
                         isBusy = false,
+                        syncProgress = null,
                         statusMessage = "同步完成：上传 ${rep.uploadedChunks} 块，下载 ${rep.downloadedChunks} 块",
                     )
                 }
                 refreshLibrary()
             }.onFailure { err ->
-                _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "同步失败") }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        syncProgress = null,
+                        errorMessage = err.message ?: "同步失败",
+                    )
+                }
             }
         }
     }
 
     fun syncNow() {
         val active = session ?: return
+        if (_uiState.value.syncProgress != null) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            runCatching { withContext(Dispatchers.IO) { active.syncNow() } }
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    syncProgress = SyncUiProgress(SyncPhaseDto.PREPARING, 0L, 0L, 0L, 0f),
+                    errorMessage = null,
+                )
+            }
+            val listener = buildSyncProgressListener()
+            runCatching { withContext(Dispatchers.IO) { active.syncNowWithProgress(listener) } }
                 .onSuccess { rep ->
                     _uiState.update {
                         it.copy(
                             isBusy = false,
+                            syncProgress = null,
                             statusMessage = "同步完成：上传 ${rep.uploadedChunks} 块，下载 ${rep.downloadedChunks} 块",
                         )
                     }
                     refreshLibrary()
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "同步失败") }
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            syncProgress = null,
+                            errorMessage = err.message ?: "同步失败",
+                        )
+                    }
                 }
         }
     }

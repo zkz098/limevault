@@ -16,7 +16,7 @@ import { SecretItem, SecretsState } from "secrets_state.slint";
 import { PrivacyShieldOverlay, SecurityState } from "security_state.slint";
 import { SettingsDialog } from "settings_dialog.slint";
 import { Sidebar } from "sidebar.slint";
-import { SyncModal } from "sync_modal.slint";
+import { SyncModal, SyncProgressBanner } from "sync_modal.slint";
 import { StorageState, SyncState } from "sync_state.slint";
 import { UpdateState } from "update_state.slint";
 import { AlbumHeaderBar, BatchActionBar, DragDropOverlay, TrashBannerBar, VaultExtras } from "vault_extras.slint";
@@ -456,6 +456,9 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+
+                // Global sync progress banner (visible when modal closed or during auto-sync)
+                if SyncState.syncing : SyncProgressBanner {}
 
                 // Bottom status bar
                 Rectangle {

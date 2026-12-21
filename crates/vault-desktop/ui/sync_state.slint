@@ -5,6 +5,7 @@ export global SyncState {
     in-out property <bool> syncing: false;
     in-out property <string> progress-text: "";
     in-out property <float> progress-ratio: 0.0;
+    in-out property <int> progress-percent: 0;
     in-out property <int> sync-mode: 0; // 0 = Full, 1 = On-Demand (Sparse)
     in-out property <int> auto-sync-interval: 0; // 0 = Off, 60, 300, 900 seconds
     in-out property <int> local-cache-limit-mb: 0; // 0 = Unlimited, 512, 1024, 4096

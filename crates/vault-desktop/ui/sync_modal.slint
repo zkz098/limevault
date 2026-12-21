@@ -253,31 +253,6 @@ export component SyncModal inherits Rectangle {
                         }
                     }
 
-                    if SyncState.syncing : Rectangle {
-                        background: Theme.bg_card;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Theme.border_card;
-                        VerticalLayout {
-                            padding: 10px;
-                            spacing: 6px;
-                            Text { text: SyncState.progress-text; color: Theme.text_primary; font-size: 11px; wrap: word-wrap; }
-                            Rectangle {
-                                height: 6px;
-                                border-radius: 3px;
-                                background: Theme.bg_surface;
-                                clip: true;
-                                Rectangle {
-                                    x: 0px;
-                                    width: parent.width * max(0.05, min(1.0, SyncState.progress-ratio));
-                                    height: 100%;
-                                    border-radius: 3px;
-                                    background: Theme.accent_primary;
-                                }
-                            }
-                        }
-                    }
-
                     Rectangle { height: 1px; background: Theme.border_subtle; }
 
                     VerticalLayout {
@@ -369,6 +344,50 @@ export component SyncModal inherits Rectangle {
                 }
             }
 
+            if SyncState.syncing : Rectangle {
+                background: Theme.bg_card;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.border_strong;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: SyncState.progress-text;
+                            color: Theme.text_primary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: SyncState.progress-percent + "%";
+                            color: Theme.accent_primary;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                    }
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.border_subtle;
+                        clip: true;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width * Math.clamp(SyncState.progress-ratio, 0.05, 1.0);
+                            height: 100%;
+                            border-radius: 3px;
+                            background: Theme.accent_primary;
+                            animate width { duration: Theme.anim_fast; easing: ease-out; }
+                        }
+                    }
+                }
+            }
+
             Rectangle { height: 1px; background: Theme.border_subtle; }
 
             HorizontalLayout {
@@ -388,6 +407,85 @@ export component SyncModal inherits Rectangle {
                     enabled: !SyncState.syncing && !SyncState.maintenance-busy;
                     clicked => { root.run-sync(); }
                 }
+            }
+        }
+    }
+}
+
+export component SyncProgressBanner inherits Rectangle {
+    background: Theme.bg_card;
+
+    Rectangle { y: 0px; width: 100%; height: 1px; background: Theme.border_subtle; }
+
+    VerticalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("assets/icons/cloud.svg");
+                        colorize: Theme.accent_primary;
+                        width: 14px;
+                        height: 14px;
+                    }
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: SyncState.progress-text;
+                    color: Theme.text_primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+
+                Text {
+                    text: SyncState.progress-percent + "%";
+                    color: Theme.accent_primary;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                DangerButton {
+                    button-height: 26px;
+                    text: @tr("Stop Transfer");
+                    clicked => { SyncState.cancel-sync(); }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.border_subtle;
+            clip: true;
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width * Math.clamp(SyncState.progress-ratio, 0.05, 1.0);
+                height: 100%;
+                border-radius: 3px;
+                background: Theme.accent_primary;
+                animate width { duration: Theme.anim_fast; easing: ease-out; }
             }
         }
     }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -52,9 +53,11 @@ fun SyncDialog(
     bgSyncChargingOnly: Boolean,
     p2pPeers: List<P2pPeerInfo>,
     p2pDiscovering: Boolean,
+    syncProgress: SyncUiProgress? = null,
     onDismiss: () -> Unit,
     onSaveAndSync: (RemoteSyncConfig, SyncPrefsDto) -> Unit,
     onQuickSync: () -> Unit,
+    onCancelSync: () -> Unit = {},
     onConfigureBackgroundSync: (Long, Boolean, Boolean) -> Unit,
     onDiscoverP2p: () -> Unit,
     onSyncP2pPeer: (String) -> Unit,
@@ -357,12 +360,52 @@ fun SyncDialog(
 
                 if (initialConfig != null) {
                     Spacer(Modifier.height(4.dp))
-                    TextButton(onClick = onQuickSync) { Text("使用已保存配置立即同步") }
+                    TextButton(
+                        onClick = onQuickSync,
+                        enabled = syncProgress == null,
+                    ) { Text("使用已保存配置立即同步") }
+                }
+
+                if (syncProgress != null) {
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = syncProgress.titleText,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!syncProgress.isIndeterminate) {
+                            Text(
+                                text = "${syncProgress.percent}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        TextButton(
+                            onClick = onCancelSync,
+                            enabled = !syncProgress.cancelling,
+                        ) {
+                            Text(if (syncProgress.cancelling) "取消中..." else "停止")
+                        }
+                    }
+                    if (syncProgress.isIndeterminate) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { syncProgress.fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton(
+                enabled = syncProgress == null,
                 onClick = {
                     val cfg = when (kind) {
                         RemoteKind.WEBDAV -> RemoteSyncConfig.WebDav(endpoint, username, password, root)

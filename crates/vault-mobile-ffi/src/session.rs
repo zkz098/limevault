@@ -22,8 +22,8 @@ use crate::sync_ops::{
 };
 use crate::types::{
     AlbumItem, FileItem, GalleryFilter, MediaImportMeta, MultiSyncResultDto, OAuthStartDto,
-    P2pPeerInfo, RemoteProfileDto, RemoteSyncConfig, SyncPrefsDto, SyncResult, SyncRuntimeEnvDto,
-    TagSummaryItem, TransferPolicyDto, VaultSummary,
+    P2pPeerInfo, RemoteProfileDto, RemoteSyncConfig, SyncPrefsDto, SyncProgressListener,
+    SyncResult, SyncRuntimeEnvDto, TagSummaryItem, TransferPolicyDto, VaultSummary,
 };
 
 /// Active loopback Range HTTP stream handle for zero-disk-plaintext video/audio playback.
@@ -439,7 +439,16 @@ impl VaultSession {
     pub fn sync_now(&self) -> Result<SyncResult, MobileError> {
         let vault = Arc::clone(&self.vault);
         let cancel = Arc::clone(&self.sync_cancel);
-        shared_runtime()?.block_on(run_sync(vault, Some(cancel)))
+        shared_runtime()?.block_on(run_sync(vault, Some(cancel), None))
+    }
+
+    pub fn sync_now_with_progress(
+        &self,
+        listener: Arc<dyn SyncProgressListener>,
+    ) -> Result<SyncResult, MobileError> {
+        let vault = Arc::clone(&self.vault);
+        let cancel = Arc::clone(&self.sync_cancel);
+        shared_runtime()?.block_on(run_sync(vault, Some(cancel), Some(listener)))
     }
 
     pub fn cancel_sync(&self) {
@@ -492,7 +501,17 @@ impl VaultSession {
     ) -> Result<MultiSyncResultDto, MobileError> {
         let vault = Arc::clone(&self.vault);
         let cancel = Arc::clone(&self.sync_cancel);
-        shared_runtime()?.block_on(run_sync_all(vault, env, Some(cancel)))
+        shared_runtime()?.block_on(run_sync_all(vault, env, Some(cancel), None))
+    }
+
+    pub fn sync_all_remotes_with_progress(
+        &self,
+        env: SyncRuntimeEnvDto,
+        listener: Arc<dyn SyncProgressListener>,
+    ) -> Result<MultiSyncResultDto, MobileError> {
+        let vault = Arc::clone(&self.vault);
+        let cancel = Arc::clone(&self.sync_cancel);
+        shared_runtime()?.block_on(run_sync_all(vault, env, Some(cancel), Some(listener)))
     }
 
     pub fn start_oauth_pkce(

@@ -17,7 +17,7 @@ use crate::error::MobileError;
 use crate::sync_ops::{from_remote_config, to_remote_config, to_sync_result};
 use crate::types::{
     MultiSyncResultDto, OAuthStartDto, RemoteProfileDto, RemoteSyncConfig, RemoteSyncOutcomeDto,
-    SyncRuntimeEnvDto, TransferPolicyDto,
+    SyncProgressDto, SyncProgressListener, SyncRuntimeEnvDto, TransferPolicyDto,
 };
 
 pub fn load_policy(vault: &Vault) -> Result<TransferPolicyDto, MobileError> {
@@ -105,6 +105,7 @@ pub async fn run_sync_all(
     vault: Arc<Vault>,
     env: SyncRuntimeEnvDto,
     cancel: Option<Arc<AtomicBool>>,
+    listener: Option<Arc<dyn SyncProgressListener>>,
 ) -> Result<MultiSyncResultDto, MobileError> {
     if let Some(ref flag) = cancel {
         flag.store(false, Ordering::SeqCst);
@@ -113,7 +114,12 @@ pub async fn run_sync_all(
         on_metered_network: env.on_metered_network,
         is_charging: env.is_charging,
     };
-    let report = sync_all_remotes(vault, runtime_env, cancel, |_, _| {}).await?;
+    let report = sync_all_remotes(vault, runtime_env, cancel, move |name, p| {
+        if let Some(ref cb) = listener {
+            cb.on_progress(SyncProgressDto::from_progress(Some(name.to_string()), p));
+        }
+    })
+    .await?;
     let succeeded_count = report.succeeded_count() as u32;
     let failed_count = report.failed_count() as u32;
     let outcomes = report

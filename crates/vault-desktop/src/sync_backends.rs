@@ -3,9 +3,13 @@
 use std::path::PathBuf;
 
 use slint::ComponentHandle;
-use vault_sync::RemoteConfig;
+use vault_sync::{RemoteConfig, SyncPhase, SyncProgress};
 
-use crate::{MainWindow, SyncState, i18n::tr};
+use crate::{
+    MainWindow, SyncState,
+    gallery_model::format_bytes,
+    i18n::{tr, tr_fmt},
+};
 
 pub fn populate_ui_from_config(ui: &MainWindow, cfg: &RemoteConfig) {
     let ss = ui.global::<SyncState>();
@@ -175,5 +179,29 @@ fn build_oauth_cloud_from_ui(
         3 => Ok(RemoteConfig::GDrive { access_token, root }),
         4 => Ok(RemoteConfig::OneDrive { access_token, root }),
         _ => Ok(RemoteConfig::Dropbox { access_token, root }),
+    }
+}
+
+pub(crate) fn ratio_to_percent(ratio: f32) -> i32 {
+    (ratio.clamp(0.0, 1.0) * 100.0).round() as i32
+}
+
+pub(crate) fn format_progress_label(p: SyncProgress) -> String {
+    let transferred = format_bytes(p.bytes_transferred);
+    match p.phase {
+        SyncPhase::Preparing => tr("Preparing encrypted sync...").to_string(),
+        SyncPhase::Uploading => tr_fmt(
+            "Uploading chunks {}/{} ({})",
+            &[&p.done, &p.total, &transferred],
+        ),
+        SyncPhase::PullingLogs => {
+            tr_fmt("Pulling encrypted peer logs {}/{}...", &[&p.done, &p.total])
+        }
+        SyncPhase::Downloading => tr_fmt(
+            "Downloading chunks {}/{} ({})",
+            &[&p.done, &p.total, &transferred],
+        ),
+        SyncPhase::Applying => tr("Applying converged metadata...").to_string(),
+        SyncPhase::Done => tr("Sync complete").to_string(),
     }
 }
