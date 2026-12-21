@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-/// Counts of file mutations applied by [`Vault::apply_synced_projection`].
+/// Counts of file mutations applied by [`crate::Vault::apply_synced_projection`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SyncProjectionCounts {
     pub upserted_files: u64,
