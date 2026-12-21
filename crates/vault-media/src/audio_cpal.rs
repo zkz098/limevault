@@ -36,7 +36,7 @@ impl CpalAudioBackend {
         let (feeder, mut cons) = PcmAudioFeeder::spawn_with_speed(stream_url, start_ms, speed)?;
         let config = StreamConfig {
             channels: AUDIO_CHANNELS,
-            sample_rate: cpal::SampleRate(AUDIO_SAMPLE_RATE),
+            sample_rate: AUDIO_SAMPLE_RATE,
             buffer_size: cpal::BufferSize::Default,
         };
 
@@ -52,7 +52,7 @@ impl CpalAudioBackend {
         {
             SampleFormat::I16 => device
                 .build_output_stream(
-                    &config,
+                    config,
                     move |data: &mut [i16], _| {
                         let target = gain_cb.effective_gain();
                         for sample in data.iter_mut() {
@@ -68,7 +68,7 @@ impl CpalAudioBackend {
                 .map_err(|e| MediaError::Video(format!("cpal i16 stream error: {e}")))?,
             _ => device
                 .build_output_stream(
-                    &config,
+                    config,
                     move |data: &mut [f32], _| {
                         let target = gain_cb.effective_gain();
                         for sample in data.iter_mut() {

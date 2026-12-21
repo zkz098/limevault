@@ -62,7 +62,7 @@ pub fn verify_auth_proof(expected: &[u8; 32], provided: &[u8; 32]) -> bool {
 pub fn build_quic_server_config() -> Result<quinn::ServerConfig, SyncError> {
     let cert = rcgen::generate_simple_self_signed(vec!["limevault.local".to_string()])
         .map_err(|e| SyncError::Config(format!("failed to generate ephemeral cert: {e}")))?;
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
     let cert_der = CertificateDer::from(cert.cert);
 
     let provider = ring_provider();

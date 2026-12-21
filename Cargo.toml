@@ -35,26 +35,26 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 postcard = { version = "1.1", features = ["alloc"] }
 uuid = { version = "1.16", features = ["v7", "serde"] }
-base32 = "0.5"
+base32 = "1.0"
 thiserror = "2.0"
 
 # Pure-Rust Media Pipeline
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-cpal = "0.15"
-fast_image_resize = { version = "5.1", features = ["image"] }
+cpal = "0.18"
+fast_image_resize = { version = "6.2", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 kamadak-exif = "0.6"
-ringbuf = "0.4"
+ringbuf = "0.6"
 thumbhash = "0.1"
 
 # Pure-Rust Cross-Device Sync
-base64 = "0.22"
+base64 = "0.23"
 futures = "0.3"
 loro = "1.4"
-mdns-sd = "0.13"
+mdns-sd = "0.23"
 opendal = { version = "0.52", default-features = false, features = ["services-fs", "services-webdav", "services-s3", "services-gdrive", "services-onedrive", "services-dropbox", "services-b2", "services-oss"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
-rcgen = "0.13"
+rcgen = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"] }
 sigilup = { version = "0.1.5", features = ["reqwest", "self-replace"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
@@ -65,13 +65,13 @@ url = "2.5"
 # Desktop UI & Concurrency
 arboard = "3.7"
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native", "async-secret-service", "crypto-rust", "async-io"] }
-lru = "0.13"
+lru = "0.19"
 mimalloc = { version = "0.1", default-features = false }
 muda = { version = "0.22", default-features = false, features = ["snapshot"] }
-qrcode = { version = "0.14", default-features = false }
-rqrr = "0.9"
+qrcode = { version = "0.15", default-features = false }
+rqrr = "0.11"
 rayon = "1.10"
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030", "renderer-femtovg", "renderer-software"] }
 slint-build = "1.19"
 sys-locale = "0.3"

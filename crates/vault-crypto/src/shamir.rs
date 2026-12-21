@@ -67,7 +67,7 @@ impl RecoveryShare {
         let csum = share_checksum(&wire[..4 + SECRET_LEN]);
         wire[4 + SECRET_LEN..WIRE_LEN].copy_from_slice(&csum);
 
-        let encoded = base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &wire[4..]);
+        let encoded = base32::RFC4648_NOPAD.encode(&wire[4..]);
         let grouped = encoded
             .as_bytes()
             .chunks(4)
@@ -133,9 +133,9 @@ impl RecoveryShare {
             .ok_or_else(|| CryptoError::InvalidRecoveryShare("missing payload".into()))?;
         let b32_clean: String = b32_raw.chars().filter(|c| *c != '-').collect();
         let decoded = Zeroizing::new(
-            base32::decode(base32::Alphabet::Rfc4648 { padding: false }, &b32_clean).ok_or_else(
-                || CryptoError::InvalidRecoveryShare("invalid Base32 payload".into()),
-            )?,
+            base32::RFC4648_NOPAD
+                .decode(&b32_clean)
+                .map_err(|_| CryptoError::InvalidRecoveryShare("invalid Base32 payload".into()))?,
         );
         if decoded.len() != SECRET_LEN + CHECKSUM_LEN {
             return Err(CryptoError::InvalidRecoveryShare(

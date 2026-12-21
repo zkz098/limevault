@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
 use vault_crypto::random_bytes_16;
 use vault_store::encode_hex;
 
@@ -108,7 +108,7 @@ pub fn discover_lan_peers(
 }
 
 fn extract_matching_peer(
-    info: &ServiceInfo,
+    info: &ResolvedService,
     expected_tag: &str,
     own_hex: &str,
 ) -> Option<DiscoveredPeer> {
@@ -130,14 +130,15 @@ fn extract_matching_peer(
     })
 }
 
-fn pick_best_ip(info: &ServiceInfo) -> Option<IpAddr> {
+fn pick_best_ip(info: &ResolvedService) -> Option<IpAddr> {
     let mut fallback = None;
     for ip in info.get_addresses() {
-        if ip.is_ipv4() && !ip.is_loopback() {
-            return Some(*ip);
+        let addr = ip.to_ip_addr();
+        if addr.is_ipv4() && !addr.is_loopback() {
+            return Some(addr);
         }
         if fallback.is_none() {
-            fallback = Some(*ip);
+            fallback = Some(addr);
         }
     }
     fallback

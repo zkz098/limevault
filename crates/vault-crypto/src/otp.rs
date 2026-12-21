@@ -149,8 +149,9 @@ fn decode_base32_secret(secret_b32: &str) -> Result<Zeroizing<Vec<u8>>, CryptoEr
         .filter(|c| !c.is_whitespace() && *c != '-' && *c != '=')
         .map(|c| c.to_ascii_uppercase())
         .collect();
-    let decoded = base32::decode(base32::Alphabet::Rfc4648 { padding: false }, &cleaned)
-        .ok_or_else(|| CryptoError::InvalidOtp("invalid Base32 OTP secret".into()))?;
+    let decoded = base32::RFC4648_NOPAD
+        .decode(&cleaned)
+        .map_err(|_| CryptoError::InvalidOtp("invalid Base32 OTP secret".into()))?;
     if decoded.is_empty() {
         return Err(CryptoError::InvalidOtp(
             "decoded OTP secret is empty".into(),
@@ -431,10 +432,7 @@ mod tests {
 
     #[test]
     fn rfc6238_totp_test_vectors() {
-        let secret_sha1 = base32::encode(
-            base32::Alphabet::Rfc4648 { padding: false },
-            b"12345678901234567890",
-        );
+        let secret_sha1 = base32::RFC4648_NOPAD.encode(b"12345678901234567890");
         let cfg = OtpConfig {
             kind: OtpKind::Totp,
             algorithm: OtpAlgorithm::Sha1,

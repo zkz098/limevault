@@ -97,7 +97,7 @@ define_secret_key!(
 impl RecoveryKey {
     /// Format as RFC4648 Base32 (no padding) grouped into 4-character blocks separated by `-`.
     pub fn to_display_string(&self) -> String {
-        let encoded = base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &self.0);
+        let encoded = base32::RFC4648_NOPAD.encode(&self.0);
         encoded
             .as_bytes()
             .chunks(4)
@@ -114,8 +114,9 @@ impl RecoveryKey {
             .map(|c| c.to_ascii_uppercase())
             .collect();
 
-        let decoded = base32::decode(base32::Alphabet::Rfc4648 { padding: false }, &cleaned)
-            .ok_or(CryptoError::InvalidRecoveryKey)?;
+        let decoded = base32::RFC4648_NOPAD
+            .decode(&cleaned)
+            .map_err(|_| CryptoError::InvalidRecoveryKey)?;
 
         let bytes: [u8; 32] = decoded
             .try_into()
