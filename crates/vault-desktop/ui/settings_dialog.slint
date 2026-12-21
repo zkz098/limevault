@@ -9,6 +9,7 @@ import {
 } from "controls.slint";
 import { SettingsSecurityTab } from "settings_security_tab.slint";
 import { SettingsStorageCard } from "settings_storage_card.slint";
+import { UpdateState } from "update_state.slint";
 
 export component SettingsDialog inherits Rectangle {
     in property <bool> open: false;
@@ -363,6 +364,49 @@ export component SettingsDialog inherits Rectangle {
                                 Text {
                                     text: @tr("• Sync: Apache OpenDAL (Folder/NAS, WebDAV, S3) + Loro CRDT Encrypted Logs");
                                     color: Theme.text_secondary;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            background: Theme.bg_card;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border_card;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+                                Text {
+                                    text: @tr("Software Update");
+                                    color: Theme.accent_hover;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: @tr("Verify signed releases with sigilup (ML-DSA-65 + Ed25519 + SHA-256).");
+                                    color: Theme.text_secondary;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    SecondaryButton {
+                                        text: UpdateState.busy ? @tr("Checking...") : @tr("Check for Updates");
+                                        enabled: !UpdateState.busy;
+                                        clicked => { UpdateState.check-updates(); }
+                                    }
+                                    if UpdateState.update-available : PrimaryButton {
+                                        text: @tr("Install v{}", UpdateState.available-version);
+                                        enabled: !UpdateState.busy;
+                                        clicked => { UpdateState.apply-update(); }
+                                    }
+                                }
+                                if UpdateState.status-text != "" : Text {
+                                    text: UpdateState.status-text;
+                                    color: UpdateState.status-error ? Theme.status_danger : Theme.text_secondary;
                                     font-size: 11px;
                                     wrap: word-wrap;
                                 }

@@ -13,6 +13,7 @@ pub mod session;
 pub mod stream_io;
 pub mod sync_ops;
 pub mod types;
+pub mod update_ops;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -37,6 +38,7 @@ pub use crate::types::{
     SyncRuntimeEnvDto, TagSummaryItem, ThumbHashRgbaDto, TransferPolicyDto, VaultSummary,
     VerifyReportDto,
 };
+pub use crate::update_ops::{AppUpdateDto, check_app_update, download_verified_apk_update};
 
 /// Result returned when initializing a brand-new vault.
 #[derive(uniffi::Record)]

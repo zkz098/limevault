@@ -2075,3 +2075,45 @@ msgstr "Export Shamir Shares PDF"
 
 msgid "Shamir recovery shares PDF exported."
 msgstr "Shamir recovery shares PDF exported."
+
+msgid "Software Update"
+msgstr "Software Update"
+
+msgid "Verify signed releases with sigilup (ML-DSA-65 + Ed25519 + SHA-256)."
+msgstr "Verify signed releases with sigilup (ML-DSA-65 + Ed25519 + SHA-256)."
+
+msgid "Checking..."
+msgstr "Checking..."
+
+msgid "Check for Updates"
+msgstr "Check for Updates"
+
+msgid "Install v{}"
+msgstr "Install v{}"
+
+msgid "Checking for signed updates..."
+msgstr "Checking for signed updates..."
+
+msgid "You are up to date (v{})."
+msgstr "You are up to date (v{})."
+
+msgid "Verified update available: v{}"
+msgstr "Verified update available: v{}"
+
+msgid "Update check failed: {}"
+msgstr "Update check failed: {}"
+
+msgid "Downloading and verifying update..."
+msgstr "Downloading and verifying update..."
+
+msgid "Updated to v{}. Restart LimeVault to finish."
+msgstr "Updated to v{}. Restart LimeVault to finish."
+
+msgid "Verified v{} installer launched."
+msgstr "Verified v{} installer launched."
+
+msgid "Verified v{} saved to {}"
+msgstr "Verified v{} saved to {}"
+
+msgid "Update failed: {}"
+msgstr "Update failed: {}"

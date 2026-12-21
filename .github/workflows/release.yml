@@ -71,13 +71,25 @@ jobs:
             -o $outMsi
           $hash = (Get-FileHash -Algorithm SHA256 $outMsi).Hash.ToLowerInvariant()
           "$hash  $(Split-Path -Leaf $outMsi)" | Set-Content -Path "$outMsi.sha256" -Encoding ascii
+
+          # Also package a portable ZIP archive for sigilup self-replace updates
+          $stageDir = "dist/portable-stage"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item target/release/limevault.exe $stageDir/
+          Copy-Item target/release/limevault-cli.exe $stageDir/
+          Copy-Item -Recurse browser-extension $stageDir/browser-extension
+          $outZip = "dist/LimeVault-${{ steps.ver.outputs.tag }}-windows-x86_64.zip"
+          Compress-Archive -Path "$stageDir/*" -DestinationPath $outZip -Force
+          Remove-Item -Recurse -Force $stageDir
+          $zipHash = (Get-FileHash -Algorithm SHA256 $outZip).Hash.ToLowerInvariant()
+          "$zipHash  $(Split-Path -Leaf $outZip)" | Set-Content -Path "$outZip.sha256" -Encoding ascii
           Get-ChildItem dist
 
-      - name: Upload Windows MSI artifact
+      - name: Upload Windows MSI & Portable artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64-msi
-          path: dist/*.msi*
+          path: dist/*
           retention-days: 30
 
   android-apk:
@@ -171,10 +183,84 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Sign release artifacts & generate sigilup manifest
+        env:
+          SIGILUP_SIGNING_KEY: ${{ secrets.SIGILUP_SIGNING_KEY }}
+          SIGILUP_SIGNING_KEY_PASSWORD: ${{ secrets.SIGILUP_SIGNING_KEY_PASSWORD }}
+          SIGILUP_SECURITY_EPOCH: ${{ vars.SIGILUP_SECURITY_EPOCH }}
+        run: |
+          if [[ -z "${SIGILUP_SIGNING_KEY:-}" ]]; then
+            echo "SIGILUP_SIGNING_KEY secret not set; skipping sigilup signing."
+            exit 0
+          fi
+
+          cargo install --locked sigilup-cli --version 0.1.5
+
+          KEY_ARG="$SIGILUP_SIGNING_KEY"
+          if [[ "$SIGILUP_SIGNING_KEY" == \{* ]]; then
+            printf '%s' "$SIGILUP_SIGNING_KEY" > /tmp/sigilup-signing-key.sk.json
+            chmod 600 /tmp/sigilup-signing-key.sk.json
+            KEY_ARG="/tmp/sigilup-signing-key.sk.json"
+            trap 'rm -f /tmp/sigilup-signing-key.sk.json' EXIT
+          fi
+
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          EPOCH="${SIGILUP_SECURITY_EPOCH:-1}"
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+
+          MSI_FILE="$(ls release-assets/LimeVault-*-x64.msi 2>/dev/null | head -n1 || true)"
+          ZIP_FILE="$(ls release-assets/LimeVault-*-windows-x86_64.zip 2>/dev/null | head -n1 || true)"
+          APK_FILE="$(ls release-assets/LimeVault-*-arm64-v8a-release.apk 2>/dev/null | head -n1 || true)"
+          if [[ -z "$APK_FILE" ]]; then
+            APK_FILE="$(ls release-assets/LimeVault-*-arm64-v8a-debug.apk 2>/dev/null | head -n1 || true)"
+          fi
+
+          ASSET_ARGS=()
+          SIGN_TARGETS=()
+          add_asset() {
+            local key="$1"
+            local kind="$2"
+            local file="$3"
+            if [[ -n "$file" && -f "$file" ]]; then
+              local name
+              name="$(basename "$file")"
+              ASSET_ARGS+=(--asset "${key}=${kind}:${file}:${BASE_URL}/${name}")
+              SIGN_TARGETS+=("$file")
+            fi
+          }
+
+          add_asset "windows-x86_64-msi" "installer" "$MSI_FILE"
+          add_asset "windows-x86_64" "portable" "$ZIP_FILE"
+          add_asset "android-aarch64" "apk" "$APK_FILE"
+
+          if [[ ${#SIGN_TARGETS[@]} -eq 0 ]]; then
+            echo "No signable artifacts found; skipping sigilup manifest."
+            exit 0
+          fi
+
+          sigilup sign --key "$KEY_ARG" "${SIGN_TARGETS[@]}"
+          sigilup manifest \
+            --version "$VERSION" \
+            --epoch "$EPOCH" \
+            --expires-in-days 30 \
+            --notes "LimeVault ${TAG}" \
+            "${ASSET_ARGS[@]}" \
+            --out-file release-assets/latest.hsig.json \
+            --key "$KEY_ARG"
+
+          sigilup guard \
+            --pins crates/vault-sync/sigilup-pins.json \
+            --manifest release-assets/latest.hsig.json \
+            --key "$KEY_ARG" \
+            "${SIGN_TARGETS[@]}"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

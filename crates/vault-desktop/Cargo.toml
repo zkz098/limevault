@@ -31,6 +31,7 @@ serde.workspace = true
 serde_json.workspace = true
 slint.workspace = true
 sys-locale.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 tray-icon.workspace = true
 uuid.workspace = true
@@ -43,9 +44,6 @@ zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

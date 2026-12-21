@@ -1,0 +1,10 @@
+export global UpdateState {
+    in-out property <bool> busy: false;
+    in-out property <bool> update-available: false;
+    in-out property <string> available-version: "";
+    in-out property <string> status-text: "";
+    in-out property <bool> status-error: false;
+
+    callback check-updates();
+    callback apply-update();
+}

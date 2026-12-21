@@ -21,6 +21,7 @@ pub mod policy;
 pub mod progress;
 pub mod remotes;
 pub mod transfer;
+pub mod updater;
 
 pub use config::{
     RemoteConfig, SyncMode, SyncPreferences, load_remote_config, load_sync_preferences,
@@ -47,6 +48,11 @@ pub use remotes::{
     sync_all_remotes, sync_profile, upsert_remote_profile,
 };
 pub use transfer::evict_synced_local_cache;
+pub use updater::{
+    ApplyUpdateOutcome, DEFAULT_ALLOWED_URL_PREFIXES, DEFAULT_MANIFEST_URL, EMBEDDED_PINS_JSON,
+    UpdateChannel, UpdateCheckResult, UpdateConfig, UpdateError, UpdateInfo, apply_verified_update,
+    check_for_update, default_epoch_store_path, download_and_verify_update,
+};
 
 #[cfg(test)]
 mod tests {

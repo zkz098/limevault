@@ -11,6 +11,7 @@ mod remote;
 mod remote_multi_cmd;
 mod secrets_cmd;
 mod security_cmd;
+mod update_cmd;
 
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -37,6 +38,7 @@ use crate::{
         DuressAction, KeyfileAction, SharesAction, TrashAction, run_duress, run_keyfile, run_note,
         run_rename, run_rotate_recovery, run_shares, run_trash,
     },
+    update_cmd::{UpdateAction, run_update},
 };
 
 #[derive(Debug, Parser)]
@@ -235,6 +237,11 @@ enum Command {
         #[command(subcommand)]
         action: AutofillAction,
     },
+    /// Check for or apply post-quantum signed updates (`sigilup`)
+    Update {
+        #[command(subcommand)]
+        action: UpdateAction,
+    },
 }
 
 fn is_native_messaging_launch() -> bool {
@@ -371,6 +378,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::P2p { action } => run_p2p(action),
         Command::Pass { action } => run_pass(action),
         Command::Autofill { action } => run_autofill(action),
+        Command::Update { action } => run_update(action),
     }
 }
 

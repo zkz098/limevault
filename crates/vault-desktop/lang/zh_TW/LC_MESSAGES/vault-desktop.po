@@ -2075,3 +2075,45 @@ msgstr "匯出 Shamir 分片列印 PDF"
 
 msgid "Shamir recovery shares PDF exported."
 msgstr "已匯出 Shamir 恢復分片 PDF。"
+
+msgid "Software Update"
+msgstr "軟體更新"
+
+msgid "Verify signed releases with sigilup (ML-DSA-65 + Ed25519 + SHA-256)."
+msgstr "透過 sigilup 驗證官方簽章發行版（ML-DSA-65 + Ed25519 + SHA-256）。"
+
+msgid "Checking..."
+msgstr "檢查中..."
+
+msgid "Check for Updates"
+msgstr "檢查更新"
+
+msgid "Install v{}"
+msgstr "安裝 v{}"
+
+msgid "Checking for signed updates..."
+msgstr "正在檢查簽章更新..."
+
+msgid "You are up to date (v{})."
+msgstr "目前已是最新版本（v{}）。"
+
+msgid "Verified update available: v{}"
+msgstr "發現已驗證的新版本：v{}"
+
+msgid "Update check failed: {}"
+msgstr "檢查更新失敗：{}"
+
+msgid "Downloading and verifying update..."
+msgstr "正在下載並驗證更新套件..."
+
+msgid "Updated to v{}. Restart LimeVault to finish."
+msgstr "已更新至 v{}，請重新啟動 LimeVault 完成切換。"
+
+msgid "Verified v{} installer launched."
+msgstr "已啟動經簽章驗證的 v{} 安裝程式。"
+
+msgid "Verified v{} saved to {}"
+msgstr "已將驗證通過的 v{} 儲存至 {}"
+
+msgid "Update failed: {}"
+msgstr "更新失敗：{}"

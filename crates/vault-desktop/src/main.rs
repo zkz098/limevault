@@ -33,6 +33,7 @@ mod sync_hydrate;
 mod sync_multi_ui;
 mod sync_ui;
 mod tray_ui;
+mod update_ui;
 mod video_subs;
 mod video_ui;
 mod viewer_callbacks;
@@ -81,6 +82,7 @@ use crate::{
     sync_hydrate::hydrate_file_async,
     sync_ui::{SyncRuntime, cancel_sync_on_lock, wire_sync_callbacks},
     tray_ui::{init_tray_and_close_handler, refresh_tray_language},
+    update_ui::wire_update_callbacks,
     video_ui::VideoPlayerController,
     viewer_callbacks::wire_media_viewer_callbacks,
     viewer_ui::{MediaViewerController, register_active_viewer},
@@ -159,6 +161,7 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_dedupe_callbacks(&ui, Arc::clone(&vault_slot));
     wire_storage_callbacks(&ui, vault_slot);
     wire_settings_callbacks(&ui, Rc::clone(&state));
+    wire_update_callbacks(&ui);
     wire_organize_callbacks(&ui, Rc::clone(&state));
     wire_extras_callbacks(&ui, Rc::clone(&state));
     wire_media_viewer_callbacks(&ui, Rc::clone(&state));
