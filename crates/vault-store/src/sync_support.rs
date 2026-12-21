@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use redb::ReadableTable;
+use redb::{ReadableDatabase, ReadableTable};
 use vault_crypto::{VaultHeader, VaultKeys, random_bytes_16};
 
 use crate::{

@@ -5,8 +5,8 @@ use std::io;
 use std::path::Path;
 use std::sync::RwLock;
 
-use chacha20poly1305::{KeyInit, Tag, XChaCha20Poly1305, XNonce, aead::AeadInPlace};
-use redb::StorageBackend;
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::AeadInOut};
+use redb::{BackendError, StorageBackend};
 use vault_crypto::{LocalDbKey, random_bytes_32, random_nonce_24};
 use zeroize::Zeroizing;
 
@@ -141,12 +141,7 @@ impl EncryptedPageBackend {
         let aad = self.page_aad(page_index);
         let body = &mut slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE];
         self.cipher
-            .decrypt_in_place_detached(
-                XNonce::from_slice(&nonce),
-                &aad,
-                body,
-                Tag::from_slice(&tag),
-            )
+            .decrypt_inout_detached((&nonce).into(), &aad, body.into(), (&tag).into())
             .map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -169,10 +164,10 @@ impl EncryptedPageBackend {
         let aad = self.page_aad(page_index);
         let tag = self
             .cipher
-            .encrypt_in_place_detached(
-                XNonce::from_slice(&nonce),
+            .encrypt_inout_detached(
+                (&nonce).into(),
                 &aad,
-                &mut slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE],
+                (&mut slot[NONCE_SIZE..NONCE_SIZE + PAGE_SIZE]).into(),
             )
             .map_err(|_| io::Error::other("AEAD encryption failed"))?;
         slot[NONCE_SIZE + PAGE_SIZE..SLOT_SIZE].copy_from_slice(&tag);
@@ -251,6 +246,8 @@ impl EncryptedPageBackend {
             state.size_dirty = true;
             self.write_active_header(state)?;
             self.file.sync_all()?;
+            self.write_active_header(state)?;
+            self.file.sync_all()?;
             state.size_dirty = false;
         } else {
             let rem = (new_len % (PAGE_SIZE as u64)) as usize;
@@ -262,6 +259,8 @@ impl EncryptedPageBackend {
             }
             state.logical_len = new_len;
             state.size_dirty = true;
+            self.write_active_header(state)?;
+            self.file.sync_all()?;
             self.write_active_header(state)?;
             self.file.sync_all()?;
             let new_phys_len = self.header_size + new_pages * (SLOT_SIZE as u64);
@@ -360,7 +359,7 @@ fn with_slot_scratch<R>(
 }
 
 impl StorageBackend for EncryptedPageBackend {
-    fn len(&self) -> Result<u64, io::Error> {
+    fn len(&self) -> Result<u64, BackendError> {
         let state = self
             .state
             .read()
@@ -368,16 +367,16 @@ impl StorageBackend for EncryptedPageBackend {
         Ok(state.logical_len)
     }
 
-    fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>, io::Error> {
-        if len == 0 {
-            return Ok(Vec::new());
+    fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+        if out.is_empty() {
+            return Ok(());
         }
         let state = self
             .state
             .read()
             .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
         let end = offset
-            .checked_add(len as u64)
+            .checked_add(out.len() as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "read offset overflow"))?;
         if end > state.logical_len {
             return Err(io::Error::new(
@@ -386,23 +385,23 @@ impl StorageBackend for EncryptedPageBackend {
                     "read [{offset}..{end}) exceeds logical length {}",
                     state.logical_len
                 ),
-            ));
+            )
+            .into());
         }
 
-        let mut out = vec![0u8; len];
-        self.read_page_range(offset, &mut out)?;
-        Ok(out)
+        self.read_page_range(offset, out)?;
+        Ok(())
     }
 
-    fn set_len(&self, len: u64) -> Result<(), io::Error> {
+    fn set_len(&self, len: u64) -> Result<(), BackendError> {
         let mut state = self
             .state
             .write()
             .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
-        self.set_len_locked(&mut state, len)
+        Ok(self.set_len_locked(&mut state, len)?)
     }
 
-    fn sync_data(&self, _eventual: bool) -> Result<(), io::Error> {
+    fn sync_data(&self) -> Result<(), BackendError> {
         let size_dirty = self
             .state
             .read()
@@ -417,10 +416,10 @@ impl StorageBackend for EncryptedPageBackend {
             state.size_dirty = false;
             return Ok(());
         }
-        self.file.sync_data()
+        Ok(self.file.sync_data()?)
     }
 
-    fn write(&self, offset: u64, data: &[u8]) -> Result<(), io::Error> {
+    fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
         if data.is_empty() {
             return Ok(());
         }
@@ -446,10 +445,10 @@ impl StorageBackend for EncryptedPageBackend {
                 .state
                 .read()
                 .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
-            return self.write_in_bounds(offset, data);
+            return Ok(self.write_in_bounds(offset, data)?);
         }
 
-        self.write_in_bounds(offset, data)
+        Ok(self.write_in_bounds(offset, data)?)
     }
 }
 

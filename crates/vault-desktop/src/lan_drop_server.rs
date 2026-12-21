@@ -17,10 +17,10 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use qrcode::{Color as QrColor, QrCode};
-use rand_core::{OsRng, RngCore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
+use vault_crypto::{random_bytes_16, random_bytes_32};
 use vault_media::{RgbaImageBuf, import_bytes_to_vault};
 use vault_store::{Vault, encode_hex, guess_mime};
 use zeroize::Zeroizing;
@@ -81,10 +81,8 @@ pub async fn start_lan_drop_server(
         .local_addr()
         .map_err(|e| format!("failed to read bound address: {e}"))?;
 
-    let mut session_id = [0u8; 16];
-    let mut key_bytes = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(&mut session_id);
-    OsRng.fill_bytes(&mut *key_bytes);
+    let session_id = random_bytes_16();
+    let key_bytes = Zeroizing::new(random_bytes_32());
 
     let session_id_hex = encode_hex(&session_id);
     let key_b64url = base64url_encode(&*key_bytes);
@@ -180,7 +178,8 @@ pub fn decrypt_drop_envelope(
     if envelope.len() < 24 + 16 + 4 {
         return Err("envelope too short".into());
     }
-    let nonce = XNonce::from_slice(&envelope[..24]);
+    let nonce =
+        XNonce::try_from(&envelope[..24]).map_err(|_| "invalid nonce length".to_string())?;
     let ciphertext = &envelope[24..];
 
     let mut aad = Vec::with_capacity(AAD_PREFIX.len() + 16);
@@ -190,7 +189,7 @@ pub fn decrypt_drop_envelope(
     let cipher = XChaCha20Poly1305::new(session_key.into());
     let plain = cipher
         .decrypt(
-            nonce,
+            &nonce,
             Payload {
                 msg: ciphertext,
                 aad: &aad,
@@ -505,7 +504,7 @@ mod tests {
         let cipher = XChaCha20Poly1305::new((&key).into());
         let ct = cipher
             .encrypt(
-                XNonce::from_slice(&nonce_bytes),
+                (&nonce_bytes).into(),
                 Payload {
                     msg: &plain,
                     aad: &aad,

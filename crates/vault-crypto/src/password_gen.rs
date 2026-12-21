@@ -1,7 +1,6 @@
 //! Cryptographically secure random password & Diceware passphrase generator
 //! plus local password strength/entropy estimator.
 
-use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
 /// Options for cryptographically secure random password generation.
@@ -252,7 +251,7 @@ fn rand_index(bound: usize) -> usize {
     let bound_u64 = bound as u64;
     let zone = u64::MAX - (u64::MAX % bound_u64);
     loop {
-        let v = OsRng.next_u64();
+        let v = getrandom::u64().expect("OS CSPRNG failed");
         if v < zone {
             return (v % bound_u64) as usize;
         }

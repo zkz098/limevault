@@ -1,5 +1,5 @@
 use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
+    KeyInit, XChaCha20Poly1305,
     aead::{Aead, Payload},
 };
 use serde::{Deserialize, Serialize};
@@ -127,7 +127,7 @@ fn wrap_vmk_with_aad(
     let nonce = random_nonce_24();
     let ciphertext = cipher
         .encrypt(
-            XNonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: vmk.as_bytes(),
                 aad,
@@ -146,7 +146,7 @@ fn unwrap_vmk_with_aad(
     let mut plain = Zeroizing::new(
         cipher
             .decrypt(
-                XNonce::from_slice(&slot.nonce),
+                (&slot.nonce).into(),
                 Payload {
                     msg: &slot.ciphertext,
                     aad,

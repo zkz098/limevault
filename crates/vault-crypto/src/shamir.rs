@@ -4,10 +4,12 @@
 //! 100% pure safe Rust with zero external dependencies and automatic zeroization on drop.
 
 use core::fmt;
-use rand_core::{OsRng, RngCore};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::{error::CryptoError, keys::RecoveryKey};
+use crate::{
+    error::CryptoError,
+    keys::{RecoveryKey, fill_random_bytes},
+};
 
 /// Minimum reconstruction threshold (M).
 pub const MIN_RECOVERY_THRESHOLD: u8 = 2;
@@ -179,7 +181,7 @@ pub fn split_recovery_key(
     let secret = key.as_bytes();
     let degree = (threshold - 1) as usize;
     let mut coeffs = Zeroizing::new(vec![0u8; degree * SECRET_LEN]);
-    OsRng.fill_bytes(&mut coeffs);
+    fill_random_bytes(&mut coeffs);
 
     let mut shares = Vec::with_capacity(total as usize);
     for idx in 1..=total {

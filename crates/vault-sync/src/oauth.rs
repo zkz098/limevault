@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
-use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
+use vault_crypto::{random_bytes_16, random_bytes_32};
 
 use crate::error::SyncError;
 
@@ -126,14 +126,12 @@ pub struct PkceChallenge {
 
 impl PkceChallenge {
     pub fn generate() -> Self {
-        let mut verifier_raw = [0u8; 32];
-        OsRng.fill_bytes(&mut verifier_raw);
+        let verifier_raw = random_bytes_32();
         let code_verifier = URL_SAFE_NO_PAD.encode(verifier_raw);
         let digest = Sha256::digest(code_verifier.as_bytes());
         let code_challenge = URL_SAFE_NO_PAD.encode(digest);
 
-        let mut state_raw = [0u8; 16];
-        OsRng.fill_bytes(&mut state_raw);
+        let state_raw = random_bytes_16();
         let state = URL_SAFE_NO_PAD.encode(state_raw);
 
         Self {

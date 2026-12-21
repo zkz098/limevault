@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use foldhash::{HashSet, HashSetExt};
-use redb::{ReadableTable, ReadableTableMetadata};
+use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata};
 use uuid::Uuid;
 
 use crate::{

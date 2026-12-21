@@ -9,7 +9,7 @@ use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use redb::ReadableTableMetadata;
+use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -109,13 +109,13 @@ fn load_scrub_window(
     let mut out = Vec::with_capacity(limit.min(total_files as usize));
     let mut has_more_after_last = false;
     let mut iter = match last_file_id {
-        Some(ref id) => files.range::<&[u8; 16]>((Bound::Excluded(id), Bound::Unbounded))?,
-        None => files.range::<&[u8; 16]>(..)?,
+        Some(ref id) => files.range((Bound::Excluded(id), Bound::Unbounded))?,
+        None => files.range(..)?,
     };
 
     let mut next_item = iter.next();
     if next_item.is_none() && last_file_id.is_some() {
-        iter = files.range::<&[u8; 16]>(..)?;
+        iter = files.range(..)?;
         next_item = iter.next();
     }
 

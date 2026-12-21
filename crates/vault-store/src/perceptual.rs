@@ -1,7 +1,7 @@
 //! Encrypted perceptual hash storage (`dHash` + `pHash`) and similar-photo clustering.
 
 use foldhash::{HashMap, HashMapExt};
-use redb::ReadableTable;
+use redb::{ReadableDatabase, ReadableTable};
 use uuid::Uuid;
 
 use crate::{error::StoreError, tables::PERCEPTUAL_HASH_TABLE, vault::Vault};

@@ -96,7 +96,7 @@ impl RemoteConfig {
             Self::Fs { root } => {
                 std::fs::create_dir_all(root).map_err(|e| SyncError::Config(e.to_string()))?;
                 let builder = services::Fs::default().root(&root.to_string_lossy());
-                Ok(Operator::new(builder)?.finish())
+                Ok(Operator::new(builder)?)
             }
             Self::WebDav {
                 endpoint,
@@ -124,21 +124,21 @@ impl RemoteConfig {
                 let builder = services::Gdrive::default()
                     .access_token(access_token)
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?.finish()))
+                Ok(apply_network_layers(Operator::new(builder)?))
             }
             Self::OneDrive { access_token, root } => {
                 require_non_empty(access_token, "OneDrive access token")?;
                 let builder = services::Onedrive::default()
                     .access_token(access_token)
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?.finish()))
+                Ok(apply_network_layers(Operator::new(builder)?))
             }
             Self::Dropbox { access_token, root } => {
                 require_non_empty(access_token, "Dropbox access token")?;
                 let builder = services::Dropbox::default()
                     .access_token(access_token)
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?.finish()))
+                Ok(apply_network_layers(Operator::new(builder)?))
             }
             Self::B2 {
                 application_key_id,
@@ -154,7 +154,7 @@ impl RemoteConfig {
                     .bucket(bucket)
                     .bucket_id(bucket_id)
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?.finish()))
+                Ok(apply_network_layers(Operator::new(builder)?))
             }
             Self::Oss {
                 endpoint,
@@ -171,7 +171,7 @@ impl RemoteConfig {
                     .access_key_id(access_key_id)
                     .access_key_secret(access_key_secret)
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?.finish()))
+                Ok(apply_network_layers(Operator::new(builder)?))
             }
         }
     }
@@ -283,7 +283,7 @@ fn build_webdav_operator(
     if !password.is_empty() {
         builder = builder.password(password);
     }
-    Ok(apply_network_layers(Operator::new(builder)?.finish()))
+    Ok(apply_network_layers(Operator::new(builder)?))
 }
 
 fn build_s3_operator(
@@ -312,7 +312,7 @@ fn build_s3_operator(
     if !secret_access_key.is_empty() {
         builder = builder.secret_access_key(secret_access_key);
     }
-    Ok(apply_network_layers(Operator::new(builder)?.finish()))
+    Ok(apply_network_layers(Operator::new(builder)?))
 }
 
 #[cfg(test)]

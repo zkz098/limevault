@@ -1,6 +1,6 @@
 //! Encrypted local security audit log stored inside `redb`.
 
-use redb::{Database, ReadableTable, ReadableTableMetadata};
+use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata};
 use serde::{Deserialize, Serialize};
 
 use crate::{error::StoreError, tables::AUDIT_LOG_TABLE, util::unix_now};

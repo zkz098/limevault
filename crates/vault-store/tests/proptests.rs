@@ -73,17 +73,18 @@ proptest! {
                     prop_assert_eq!(backend.len().unwrap(), model.len() as u64);
                 }
                 BackendOp::Read { offset, len } => {
-                    let res = backend.read(offset, len);
+                    let mut buf = vec![0u8; len];
+                    let res = backend.read(offset, &mut buf);
                     if len == 0 {
-                        prop_assert_eq!(res.unwrap(), Vec::<u8>::new());
+                        prop_assert!(res.is_ok());
                     } else {
                         let end = offset.saturating_add(len as u64);
                         if end > model.len() as u64 {
                             prop_assert!(res.is_err());
                         } else {
-                            let got = res.unwrap();
+                            res.unwrap();
                             let start = offset as usize;
-                            prop_assert_eq!(got.as_slice(), &model[start..start + len]);
+                            prop_assert_eq!(buf.as_slice(), &model[start..start + len]);
                         }
                     }
                 }
@@ -93,12 +94,13 @@ proptest! {
                     prop_assert_eq!(backend.len().unwrap(), model.len() as u64);
                 }
                 BackendOp::Reopen => {
-                    backend.sync_data(false).unwrap();
+                    backend.sync_data().unwrap();
                     drop(backend);
                     backend = EncryptedPageBackend::open_or_create(&path, key.clone()).unwrap();
                     prop_assert_eq!(backend.len().unwrap(), model.len() as u64);
                     if !model.is_empty() {
-                        let all = backend.read(0, model.len()).unwrap();
+                        let mut all = vec![0u8; model.len()];
+                        backend.read(0, &mut all).unwrap();
                         prop_assert_eq!(all, model.clone());
                     }
                 }
@@ -120,7 +122,7 @@ proptest! {
         {
             let backend = EncryptedPageBackend::open_or_create(&path, key.clone()).unwrap();
             backend.write(0, &payload).unwrap();
-            backend.sync_data(false).unwrap();
+            backend.sync_data().unwrap();
         }
 
         let mut raw = fs::read(&path).unwrap();
@@ -135,12 +137,14 @@ proptest! {
                 // Header MAC or physical length verification failed immediately
             }
             Ok(backend) => {
+                let mut read_buf = vec![0u8; payload.len()];
+                let read_res = backend.read(0, &mut read_buf);
                 if idx >= header_size {
                     // Corruption landed inside a page slot: reading all pages must fail AEAD auth
-                    prop_assert!(backend.read(0, payload.len()).is_err());
-                } else if let Ok(read_back) = backend.read(0, payload.len()) {
+                    prop_assert!(read_res.is_err());
+                } else if read_res.is_ok() {
                     // Corruption landed in the inactive ping-pong header slot; active slot recovered intact
-                    prop_assert_eq!(read_back, payload);
+                    prop_assert_eq!(read_buf, payload);
                 }
             }
         }

@@ -17,7 +17,6 @@ mdns-sd.workspace = true
 opendal.workspace = true
 postcard.workspace = true
 quinn.workspace = true
-rand_core.workspace = true
 rcgen.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

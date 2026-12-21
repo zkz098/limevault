@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
-use redb::ReadableTable;
+use redb::{ReadableDatabase, ReadableTable};
 use uuid::Uuid;
 
 use crate::{

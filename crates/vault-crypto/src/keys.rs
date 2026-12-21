@@ -1,5 +1,4 @@
 use core::fmt;
-use rand_core::{OsRng, RngCore};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::error::CryptoError;
@@ -10,24 +9,29 @@ const CTX_LOCAL_DB_KEY: &str = "limevault.v1.local-db-key";
 const CTX_CHUNK_ID_KEY: &str = "limevault.v1.chunk-id-key";
 const CTX_META_LOG_KEY: &str = "limevault.v1.meta-log-key";
 
+/// Fill `dest` with cryptographically secure random bytes from the OS CSPRNG.
+pub fn fill_random_bytes(dest: &mut [u8]) {
+    getrandom::fill(dest).expect("OS CSPRNG failed");
+}
+
 /// Generate 32 cryptographically secure random bytes from the OS CSPRNG.
 pub fn random_bytes_32() -> [u8; 32] {
     let mut out = [0u8; 32];
-    OsRng.fill_bytes(&mut out);
+    fill_random_bytes(&mut out);
     out
 }
 
 /// Generate 24 cryptographically secure random bytes (XChaCha20-Poly1305 nonce).
 pub fn random_nonce_24() -> [u8; 24] {
     let mut out = [0u8; 24];
-    OsRng.fill_bytes(&mut out);
+    fill_random_bytes(&mut out);
     out
 }
 
 /// Generate 16 cryptographically secure random bytes (vault ID / file nonce prefix).
 pub fn random_bytes_16() -> [u8; 16] {
     let mut out = [0u8; 16];
-    OsRng.fill_bytes(&mut out);
+    fill_random_bytes(&mut out);
     out
 }
 

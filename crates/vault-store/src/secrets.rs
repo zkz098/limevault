@@ -4,7 +4,7 @@
 //! and automatically inherit Duress decoy isolation, audit logging, and Loro CRDT sync.
 
 use foldhash::{HashMap, HashMapExt};
-use redb::ReadableTable;
+use redb::{ReadableDatabase, ReadableTable};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use vault_crypto::{

@@ -24,7 +24,6 @@ mimalloc.workspace = true
 muda.workspace = true
 postcard.workspace = true
 qrcode.workspace = true
-rand_core.workspace = true
 rayon.workspace = true
 rfd.workspace = true
 serde.workspace = true

@@ -23,7 +23,7 @@ pub use header::{
 };
 pub use keys::{
     ChunkIdKey, FileDek, KeyEncryptionKey, LocalDbKey, MetaLogKey, RecoveryKey, VaultKeys,
-    VaultMasterKey, random_bytes_16, random_bytes_32, random_nonce_24,
+    VaultMasterKey, fill_random_bytes, random_bytes_16, random_bytes_32, random_nonce_24,
 };
 pub use otp::{
     OtpAlgorithm, OtpConfig, OtpKind, TotpCode, build_otpauth_uri, generate_hotp, generate_totp_at,

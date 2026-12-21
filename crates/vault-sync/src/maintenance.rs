@@ -320,8 +320,9 @@ async fn collect_gc_orphan_candidates(
         let last_modified = entry.metadata().last_modified();
         let needs_stat = size == 0 || (min_age > Duration::ZERO && last_modified.is_none());
         let old_enough = min_age == Duration::ZERO
-            || last_modified
-                .is_some_and(|dt| now_secs.saturating_sub(dt.timestamp()) >= min_age_secs);
+            || last_modified.is_some_and(|dt| {
+                now_secs.saturating_sub(dt.into_inner().as_second()) >= min_age_secs
+            });
         if needs_stat || old_enough {
             candidates.push((entry.path().to_string(), size, needs_stat));
         }
@@ -348,8 +349,9 @@ async fn resolve_orphan_stats(
             }
             let age_ok = min_age == Duration::ZERO
                 || !needs_stat
-                || last_modified
-                    .is_some_and(|dt| now_secs.saturating_sub(dt.timestamp()) >= min_age_secs);
+                || last_modified.is_some_and(|dt| {
+                    now_secs.saturating_sub(dt.into_inner().as_second()) >= min_age_secs
+                });
             Ok::<_, SyncError>(age_ok.then_some((path, size)))
         })
         .buffer_unordered(MAINTENANCE_CONCURRENCY)

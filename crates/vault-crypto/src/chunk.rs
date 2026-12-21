@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom};
 
 use chacha20poly1305::{
-    KeyInit, Tag, XChaCha20Poly1305, XNonce,
-    aead::{Aead, AeadInPlace, Payload},
+    KeyInit, XChaCha20Poly1305,
+    aead::{Aead, AeadInOut, Payload},
 };
 use zeroize::Zeroizing;
 
@@ -114,7 +114,7 @@ impl FileChunkCipher {
         let aad = self.ctx.chunk_aad(chunk_index, is_final);
         let tag = self
             .cipher
-            .encrypt_in_place_detached(XNonce::from_slice(&nonce), &aad, out)
+            .encrypt_inout_detached((&nonce).into(), &aad, out.as_mut_slice().into())
             .map_err(|_| CryptoError::AuthenticationFailed)?;
         out.extend_from_slice(&tag);
         Ok(())
@@ -140,11 +140,11 @@ impl FileChunkCipher {
         let nonce = self.ctx.chunk_nonce(chunk_index);
         let aad = self.ctx.chunk_aad(chunk_index, is_final);
         self.cipher
-            .decrypt_in_place_detached(
-                XNonce::from_slice(&nonce),
+            .decrypt_inout_detached(
+                (&nonce).into(),
                 &aad,
-                &mut buf[..],
-                Tag::from_slice(&tag_bytes),
+                buf.as_mut_slice().into(),
+                (&tag_bytes).into(),
             )
             .map_err(|_| CryptoError::AuthenticationFailed)?;
         Ok(buf)
@@ -173,7 +173,7 @@ pub fn encrypt_chunk(
     let aad = ctx.chunk_aad(chunk_index, is_final);
     cipher
         .encrypt(
-            XNonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: plaintext,
                 aad: &aad,
@@ -197,7 +197,7 @@ pub fn decrypt_chunk(
     let aad = ctx.chunk_aad(chunk_index, is_final);
     let plain = cipher
         .decrypt(
-            XNonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: ciphertext,
                 aad: &aad,

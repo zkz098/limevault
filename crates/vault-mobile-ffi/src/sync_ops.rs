@@ -299,7 +299,7 @@ pub fn push_file_to_lan_drop(
     use std::io::{Read, Write};
     use std::net::{TcpStream, ToSocketAddrs};
 
-    use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::AeadInPlace};
+    use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::AeadInOut};
     use vault_crypto::random_nonce_24;
     use zeroize::Zeroizing;
 
@@ -347,7 +347,7 @@ pub fn push_file_to_lan_drop(
     let nonce = random_nonce_24();
     let cipher = XChaCha20Poly1305::new((&*key).into());
     cipher
-        .encrypt_in_place(XNonce::from_slice(&nonce), &aad, &mut *ct_buf)
+        .encrypt_in_place((&nonce).into(), &aad, &mut *ct_buf)
         .map_err(|_| MobileError::Internal {
             reason: "LAN Drop encryption failed".into(),
         })?;

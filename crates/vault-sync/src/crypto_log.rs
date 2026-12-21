@@ -22,7 +22,7 @@ pub fn encrypt_log_blob(
 
     let ciphertext = cipher
         .encrypt(
-            XNonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: plaintext,
                 aad: &aad,
@@ -50,14 +50,15 @@ pub fn decrypt_log_blob(
         return Err(CryptoError::AuthenticationFailed);
     }
 
-    let nonce = &blob[LOG_MAGIC.len()..header_len];
+    let nonce = XNonce::try_from(&blob[LOG_MAGIC.len()..header_len])
+        .map_err(|_| CryptoError::AuthenticationFailed)?;
     let ciphertext = &blob[header_len..];
     let aad = build_log_aad(vault_id, device_id, seq);
 
     let cipher = XChaCha20Poly1305::new(key.as_bytes().into());
     cipher
         .decrypt(
-            XNonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: ciphertext,
                 aad: &aad,
@@ -88,7 +89,7 @@ pub fn encrypt_snapshot_blob(
 
     let ciphertext = cipher
         .encrypt(
-            XNonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: plaintext,
                 aad: &aad,
@@ -118,14 +119,15 @@ pub fn decrypt_snapshot_blob(
         .try_into()
         .map_err(|_| CryptoError::AuthenticationFailed)?;
     let epoch = u64::from_be_bytes(epoch_bytes);
-    let nonce = &blob[SNAP_MAGIC.len() + 8..header_len];
+    let nonce = XNonce::try_from(&blob[SNAP_MAGIC.len() + 8..header_len])
+        .map_err(|_| CryptoError::AuthenticationFailed)?;
     let ciphertext = &blob[header_len..];
     let aad = build_snapshot_aad(vault_id, epoch);
 
     let cipher = XChaCha20Poly1305::new(key.as_bytes().into());
     let plain = cipher
         .decrypt(
-            XNonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: ciphertext,
                 aad: &aad,

@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
-use redb::{Database, ReadableTable, ReadableTableMetadata};
+use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata};
 use uuid::Uuid;
 use vault_crypto::{
     AEAD_TAG_LEN, Argon2Params, DEFAULT_CHUNK_SIZE, FileChunkCipher, FileCryptoContext, FileDek,
