@@ -58,14 +58,14 @@ pub fn verify_auth_proof(expected: &[u8; 32], provided: &[u8; 32]) -> bool {
     diff == 0
 }
 
-/// Build an ephemeral self-signed `quinn::ServerConfig` using `ring`.
+/// Build an ephemeral self-signed `quinn::ServerConfig` using `aws-lc-rs`.
 pub fn build_quic_server_config() -> Result<quinn::ServerConfig, SyncError> {
     let cert = rcgen::generate_simple_self_signed(vec!["limevault.local".to_string()])
         .map_err(|e| SyncError::Config(format!("failed to generate ephemeral cert: {e}")))?;
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
     let cert_der = CertificateDer::from(cert.cert);
 
-    let provider = ring_provider();
+    let provider = tls_crypto_provider();
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| SyncError::Config(e.to_string()))?
@@ -83,7 +83,7 @@ pub fn build_quic_server_config() -> Result<quinn::ServerConfig, SyncError> {
 
 /// Build an ephemeral `quinn::ClientConfig` (TLS signature verified; identity proven via `P2pAuthKey`).
 pub fn build_quic_client_config() -> Result<quinn::ClientConfig, SyncError> {
-    let provider = ring_provider();
+    let provider = tls_crypto_provider();
     let verifier = Arc::new(EphemeralTlsCertVerifier {
         provider: Arc::clone(&provider),
     });
@@ -113,9 +113,8 @@ fn p2p_transport_config() -> Result<Arc<TransportConfig>, SyncError> {
     Ok(Arc::new(cfg))
 }
 
-#[allow(deprecated)]
-fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+fn tls_crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 #[derive(Debug)]

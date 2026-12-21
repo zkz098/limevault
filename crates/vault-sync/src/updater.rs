@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sigilup::manifest::{FileEpochStore, semver};
+#[cfg(feature = "self-replace")]
 use sigilup::replace::install_portable_update;
 use sigilup::transport::ReqwestUpdater;
 use sigilup::{
@@ -46,6 +47,7 @@ pub enum UpdateError {
     #[error("sigilup transport error: {0}")]
     Transport(#[from] sigilup::transport::TransportError),
     /// Portable archive extraction or atomic executable replacement failure.
+    #[cfg(feature = "self-replace")]
     #[error("sigilup replace error: {0}")]
     Replace(#[from] sigilup::replace::ReplaceError),
     /// Filesystem or installer launch I/O failure.
@@ -386,15 +388,25 @@ pub fn apply_verified_update(
 ) -> Result<ApplyUpdateOutcome, UpdateError> {
     match update.kind.as_str() {
         "portable" => {
-            install_portable_update(
-                verified_artifact,
-                staging_dir,
-                &cfg.exe_name,
-                MAX_UPDATE_EXE_BYTES,
-            )?;
-            Ok(ApplyUpdateOutcome::PortableReplaced {
-                version: update.version.clone(),
-            })
+            #[cfg(feature = "self-replace")]
+            {
+                install_portable_update(
+                    verified_artifact,
+                    staging_dir,
+                    &cfg.exe_name,
+                    MAX_UPDATE_EXE_BYTES,
+                )?;
+                Ok(ApplyUpdateOutcome::PortableReplaced {
+                    version: update.version.clone(),
+                })
+            }
+            #[cfg(not(feature = "self-replace"))]
+            {
+                let _ = (cfg, staging_dir);
+                Err(UpdateError::Config(
+                    "portable self-replace is not enabled on this target".into(),
+                ))
+            }
         }
         "installer" => {
             #[cfg(target_os = "windows")]

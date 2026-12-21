@@ -12,6 +12,11 @@ crate-type = ["cdylib", "lib"]
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi_bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
 
 [dependencies]
 chacha20poly1305.workspace = true
@@ -22,7 +27,7 @@ uuid.workspace = true
 vault-crypto = { path = "../vault-crypto" }
 vault-media = { path = "../vault-media" }
 vault-store = { path = "../vault-store" }
-vault-sync = { path = "../vault-sync" }
+vault-sync = { path = "../vault-sync", default-features = false }
 zeroize.workspace = true
 
 [dev-dependencies]
