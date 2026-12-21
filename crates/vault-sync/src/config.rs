@@ -92,6 +92,7 @@ pub enum RemoteConfig {
 impl RemoteConfig {
     /// Build an OpenDAL `Operator` for this remote target.
     pub fn build_operator(&self) -> Result<Operator, SyncError> {
+        opendal::install_default();
         match self {
             Self::Fs { root } => {
                 std::fs::create_dir_all(root).map_err(|e| SyncError::Config(e.to_string()))?;
@@ -393,5 +394,52 @@ mod tests {
             .build_operator()
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn s3_operator_installs_default_http_transport_and_sends_requests() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let mut read_total = 0;
+            loop {
+                let n = socket.read(&mut buf[read_total..]).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                read_total += n;
+                if buf[..read_total].windows(4).any(|w| w == b"\r\n\r\n") || read_total == buf.len()
+                {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+
+        let op = RemoteConfig::S3 {
+            endpoint: format!("http://{addr}"),
+            region: "us-east-1".into(),
+            bucket: "test-bucket".into(),
+            access_key_id: "test-ak".into(),
+            secret_access_key: "test-sk".into(),
+            root: "/".into(),
+        }
+        .build_operator()
+        .unwrap();
+
+        let exists = op.exists("probe").await.unwrap();
+        assert!(!exists);
+        server.await.unwrap();
     }
 }
