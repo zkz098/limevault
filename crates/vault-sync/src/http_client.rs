@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 use opendal::HttpTransporter;
 #[cfg(any(target_os = "android", test))]
 use opendal_http_transport_reqwest::ReqwestTransport;
@@ -50,17 +50,47 @@ pub(crate) fn build_http_client_builder() -> Result<reqwest::ClientBuilder, Stri
     }
 }
 
+#[cfg(target_os = "android")]
+fn android_http_transporter() -> Result<HttpTransporter, SyncError> {
+    static TRANSPORTER: OnceLock<Result<HttpTransporter, String>> = OnceLock::new();
+    let res = TRANSPORTER.get_or_init(|| {
+        let client = build_http_client_builder()?
+            .build()
+            .map_err(|e| format!("failed to build OpenDAL reqwest client: {e}"))?;
+        Ok(HttpTransporter::new(ReqwestTransport::new(client)))
+    });
+    res.clone().map_err(SyncError::Config)
+}
+
+/// Attach platform-specific HTTP transport (Android `webpki-roots` TLS) directly to an `Operator`.
+///
+/// With OpenDAL's `auto-register-services` enabled, a `#[ctor::ctor]` hook runs
+/// `opendal::install_default()` before Rust callers run, so per-operator `OperationContext`
+/// override ensures Android always uses `webpki-roots`.
+pub(crate) fn apply_platform_http_transport(
+    op: opendal::Operator,
+) -> Result<opendal::Operator, SyncError> {
+    #[cfg(target_os = "android")]
+    {
+        let transport = android_http_transporter()?;
+        let ctx = op.context().with_http_transport(transport);
+        Ok(op.with_context(ctx))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(op)
+    }
+}
+
 /// Install process-wide OpenDAL defaults (including custom Android `webpki-roots` HTTP transport).
 pub(crate) fn install_opendal_defaults() -> Result<(), SyncError> {
     static INIT: OnceLock<Result<(), String>> = OnceLock::new();
     let res = INIT.get_or_init(|| {
         #[cfg(target_os = "android")]
         {
-            let client = build_http_client_builder()?
-                .build()
-                .map_err(|e| format!("failed to build OpenDAL reqwest client: {e}"))?;
-            // First-wins: install before `opendal::install_default()` so our transport is kept.
-            HttpTransporter::install_default(ReqwestTransport::new(client));
+            if let Ok(transport) = android_http_transporter() {
+                HttpTransporter::install_default(transport);
+            }
         }
         opendal::install_default();
         Ok(())
@@ -78,6 +108,13 @@ mod tests {
         assert_eq!(tls.alpn_protocols, vec![b"http/1.1".to_vec()]);
 
         let client = build_webpki_client_builder().unwrap().build().unwrap();
-        let _transport = ReqwestTransport::new(client);
+        let transport = HttpTransporter::new(ReqwestTransport::new(client));
+        let tmp = tempfile::tempdir().unwrap();
+        let op = opendal::Operator::new(
+            opendal::services::Fs::default().root(&tmp.path().to_string_lossy()),
+        )
+        .unwrap();
+        let ctx = op.context().with_http_transport(transport);
+        let _op_with_transport = op.with_context(ctx);
     }
 }

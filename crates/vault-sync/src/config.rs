@@ -126,7 +126,7 @@ impl RemoteConfig {
                 let builder = services::Gdrive::default()
                     .access_token(token)
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?))
+                apply_network_layers(Operator::new(builder)?)
             }
             Self::OneDrive { access_token, root } => {
                 let token = access_token.trim();
@@ -134,7 +134,7 @@ impl RemoteConfig {
                 let builder = services::Onedrive::default()
                     .access_token(token)
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?))
+                apply_network_layers(Operator::new(builder)?)
             }
             Self::Dropbox { access_token, root } => {
                 let token = access_token.trim();
@@ -142,7 +142,7 @@ impl RemoteConfig {
                 let builder = services::Dropbox::default()
                     .access_token(token)
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?))
+                apply_network_layers(Operator::new(builder)?)
             }
             Self::B2 {
                 application_key_id,
@@ -159,7 +159,7 @@ impl RemoteConfig {
                     .bucket(bucket)
                     .bucket_id(bucket_id.trim())
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?))
+                apply_network_layers(Operator::new(builder)?)
             }
             Self::Oss {
                 endpoint,
@@ -177,7 +177,7 @@ impl RemoteConfig {
                     .access_key_id(access_key_id.trim())
                     .access_key_secret(access_key_secret.trim())
                     .root(normalize_remote_root(root));
-                Ok(apply_network_layers(Operator::new(builder)?))
+                apply_network_layers(Operator::new(builder)?)
             }
         }
     }
@@ -349,19 +349,21 @@ fn validate_http_endpoint(raw: &str, field: &str) -> Result<String, SyncError> {
     Ok(with_scheme.trim_end_matches('/').to_string())
 }
 
-fn apply_network_layers(op: Operator) -> Operator {
-    op.layer(
-        TimeoutLayer::new()
-            .with_timeout(Duration::from_secs(60))
-            .with_io_timeout(Duration::from_secs(120)),
-    )
-    .layer(
-        RetryLayer::new()
-            .with_max_times(4)
-            .with_min_delay(Duration::from_millis(250))
-            .with_max_delay(Duration::from_secs(10))
-            .with_jitter(),
-    )
+fn apply_network_layers(op: Operator) -> Result<Operator, SyncError> {
+    let op = crate::http_client::apply_platform_http_transport(op)?;
+    Ok(op
+        .layer(
+            TimeoutLayer::new()
+                .with_timeout(Duration::from_secs(60))
+                .with_io_timeout(Duration::from_secs(120)),
+        )
+        .layer(
+            RetryLayer::new()
+                .with_max_times(4)
+                .with_min_delay(Duration::from_millis(250))
+                .with_max_delay(Duration::from_secs(10))
+                .with_jitter(),
+        ))
 }
 
 fn build_webdav_operator(
@@ -380,7 +382,7 @@ fn build_webdav_operator(
     if !password.is_empty() {
         builder = builder.password(password);
     }
-    Ok(apply_network_layers(Operator::new(builder)?))
+    apply_network_layers(Operator::new(builder)?)
 }
 
 fn build_s3_operator(
@@ -418,7 +420,7 @@ fn build_s3_operator(
         }
         builder = builder.endpoint(&normalized);
     }
-    Ok(apply_network_layers(Operator::new(builder)?))
+    apply_network_layers(Operator::new(builder)?)
 }
 
 #[cfg(test)]

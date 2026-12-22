@@ -26,7 +26,7 @@ use crate::{
     },
     transfer::{
         CHUNK_TRANSFER_CONCURRENCY, MAX_REMOTE_LOG_BYTES, TransferControl, desired_chunks_for_mode,
-        download_missing_chunks, read_bounded_remote,
+        download_missing_chunks, list_recursive_or_empty, read_bounded_remote,
     },
 };
 
@@ -456,11 +456,7 @@ pub(crate) async fn list_unseen_peer_logs_op(
     snapshot_cursors: &BTreeMap<[u8; 16], u64>,
     remote_scope: Option<&str>,
 ) -> Result<Vec<RemoteLogEntry>, SyncError> {
-    if !op.exists(REMOTE_LOGS_PREFIX).await? {
-        return Ok(Vec::new());
-    }
-
-    let entries = op.list_with(REMOTE_LOGS_PREFIX).recursive(true).await?;
+    let entries = list_recursive_or_empty(op, REMOTE_LOGS_PREFIX).await?;
     let v = Arc::clone(vault);
     let scope_owned = remote_scope.map(str::to_string);
     let cursors =

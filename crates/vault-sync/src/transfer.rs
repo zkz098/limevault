@@ -42,6 +42,17 @@ const MAX_INFLIGHT_DOWNLOAD_KIB: usize = 16 * 1024;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_INFLIGHT_DOWNLOAD_KIB: usize = 32 * 1024;
 
+pub(crate) async fn list_recursive_or_empty(
+    op: &Operator,
+    prefix: &str,
+) -> Result<Vec<opendal::Entry>, SyncError> {
+    match op.list_with(prefix).recursive(true).await {
+        Ok(entries) => Ok(entries),
+        Err(err) if err.kind() == opendal::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err(err.into()),
+    }
+}
+
 pub(crate) async fn read_bounded_remote(
     op: &Operator,
     path: &str,

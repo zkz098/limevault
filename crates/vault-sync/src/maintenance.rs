@@ -15,7 +15,10 @@ use crate::{
     crypto_log::{decrypt_snapshot_blob, encrypt_snapshot_blob},
     error::SyncError,
     remote_cache::{clear_remote_known_chunks, load_scoped_peer_cursors, save_local_gc_epoch},
-    transfer::{MAX_REMOTE_SNAPSHOT_BYTES, REMOTE_CHUNKS_PREFIX, read_bounded_remote},
+    transfer::{
+        MAX_REMOTE_SNAPSHOT_BYTES, REMOTE_CHUNKS_PREFIX, list_recursive_or_empty,
+        read_bounded_remote,
+    },
 };
 
 pub(crate) const REMOTE_LOGS_PREFIX: &str = "meta/logs/";
@@ -150,10 +153,7 @@ async fn collect_compacted_logs(
         compacted_cursors.insert(device_id, local_seq);
     }
     let mut to_delete = Vec::new();
-    if !op.exists(REMOTE_LOGS_PREFIX).await? {
-        return Ok((compacted_cursors, to_delete));
-    }
-    let entries = op.list_with(REMOTE_LOGS_PREFIX).recursive(true).await?;
+    let entries = list_recursive_or_empty(op, REMOTE_LOGS_PREFIX).await?;
     for entry in entries {
         if entry.metadata().mode() != EntryMode::FILE {
             continue;
@@ -275,10 +275,7 @@ pub(crate) async fn compact_remote_logs_impl(
 
 async fn list_remote_log_paths(op: &Operator) -> Result<HashSet<String>, SyncError> {
     let mut paths = HashSet::new();
-    if !op.exists(REMOTE_LOGS_PREFIX).await? {
-        return Ok(paths);
-    }
-    let entries = op.list_with(REMOTE_LOGS_PREFIX).recursive(true).await?;
+    let entries = list_recursive_or_empty(op, REMOTE_LOGS_PREFIX).await?;
     for entry in entries {
         if entry.metadata().mode() == EntryMode::FILE {
             paths.insert(entry.path().to_string());
@@ -314,10 +311,6 @@ pub(crate) async fn gc_remote_orphan_chunks_impl(
         dry_run,
         ..RemoteGcReport::default()
     };
-
-    if !op.exists(REMOTE_CHUNKS_PREFIX).await? {
-        return Ok(report);
-    }
 
     let initial_logs = list_remote_log_paths(op).await?;
     let initial_snap_epoch = read_remote_snapshot_full(vault, op)
@@ -383,7 +376,7 @@ async fn collect_gc_orphan_candidates(
         .unwrap_or(0);
     let min_age_secs = i64::try_from(min_age.as_secs()).unwrap_or(i64::MAX);
 
-    let entries = op.list_with(REMOTE_CHUNKS_PREFIX).recursive(true).await?;
+    let entries = list_recursive_or_empty(op, REMOTE_CHUNKS_PREFIX).await?;
     let mut candidates: Vec<(String, u64, bool)> = Vec::new();
     for entry in entries {
         if entry.metadata().mode() != EntryMode::FILE {
