@@ -20,13 +20,16 @@ use crate::{
         REMOTE_LOGS_PREFIX, parse_remote_log_path, remote_log_path,
         save_local_snapshot_epoch_scoped,
     },
+    pack_download::download_missing_chunks_with_packs,
+    packfile::PackManifest,
     progress::{SyncPhase, SyncProgress, check_cancelled},
     remote_cache::{
-        load_scoped_peer_cursors, record_remote_known_chunks, save_scoped_peer_cursors,
+        PreparedLocalPush, clear_pending_packs, load_pending_packs, load_scoped_peer_cursors,
+        record_remote_known_chunks, save_scoped_peer_cursors,
     },
     transfer::{
         CHUNK_TRANSFER_CONCURRENCY, MAX_REMOTE_LOG_BYTES, TransferControl, desired_chunks_for_mode,
-        download_missing_chunks, list_recursive_or_empty, read_bounded_remote,
+        list_recursive_or_empty, read_bounded_remote,
     },
 };
 
@@ -260,10 +263,11 @@ where
     let confirmed_dl = Arc::new(StdMutex::new(Vec::new()));
     let dl_res = if !missing_chunks.is_empty() {
         Some(
-            download_missing_chunks(
+            download_missing_chunks_with_packs(
                 vault,
                 op,
                 missing_chunks,
+                &converged.packs,
                 control,
                 cancel,
                 on_progress,
@@ -488,4 +492,94 @@ pub(crate) async fn list_unseen_peer_logs_op(
 
     pending.sort_by_key(|e| (e.device_id, e.seq));
     Ok(pending)
+}
+
+pub(crate) async fn finalize_pushed_packs_and_delta(
+    vault: &Arc<Vault>,
+    crdt: &Arc<VaultCrdt>,
+    scope: Option<&str>,
+    new_packs: Vec<PackManifest>,
+    prep: &mut PreparedLocalPush,
+) -> Result<(), SyncError> {
+    let v_pack = Arc::clone(vault);
+    let c_pack = Arc::clone(crdt);
+    let scope_owned = scope.map(str::to_string);
+    let vv_before_bytes = prep.vv_before.clone();
+    let need_full = prep.need_full_snapshot;
+    let updated = tokio::task::spawn_blocking(move || {
+        let mut combined = match scope_owned.as_deref() {
+            Some(sc) => load_pending_packs(&v_pack, sc)?,
+            None => Vec::new(),
+        };
+        combined.extend(new_packs);
+        if combined.is_empty() || !c_pack.upsert_packs(&combined)? {
+            return Ok::<_, SyncError>(None);
+        }
+        let delta = if need_full {
+            c_pack.export_snapshot()?
+        } else if let Ok(vv) = loro::VersionVector::decode(&vv_before_bytes) {
+            c_pack.export_updates_since(&vv)?
+        } else {
+            c_pack.export_snapshot()?
+        };
+        let snap = c_pack.export_snapshot()?;
+        Ok(Some((delta, snap)))
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("pack CRDT finalize panicked: {e}")))??;
+
+    if let Some((delta, snap)) = updated {
+        prep.delta_bytes = delta;
+        prep.post_push_snap = Some(snap);
+    }
+    Ok(())
+}
+
+pub(crate) async fn clear_scope_pending_packs(
+    vault: &Arc<Vault>,
+    scope: Option<String>,
+) -> Result<(), SyncError> {
+    let Some(sc) = scope else {
+        return Ok(());
+    };
+    let v_clr = Arc::clone(vault);
+    tokio::task::spawn_blocking(move || clear_pending_packs(&v_clr, &sc))
+        .await
+        .map_err(|e| SyncError::Config(format!("clear pending packs panicked: {e}")))?
+}
+
+pub(crate) async fn prepare_hydrate_lookup(
+    vault: &Arc<Vault>,
+    file_id: uuid::Uuid,
+) -> Result<
+    (
+        Vec<[u8; 32]>,
+        TransferControl,
+        HashMap<[u8; 32], PackManifest>,
+    ),
+    SyncError,
+> {
+    let v = Arc::clone(vault);
+    tokio::task::spawn_blocking(move || {
+        let policy = crate::policy::load_transfer_policy(&v)?;
+        let control = TransferControl::from_policy(&policy);
+        let Some(rec) = v.get_file(file_id)? else {
+            return Err(SyncError::Config(format!("file not found: {file_id}")));
+        };
+        let ids = rec
+            .all_chunk_ids()
+            .into_iter()
+            .filter(|cid| !v.chunk_store().has_chunk(cid))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let packs = if let Some(snap) = v.load_crdt_snapshot()? {
+            VaultCrdt::open(&v.device_id()?, Some(&snap))?.extract_packs()?
+        } else {
+            HashMap::new()
+        };
+        Ok((ids, control, packs))
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("hydrate lookup task panicked: {e}")))?
 }

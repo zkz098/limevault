@@ -8,6 +8,7 @@ const CTX_RECOVERY_KEK: &str = "limevault.v1.recovery-kek";
 const CTX_LOCAL_DB_KEY: &str = "limevault.v1.local-db-key";
 const CTX_CHUNK_ID_KEY: &str = "limevault.v1.chunk-id-key";
 const CTX_META_LOG_KEY: &str = "limevault.v1.meta-log-key";
+const CTX_PACK_INDEX_KEY: &str = "limevault.v1.pack-index-key";
 
 /// Fill `dest` with cryptographically secure random bytes from the OS CSPRNG.
 pub fn fill_random_bytes(dest: &mut [u8]) {
@@ -89,6 +90,11 @@ define_secret_key!(
 );
 
 define_secret_key!(
+    /// Subkey protecting encrypted Packfile index footers.
+    PackIndexKey
+);
+
+define_secret_key!(
     /// Independent per-file Data Encryption Key (DEK).
     FileDek
 );
@@ -140,6 +146,7 @@ pub struct VaultKeys {
     local_db_key: LocalDbKey,
     chunk_id_key: ChunkIdKey,
     meta_log_key: MetaLogKey,
+    pack_index_key: PackIndexKey,
 }
 
 impl VaultKeys {
@@ -148,11 +155,13 @@ impl VaultKeys {
         let local_db_key = LocalDbKey(blake3::derive_key(CTX_LOCAL_DB_KEY, vmk.as_bytes()));
         let chunk_id_key = ChunkIdKey(blake3::derive_key(CTX_CHUNK_ID_KEY, vmk.as_bytes()));
         let meta_log_key = MetaLogKey(blake3::derive_key(CTX_META_LOG_KEY, vmk.as_bytes()));
+        let pack_index_key = PackIndexKey(blake3::derive_key(CTX_PACK_INDEX_KEY, vmk.as_bytes()));
         Self {
             vmk,
             local_db_key,
             chunk_id_key,
             meta_log_key,
+            pack_index_key,
         }
     }
 
@@ -170,6 +179,10 @@ impl VaultKeys {
 
     pub fn meta_log_key(&self) -> &MetaLogKey {
         &self.meta_log_key
+    }
+
+    pub fn pack_index_key(&self) -> &PackIndexKey {
+        &self.pack_index_key
     }
 
     /// Compute an opaque, vault-scoped content-addressed ID for an encrypted chunk.

@@ -117,25 +117,70 @@ impl ChunkStore {
             return Ok(());
         }
         let mut seen = HashSet::with_capacity(chunk_ids.len());
-        let mut touched_buckets = [false; 256];
+        let mut unique = Vec::with_capacity(chunk_ids.len());
         for cid in chunk_ids {
-            if !seen.insert(*cid) {
-                continue;
+            if seen.insert(*cid) {
+                unique.push(*cid);
             }
+        }
+        let touched_buckets = if unique.len() <= 8 {
+            self.sync_chunk_slice(&unique)?
+        } else {
+            self.sync_chunks_parallel(&unique)?
+        };
+        let dirs: Vec<PathBuf> = touched_buckets
+            .iter()
+            .enumerate()
+            .filter(|&(_, touched)| *touched)
+            .map(|(b, _)| self.root.join(format!("{b:02x}")))
+            .filter(|dir| dir.exists())
+            .collect();
+        sync_dirs_batch(&dirs)?;
+        Ok(())
+    }
+
+    fn sync_chunk_slice(&self, chunk_ids: &[[u8; 32]]) -> Result<[bool; 256], std::io::Error> {
+        let mut touched = [false; 256];
+        for cid in chunk_ids {
             let path = self.chunk_path(cid);
             if sync_chunk_file(&path)? {
-                touched_buckets[cid[0] as usize] = true;
+                touched[cid[0] as usize] = true;
             }
         }
-        for (bucket_byte, touched) in touched_buckets.iter().enumerate() {
-            if *touched {
-                let bucket_dir = self.root.join(format!("{bucket_byte:02x}"));
-                if bucket_dir.exists() {
-                    sync_dir(&bucket_dir)?;
-                }
+        Ok(touched)
+    }
+
+    fn sync_chunks_parallel(&self, unique: &[[u8; 32]]) -> Result<[bool; 256], std::io::Error> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let max_workers = 4usize;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let max_workers = 8usize;
+
+        let avail = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        let workers = avail.clamp(2, max_workers).min(unique.len());
+        let step = unique.len().div_ceil(workers);
+
+        let results: Vec<Result<[bool; 256], std::io::Error>> = std::thread::scope(|s| {
+            let handles: Vec<_> = unique
+                .chunks(step)
+                .map(|slice| s.spawn(move || self.sync_chunk_slice(slice)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("chunk sync worker panicked"))
+                .collect()
+        });
+
+        let mut merged = [false; 256];
+        for res in results {
+            let part = res?;
+            for (dst, src) in merged.iter_mut().zip(part.iter()) {
+                *dst |= *src;
             }
         }
-        Ok(())
+        Ok(merged)
     }
 
     /// Read raw ciphertext bytes for `chunk_id`.
@@ -150,9 +195,14 @@ impl ChunkStore {
 
     /// Return the encrypted on-disk byte size of a chunk, or `0` if absent locally.
     pub fn chunk_size_bytes(&self, chunk_id: &[u8; 32]) -> u64 {
+        self.chunk_size_if_present(chunk_id).unwrap_or(0)
+    }
+
+    /// Return `Some(len)` if the chunk exists locally (single `stat` syscall), else `None`.
+    pub fn chunk_size_if_present(&self, chunk_id: &[u8; 32]) -> Option<u64> {
         fs::metadata(self.chunk_path(chunk_id))
+            .ok()
             .map(|m| m.len())
-            .unwrap_or(0)
     }
 
     /// Scan local CAS buckets and return `(chunk_file_count, total_encrypted_bytes)`.
@@ -245,6 +295,42 @@ impl ChunkSource for CasFileChunkSource {
         }
         Ok(ciphertext)
     }
+}
+
+fn sync_dirs_batch(dirs: &[PathBuf]) -> Result<(), StoreError> {
+    if dirs.len() <= 4 {
+        for dir in dirs {
+            sync_dir(dir)?;
+        }
+        return Ok(());
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 4)
+        .min(dirs.len());
+    let step = dirs.len().div_ceil(workers);
+    let results: Vec<Result<(), StoreError>> = std::thread::scope(|s| {
+        let handles: Vec<_> = dirs
+            .chunks(step)
+            .map(|slice| {
+                s.spawn(move || {
+                    for dir in slice {
+                        sync_dir(dir)?;
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("dir sync worker panicked"))
+            .collect()
+    });
+    for res in results {
+        res?;
+    }
+    Ok(())
 }
 
 fn sync_chunk_file(path: &Path) -> std::io::Result<bool> {

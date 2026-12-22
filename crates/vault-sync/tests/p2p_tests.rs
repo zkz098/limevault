@@ -253,3 +253,95 @@ async fn p2p_sync_still_pushes_to_cloud_and_protects_local_cache_from_eviction()
         b"only-copy-on-a"
     );
 }
+
+#[tokio::test]
+async fn quic_p2p_incremental_crdt_delta_and_mixed_size_pipelined_chunks() {
+    let tmp = tempdir().unwrap();
+    let seed_remote = RemoteConfig::Fs {
+        root: tmp.path().join("seed-remote"),
+    };
+    let (vault_a, _) = Vault::init(
+        tmp.path().join("peer-a"),
+        b"p2p-inc-pw",
+        Argon2Params::fast_for_tests(),
+    )
+    .unwrap();
+    let vault_a = Arc::new(vault_a);
+    vault_sync::SyncEngine::from_config(Arc::clone(&vault_a), &seed_remote)
+        .unwrap()
+        .sync()
+        .await
+        .unwrap();
+    let (vault_b, _) = clone_from_remote(tmp.path().join("peer-b"), b"p2p-inc-pw", &seed_remote)
+        .await
+        .unwrap();
+
+    // Round 1: mixed 2.2 MiB multi-chunk binary + tiny note
+    let big_payload: Vec<u8> = (0..2_300_000u32)
+        .map(|i| (i.wrapping_mul(19).wrapping_add(5) & 0xff) as u8)
+        .collect();
+    let f_big = vault_a
+        .import_reader(
+            "/videos/big.bin",
+            "application/octet-stream",
+            big_payload.as_slice(),
+        )
+        .unwrap();
+    let f_small = vault_a
+        .import_reader("/notes/small.txt", "text/plain", &b"tiny-note"[..])
+        .unwrap();
+
+    let srv = P2pServerHandle::start(Arc::clone(&vault_a), 0, false)
+        .await
+        .unwrap();
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), srv.local_addr().port());
+    let rep1 = sync_with_p2p_peer(Arc::clone(&vault_b), addr)
+        .await
+        .unwrap();
+    assert_eq!(
+        rep1.downloaded_chunks,
+        (f_big.chunks.len() + f_small.chunks.len()) as u64
+    );
+
+    // Round 2: no-op incremental VV/delta exchange
+    let rep_noop = sync_with_p2p_peer(Arc::clone(&vault_b), addr)
+        .await
+        .unwrap();
+    assert_eq!(rep_noop.uploaded_chunks, 0);
+    assert_eq!(rep_noop.downloaded_chunks, 0);
+
+    // Round 3: concurrent incremental edits on both peers after initial sync
+    vault_a.add_tag(f_small.uuid(), "SyncedTag").unwrap();
+    let f_from_a = vault_a
+        .import_reader("/notes/delta_a.txt", "text/plain", &b"from-a-delta"[..])
+        .unwrap();
+    let f_from_b = vault_b
+        .import_reader("/notes/delta_b.txt", "text/plain", &b"from-b-delta"[..])
+        .unwrap();
+
+    let rep3 = sync_with_p2p_peer(Arc::clone(&vault_b), addr)
+        .await
+        .unwrap();
+    assert_eq!(rep3.uploaded_chunks, 1);
+    assert_eq!(rep3.downloaded_chunks, 1);
+    srv.stop();
+
+    for v in [&vault_a, &vault_b] {
+        assert_eq!(v.list_files().unwrap().len(), 4);
+        assert!(v.verify_all().unwrap().is_ok());
+        assert!(
+            v.get_annotation(f_small.uuid())
+                .unwrap()
+                .tags
+                .contains_key("syncedtag")
+        );
+    }
+    assert_eq!(
+        &*vault_b.read_file_bytes(f_from_a.uuid()).unwrap(),
+        b"from-a-delta"
+    );
+    assert_eq!(
+        &*vault_a.read_file_bytes(f_from_b.uuid()).unwrap(),
+        b"from-b-delta"
+    );
+}

@@ -28,8 +28,8 @@ use crate::{
     },
     p2p_discovery::P2pAdvertiser,
     p2p_protocol::{
-        P2pFrame, read_auth_frame, read_done_frame, read_snapshot_frame, read_want_frame,
-        write_control_frame,
+        P2pFrame, PeerCrdtInit, read_auth_frame, read_crdt_init_frame, read_delta_frame,
+        read_done_frame, read_want_frame, write_control_frame,
     },
     p2p_transfer::{receive_requested_chunks, send_requested_chunks},
     transfer::desired_chunks_for_mode,
@@ -38,6 +38,9 @@ use crate::{
 const MAX_CONCURRENT_P2P_PEERS: usize = 8;
 const P2P_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const P2P_SERVER_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const P2P_EPOCH_LEGACY_SNAPSHOT: u64 = 0;
+const P2P_EPOCH_VERSION_VECTOR: u64 = 1;
+const P2P_EPOCH_DELTA: u64 = 2;
 
 /// Active QUIC P2P listener (plus optional mDNS LAN advertiser) for an unlocked `Vault`.
 pub struct P2pServerHandle {
@@ -315,60 +318,120 @@ async fn exchange_crdt_and_chunks(
     let mut report = SyncReport::default();
     let v_prep = Arc::clone(&vault);
     let dev = *device_id;
-    let (crdt, enc_snap) = tokio::task::spawn_blocking(move || {
+    let (crdt, enc_vv) = tokio::task::spawn_blocking(move || {
         let crdt = VaultCrdt::open(&dev, v_prep.load_crdt_snapshot()?.as_deref())?;
         let local_state = collect_local_state_from_vault(&v_prep)?;
         let _ = crdt.reconcile_local_and_export_delta_with_chunks(&local_state)?;
-        let my_snapshot = crdt.export_snapshot()?;
-        let enc_snap = encrypt_snapshot_blob(
+        let my_vv = crdt.export_version_vector();
+        let enc_vv = encrypt_snapshot_blob(
             v_prep.keys().meta_log_key(),
             &v_prep.vault_id(),
-            0,
-            &my_snapshot,
+            P2P_EPOCH_VERSION_VECTOR,
+            &my_vv,
         )?;
-        Ok::<_, SyncError>((Arc::new(crdt), enc_snap))
+        Ok::<_, SyncError>((Arc::new(crdt), enc_vv))
     })
     .await
-    .map_err(|e| SyncError::Config(format!("P2P snapshot prep panicked: {e}")))??;
+    .map_err(|e| SyncError::Config(format!("P2P VV prep panicked: {e}")))??;
 
-    let peer_enc_snap = if is_client {
+    let peer_init = if is_client {
         write_control_frame(
             send,
-            &P2pFrame::CrdtSnapshot {
-                encrypted_blob: enc_snap,
+            &P2pFrame::CrdtVersionVector {
+                encrypted_blob: enc_vv,
             },
         )
         .await?;
-        read_snapshot_frame(recv).await?
+        read_crdt_init_frame(recv).await?
     } else {
-        let s = read_snapshot_frame(recv).await?;
-        write_control_frame(
-            send,
-            &P2pFrame::CrdtSnapshot {
-                encrypted_blob: enc_snap,
-            },
-        )
-        .await?;
-        s
+        let init = read_crdt_init_frame(recv).await?;
+        if matches!(init, PeerCrdtInit::VersionVector(_)) {
+            write_control_frame(
+                send,
+                &P2pFrame::CrdtVersionVector {
+                    encrypted_blob: enc_vv,
+                },
+            )
+            .await?;
+        }
+        init
     };
 
-    let v_merge = Arc::clone(&vault);
-    let c_merge = Arc::clone(&crdt);
-    let (merged_snapshot, converged, my_wants) = tokio::task::spawn_blocking(move || {
-        let (_epoch, peer_plain) = decrypt_snapshot_blob(
-            v_merge.keys().meta_log_key(),
-            &v_merge.vault_id(),
-            &peer_enc_snap,
-        )?;
-        c_merge.import_delta(&peer_plain)?;
-        let merged_snapshot = c_merge.export_snapshot()?;
-        let converged = c_merge.extract_state()?;
-        let prefs = load_sync_preferences(&v_merge)?;
-        let my_wants = collect_missing_chunks(&v_merge, &converged, prefs.mode);
-        Ok::<_, SyncError>((merged_snapshot, converged, my_wants))
-    })
-    .await
-    .map_err(|e| SyncError::Config(format!("P2P CRDT merge panicked: {e}")))??;
+    let (merged_snapshot, converged, my_wants) = match peer_init {
+        PeerCrdtInit::VersionVector(peer_enc_vv) => {
+            let v_delta = Arc::clone(&vault);
+            let c_delta = Arc::clone(&crdt);
+            let enc_delta = tokio::task::spawn_blocking(move || {
+                let (epoch, peer_vv) = decrypt_snapshot_blob(
+                    v_delta.keys().meta_log_key(),
+                    &v_delta.vault_id(),
+                    &peer_enc_vv,
+                )?;
+                if epoch != P2P_EPOCH_VERSION_VECTOR {
+                    return Err(SyncError::Integrity(
+                        "unexpected P2P version-vector epoch".into(),
+                    ));
+                }
+                let my_delta = c_delta.export_delta_for_peer_vv(&peer_vv)?;
+                Ok::<_, SyncError>(encrypt_snapshot_blob(
+                    v_delta.keys().meta_log_key(),
+                    &v_delta.vault_id(),
+                    P2P_EPOCH_DELTA,
+                    &my_delta,
+                )?)
+            })
+            .await
+            .map_err(|e| SyncError::Config(format!("P2P delta prep panicked: {e}")))??;
+
+            let peer_enc_delta = if is_client {
+                write_control_frame(
+                    send,
+                    &P2pFrame::CrdtDelta {
+                        encrypted_blob: enc_delta,
+                    },
+                )
+                .await?;
+                read_delta_frame(recv).await?
+            } else {
+                let d = read_delta_frame(recv).await?;
+                write_control_frame(
+                    send,
+                    &P2pFrame::CrdtDelta {
+                        encrypted_blob: enc_delta,
+                    },
+                )
+                .await?;
+                d
+            };
+
+            merge_peer_crdt_blob(&vault, &crdt, peer_enc_delta, P2P_EPOCH_DELTA).await?
+        }
+        PeerCrdtInit::LegacySnapshot(peer_enc_snap) => {
+            if !is_client {
+                let v_snap = Arc::clone(&vault);
+                let c_snap = Arc::clone(&crdt);
+                let enc_snap = tokio::task::spawn_blocking(move || {
+                    let my_snap = c_snap.export_snapshot()?;
+                    Ok::<_, SyncError>(encrypt_snapshot_blob(
+                        v_snap.keys().meta_log_key(),
+                        &v_snap.vault_id(),
+                        P2P_EPOCH_LEGACY_SNAPSHOT,
+                        &my_snap,
+                    )?)
+                })
+                .await
+                .map_err(|e| SyncError::Config(format!("P2P legacy snap prep panicked: {e}")))??;
+                write_control_frame(
+                    send,
+                    &P2pFrame::CrdtSnapshot {
+                        encrypted_blob: enc_snap,
+                    },
+                )
+                .await?;
+            }
+            merge_peer_crdt_blob(&vault, &crdt, peer_enc_snap, P2P_EPOCH_LEGACY_SNAPSHOT).await?
+        }
+    };
 
     let expected_wants: Arc<HashSet<[u8; 32]>> = Arc::new(my_wants.iter().copied().collect());
     let peer_wants = if is_client {
@@ -429,6 +492,38 @@ async fn exchange_crdt_and_chunks(
         write_control_frame(send, &P2pFrame::Done { streams_sent: 0 }).await?;
     }
     Ok(report)
+}
+
+async fn merge_peer_crdt_blob(
+    vault: &Arc<Vault>,
+    crdt: &Arc<VaultCrdt>,
+    peer_enc_blob: Vec<u8>,
+    expected_epoch: u64,
+) -> Result<(Vec<u8>, ConvergedVaultState, Vec<[u8; 32]>), SyncError> {
+    let v_merge = Arc::clone(vault);
+    let c_merge = Arc::clone(crdt);
+    tokio::task::spawn_blocking(move || {
+        let (epoch, peer_plain) = decrypt_snapshot_blob(
+            v_merge.keys().meta_log_key(),
+            &v_merge.vault_id(),
+            &peer_enc_blob,
+        )?;
+        if epoch != expected_epoch {
+            return Err(SyncError::Integrity(
+                "unexpected P2P CRDT payload epoch".into(),
+            ));
+        }
+        if !peer_plain.is_empty() {
+            c_merge.import_delta(&peer_plain)?;
+        }
+        let merged_snapshot = c_merge.export_snapshot()?;
+        let converged = c_merge.extract_state()?;
+        let prefs = load_sync_preferences(&v_merge)?;
+        let my_wants = collect_missing_chunks(&v_merge, &converged, prefs.mode);
+        Ok::<_, SyncError>((merged_snapshot, converged, my_wants))
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("P2P CRDT merge panicked: {e}")))?
 }
 
 fn collect_missing_chunks(

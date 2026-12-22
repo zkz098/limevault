@@ -1,10 +1,9 @@
 #[cfg(any(target_os = "android", test))]
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::time::Duration;
 
-#[cfg(any(target_os = "android", test))]
 use opendal::HttpTransporter;
-#[cfg(any(target_os = "android", test))]
 use opendal_http_transport_reqwest::ReqwestTransport;
 
 use crate::error::SyncError;
@@ -21,8 +20,8 @@ pub(crate) fn build_webpki_tls_config() -> Result<rustls::ClientConfig, rustls::
         .with_root_certificates(root_store)
         .with_no_client_auth();
     // `reqwest::ClientBuilder::tls_backend_preconfigured` leaves `alpn_protocols` empty,
-    // and workspace `reqwest` uses HTTP/1.1 only (`http2` feature is not enabled).
-    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    // so advertise both HTTP/2 and HTTP/1.1 via ALPN for TLS endpoints.
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(tls)
 }
 
@@ -31,7 +30,17 @@ pub(crate) fn build_webpki_tls_config() -> Result<rustls::ClientConfig, rustls::
 pub(crate) fn build_webpki_client_builder() -> Result<reqwest::ClientBuilder, String> {
     let tls = build_webpki_tls_config()
         .map_err(|e| format!("failed to build webpki rustls config: {e}"))?;
-    Ok(reqwest::Client::builder().tls_backend_preconfigured(tls))
+    Ok(configure_http_pool_and_h2(
+        reqwest::Client::builder().tls_backend_preconfigured(tls),
+    ))
+}
+
+fn configure_http_pool_and_h2(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    builder
+        .pool_max_idle_per_host(32)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .http2_adaptive_window(true)
+        .tcp_nodelay(true)
 }
 
 /// Build a `reqwest::ClientBuilder` appropriate for the target platform.
@@ -46,12 +55,11 @@ pub(crate) fn build_http_client_builder() -> Result<reqwest::ClientBuilder, Stri
     }
     #[cfg(not(target_os = "android"))]
     {
-        Ok(reqwest::Client::builder())
+        Ok(configure_http_pool_and_h2(reqwest::Client::builder()))
     }
 }
 
-#[cfg(target_os = "android")]
-fn android_http_transporter() -> Result<HttpTransporter, SyncError> {
+fn shared_http_transporter() -> Result<HttpTransporter, SyncError> {
     static TRANSPORTER: OnceLock<Result<HttpTransporter, String>> = OnceLock::new();
     let res = TRANSPORTER.get_or_init(|| {
         let client = build_http_client_builder()?
@@ -62,35 +70,26 @@ fn android_http_transporter() -> Result<HttpTransporter, SyncError> {
     res.clone().map_err(SyncError::Config)
 }
 
-/// Attach platform-specific HTTP transport (Android `webpki-roots` TLS) directly to an `Operator`.
+/// Attach the shared HTTP transporter (pooled HTTP/2 + keep-alive, and `webpki-roots` TLS on
+/// Android) directly to an `Operator`.
 ///
 /// With OpenDAL's `auto-register-services` enabled, a `#[ctor::ctor]` hook runs
 /// `opendal::install_default()` before Rust callers run, so per-operator `OperationContext`
-/// override ensures Android always uses `webpki-roots`.
+/// override ensures every `Operator` reuses the shared pooled `reqwest::Client`.
 pub(crate) fn apply_platform_http_transport(
     op: opendal::Operator,
 ) -> Result<opendal::Operator, SyncError> {
-    #[cfg(target_os = "android")]
-    {
-        let transport = android_http_transporter()?;
-        let ctx = op.context().with_http_transport(transport);
-        Ok(op.with_context(ctx))
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        Ok(op)
-    }
+    let transport = shared_http_transporter()?;
+    let ctx = op.context().with_http_transport(transport);
+    Ok(op.with_context(ctx))
 }
 
-/// Install process-wide OpenDAL defaults (including custom Android `webpki-roots` HTTP transport).
+/// Install process-wide OpenDAL defaults (including the shared pooled `HttpTransporter`).
 pub(crate) fn install_opendal_defaults() -> Result<(), SyncError> {
     static INIT: OnceLock<Result<(), String>> = OnceLock::new();
     let res = INIT.get_or_init(|| {
-        #[cfg(target_os = "android")]
-        {
-            if let Ok(transport) = android_http_transporter() {
-                HttpTransporter::install_default(transport);
-            }
+        if let Ok(transport) = shared_http_transporter() {
+            HttpTransporter::install_default(transport);
         }
         opendal::install_default();
         Ok(())
@@ -103,9 +102,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn webpki_tls_config_sets_http11_alpn_and_builds_transport() {
+    fn webpki_tls_config_sets_h2_and_http11_alpn_and_builds_transport() {
         let tls = build_webpki_tls_config().unwrap();
-        assert_eq!(tls.alpn_protocols, vec![b"http/1.1".to_vec()]);
+        assert_eq!(
+            tls.alpn_protocols,
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
 
         let client = build_webpki_client_builder().unwrap().build().unwrap();
         let transport = HttpTransporter::new(ReqwestTransport::new(client));
@@ -116,5 +118,17 @@ mod tests {
         .unwrap();
         let ctx = op.context().with_http_transport(transport);
         let _op_with_transport = op.with_context(ctx);
+    }
+
+    #[test]
+    fn shared_http_transporter_attaches_cleanly_to_operator() {
+        let tmp = tempfile::tempdir().unwrap();
+        let op = opendal::Operator::new(
+            opendal::services::Fs::default().root(&tmp.path().to_string_lossy()),
+        )
+        .unwrap();
+        let attached = apply_platform_http_transport(op).unwrap();
+        drop(attached);
+        install_opendal_defaults().unwrap();
     }
 }

@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
-use loro::{ExportMode, LoroDoc, LoroValue};
+use loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
 use uuid::Uuid;
-use vault_store::{AlbumRecord, FileAnnotation, FileRecord, SecretEntry};
+use vault_store::{AlbumRecord, FileAnnotation, FileRecord, SecretEntry, encode_hex};
 
 use crate::{
     crdt_organize::{
@@ -11,10 +11,12 @@ use crate::{
         reconcile_organization,
     },
     error::SyncError,
+    packfile::PackManifest,
 };
 
 const FILES_MAP_NAME: &str = "files";
 const SECRETS_MAP_NAME: &str = "secrets";
+const PACKS_MAP_NAME: &str = "packs";
 
 /// Snapshot of local encrypted database state to reconcile into Loro CRDT.
 pub struct LocalVaultState {
@@ -34,6 +36,7 @@ pub struct ConvergedVaultState {
     pub annotations: BTreeMap<Uuid, FileAnnotation>,
     pub trashed: BTreeMap<Uuid, i64>,
     pub secrets: HashMap<Uuid, SecretEntry>,
+    pub packs: HashMap<[u8; 32], PackManifest>,
 }
 
 /// Result of reconciling local vault state into Loro CRDT.
@@ -187,6 +190,36 @@ impl VaultCrdt {
             .map_err(|e| SyncError::Crdt(e.to_string()))
     }
 
+    pub fn oplog_vv(&self) -> VersionVector {
+        self.doc.oplog_vv()
+    }
+
+    pub fn export_updates_since(&self, vv: &VersionVector) -> Result<Vec<u8>, SyncError> {
+        self.doc
+            .export(ExportMode::updates(vv))
+            .map_err(|e| SyncError::Crdt(e.to_string()))
+    }
+
+    pub fn export_version_vector(&self) -> Vec<u8> {
+        self.doc.oplog_vv().encode()
+    }
+
+    pub fn export_delta_for_peer_vv(&self, peer_vv_bytes: &[u8]) -> Result<Vec<u8>, SyncError> {
+        if peer_vv_bytes.is_empty() {
+            return self.export_snapshot();
+        }
+        let Ok(peer_vv) = VersionVector::decode(peer_vv_bytes) else {
+            return self.export_snapshot();
+        };
+        if peer_vv.is_empty() {
+            return self.export_snapshot();
+        }
+        match self.doc.export(ExportMode::updates(&peer_vv)) {
+            Ok(delta) => Ok(delta),
+            Err(_) => self.export_snapshot(),
+        }
+    }
+
     pub fn extract_state(&self) -> Result<ConvergedVaultState, SyncError> {
         Ok(ConvergedVaultState {
             files: self.extract_file_records()?,
@@ -195,7 +228,74 @@ impl VaultCrdt {
             annotations: extract_annotations(&self.doc)?,
             trashed: extract_trashed(&self.doc)?,
             secrets: self.extract_secrets()?,
+            packs: self.extract_packs()?,
         })
+    }
+
+    pub fn extract_packs(&self) -> Result<HashMap<[u8; 32], PackManifest>, SyncError> {
+        let map = self.doc.get_map(PACKS_MAP_NAME);
+        let deep = map.get_deep_value();
+        let mut out = HashMap::new();
+        let LoroValue::Map(entries) = deep else {
+            return Ok(out);
+        };
+        for (key, value) in entries.iter() {
+            let LoroValue::Binary(raw) = value else {
+                continue;
+            };
+            let manifest: PackManifest = postcard::from_bytes(raw)
+                .map_err(|e| SyncError::Serialization(format!("CRDT pack {key}: {e}")))?;
+            out.insert(manifest.pack_id, manifest);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_packs(&self, manifests: &[PackManifest]) -> Result<bool, SyncError> {
+        if manifests.is_empty() {
+            return Ok(false);
+        }
+        let existing = self.extract_packs()?;
+        let map = self.doc.get_map(PACKS_MAP_NAME);
+        let mut mutated = false;
+        for manifest in manifests {
+            if existing.get(&manifest.pack_id) == Some(manifest) {
+                continue;
+            }
+            let key = encode_hex(&manifest.pack_id);
+            let encoded = postcard::to_allocvec(manifest)
+                .map_err(|e| SyncError::Serialization(e.to_string()))?;
+            map.insert(&key, encoded)
+                .map_err(|e| SyncError::Crdt(e.to_string()))?;
+            mutated = true;
+        }
+        if mutated {
+            self.doc.commit();
+        }
+        Ok(mutated)
+    }
+
+    pub fn prune_dead_packs(&self, live_chunks: &HashSet<[u8; 32]>) -> Result<u64, SyncError> {
+        let existing = self.extract_packs()?;
+        if existing.is_empty() {
+            return Ok(0);
+        }
+        let map = self.doc.get_map(PACKS_MAP_NAME);
+        let mut pruned = 0u64;
+        for (pack_id, manifest) in existing {
+            let has_live = manifest
+                .entries
+                .iter()
+                .any(|e| live_chunks.contains(&e.chunk_id));
+            if !has_live {
+                map.delete(&encode_hex(&pack_id))
+                    .map_err(|e| SyncError::Crdt(e.to_string()))?;
+                pruned += 1;
+            }
+        }
+        if pruned > 0 {
+            self.doc.commit();
+        }
+        Ok(pruned)
     }
 
     fn reconcile_secrets(&self, local_secrets: &[SecretEntry]) -> Result<bool, SyncError> {

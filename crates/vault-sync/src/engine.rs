@@ -6,7 +6,6 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use foldhash::HashSet;
 use opendal::Operator;
 use uuid::Uuid;
 use vault_store::{EvictReport, Vault};
@@ -15,8 +14,9 @@ use crate::{
     config::{RemoteConfig, load_sync_preferences},
     crdt::VaultCrdt,
     engine_ops::{
-        REMOTE_HEADER_PATH, collect_local_state_from_vault, ensure_remote_header_op,
-        list_unseen_peer_logs_op, load_remote_mirror_hash, persist_unprojected_sync_state,
+        REMOTE_HEADER_PATH, clear_scope_pending_packs, collect_local_state_from_vault,
+        ensure_remote_header_op, finalize_pushed_packs_and_delta, list_unseen_peer_logs_op,
+        load_remote_mirror_hash, persist_unprojected_sync_state, prepare_hydrate_lookup,
         project_converged_state_op, pull_and_merge_peer_logs_op, push_encrypted_delta_op,
         update_remote_mirror_hashes, vault_sync_mutex,
     },
@@ -25,16 +25,15 @@ use crate::{
         CompactionReport, DEFAULT_GC_MIN_AGE, REMOTE_GC_EPOCH_PATH, RemoteGcReport,
         compact_remote_logs_impl, fetch_newer_remote_snapshot, gc_remote_orphan_chunks_impl,
     },
+    pack_download::download_missing_chunks_with_packs,
+    pack_upload::{persist_confirmed_upload_cache, upload_chunks_with_packing},
     policy::{SyncRuntimeEnv, load_transfer_policy},
     progress::{SyncPhase, SyncProgress, check_cancelled},
     remote_cache::{
         PreparedLocalPush, clear_remote_known_chunks, load_local_gc_epoch, prepare_local_push_sync,
         record_remote_known_chunks, remote_scope_key, save_local_gc_epoch,
     },
-    transfer::{
-        TransferControl, download_missing_chunks, evict_synced_local_cache, read_bounded_remote,
-        upload_missing_chunks,
-    },
+    transfer::{TransferControl, evict_synced_local_cache, read_bounded_remote},
 };
 
 pub use crate::engine_ops::SyncReport;
@@ -319,33 +318,16 @@ impl SyncEngine {
 
     /// Download and verify any missing local chunks for a single file on demand (Sparse mode).
     pub async fn hydrate_file(&self, file_id: Uuid) -> Result<u64, SyncError> {
-        let v = Arc::clone(&self.vault);
-        let (missing, control): (Vec<[u8; 32]>, TransferControl) =
-            tokio::task::spawn_blocking(move || {
-                let policy = load_transfer_policy(&v)?;
-                let control = TransferControl::from_policy(&policy);
-                let Some(rec) = v.get_file(file_id)? else {
-                    return Err(SyncError::Config(format!("file not found: {file_id}")));
-                };
-                let ids = rec
-                    .all_chunk_ids()
-                    .into_iter()
-                    .filter(|cid| !v.chunk_store().has_chunk(cid))
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect();
-                Ok((ids, control))
-            })
-            .await
-            .map_err(|e| SyncError::Config(format!("hydrate lookup task panicked: {e}")))??;
+        let (missing, control, packs) = prepare_hydrate_lookup(&self.vault, file_id).await?;
         if missing.is_empty() {
             return Ok(0);
         }
         let confirmed = Arc::new(StdMutex::new(Vec::new()));
-        let dl_res = download_missing_chunks(
+        let dl_res = download_missing_chunks_with_packs(
             &self.vault,
             &self.op,
             missing,
+            &packs,
             &control,
             &None,
             &Arc::new(|_| {}),
@@ -422,40 +404,61 @@ impl SyncEngine {
     where
         F: Fn(SyncProgress) + Send + Sync + 'static,
     {
-        if let Some(prep) = self
+        if let Some(mut prep) = self
             .prepare_local_push(crdt, remote_was_new, prev_mirror_hash)
             .await?
         {
+            let mut new_packs = Vec::new();
             if !prep.candidate_chunks.is_empty() {
                 let confirmed = Arc::new(StdMutex::new(Vec::new()));
-                let upload_res = upload_missing_chunks(
+                let confirmed_packs = Arc::new(StdMutex::new(Vec::new()));
+                let candidate_chunks = std::mem::take(&mut prep.candidate_chunks);
+                let hot_chunks = std::mem::take(&mut prep.hot_chunks);
+                let existing_packs = std::mem::take(&mut prep.existing_packs);
+                let upload_res = upload_chunks_with_packing(
                     &self.vault,
                     &self.op,
-                    prep.candidate_chunks,
+                    candidate_chunks,
                     prep.skip_exists_check,
+                    hot_chunks,
+                    existing_packs,
                     control,
                     cancel,
                     on_progress,
                     bytes_counter,
                     &confirmed,
+                    &confirmed_packs,
                 )
                 .await;
-                if let Some(scope) = self.remote_scope_key() {
-                    let uploaded_ids = confirmed.lock().map(|g| g.clone()).unwrap_or_default();
-                    if !uploaded_ids.is_empty() {
-                        let v_cache = Arc::clone(&self.vault);
-                        tokio::task::spawn_blocking(move || {
-                            record_remote_known_chunks(&v_cache, &scope, &uploaded_ids, None)
-                        })
-                        .await
-                        .map_err(|e| {
-                            SyncError::Config(format!("save known chunks panicked: {e}"))
-                        })??;
-                    }
-                }
+                new_packs = confirmed_packs
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let uploaded_ids = confirmed.lock().map(|g| g.clone()).unwrap_or_default();
+                let pending_to_save = if upload_res.is_err() {
+                    new_packs.clone()
+                } else {
+                    Vec::new()
+                };
+                persist_confirmed_upload_cache(
+                    &self.vault,
+                    self.remote_scope_key(),
+                    uploaded_ids,
+                    pending_to_save,
+                )
+                .await?;
                 report.uploaded_chunks += upload_res?;
             }
             check_cancelled(cancel)?;
+            let scope = self.remote_scope_key();
+            finalize_pushed_packs_and_delta(
+                &self.vault,
+                crdt,
+                scope.as_deref(),
+                new_packs,
+                &mut prep,
+            )
+            .await?;
             push_encrypted_delta_op(&self.vault, &self.op, device_id, &prep.delta_bytes).await?;
             if let Some(snap) = prep.post_push_snap {
                 let v_save = Arc::clone(&self.vault);
@@ -465,6 +468,7 @@ impl SyncEngine {
                 .await
                 .map_err(|e| SyncError::Config(format!("save pushed snapshot panicked: {e}")))??;
             }
+            clear_scope_pending_packs(&self.vault, scope).await?;
             report.pushed_logs += 1;
         }
         Ok(())

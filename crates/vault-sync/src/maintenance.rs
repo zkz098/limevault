@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use foldhash::{HashSet, HashSetExt};
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use futures::stream::{self, StreamExt, TryStreamExt};
 use opendal::{EntryMode, Operator};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ use crate::{
     crdt::VaultCrdt,
     crypto_log::{decrypt_snapshot_blob, encrypt_snapshot_blob},
     error::SyncError,
+    pack_download::collect_gc_orphan_packs,
+    packfile::{PackManifest, decode_hex_32, hex_nibble},
     remote_cache::{clear_remote_known_chunks, load_scoped_peer_cursors, save_local_gc_epoch},
     transfer::{
         MAX_REMOTE_SNAPSHOT_BYTES, REMOTE_CHUNKS_PREFIX, list_recursive_or_empty,
@@ -193,7 +195,14 @@ pub(crate) async fn compact_remote_logs_impl(
             let local_epoch = local_snapshot_epoch_scoped(&v_load, scope_owned.as_deref())?;
             let peer_cursors = load_scoped_peer_cursors(&v_load, scope_owned.as_deref())?;
             let snap = v_load.load_crdt_snapshot()?;
-            let crdt_snapshot = VaultCrdt::open(&device_id, snap.as_deref())?.export_snapshot()?;
+            let crdt = VaultCrdt::open(&device_id, snap.as_deref())?;
+            let live_chunks: HashSet<[u8; 32]> = v_load
+                .list_all_files_including_trashed()?
+                .iter()
+                .flat_map(FileRecord::all_chunk_ids)
+                .collect();
+            let _ = crdt.prune_dead_packs(&live_chunks)?;
+            let crdt_snapshot = crdt.export_snapshot()?;
             Ok::<_, SyncError>((
                 device_id,
                 local_seq,
@@ -294,17 +303,22 @@ pub(crate) async fn gc_remote_orphan_chunks_impl(
     scope: Option<&str>,
 ) -> Result<RemoteGcReport, SyncError> {
     let v_live = Arc::clone(vault);
-    let live_set: HashSet<[u8; 32]> = tokio::task::spawn_blocking(move || {
-        let all_files = v_live.list_all_files_including_trashed()?;
-        Ok::<_, SyncError>(
-            all_files
+    let (live_set, crdt_packs): (HashSet<[u8; 32]>, HashMap<[u8; 32], PackManifest>) =
+        tokio::task::spawn_blocking(move || {
+            let all_files = v_live.list_all_files_including_trashed()?;
+            let live = all_files
                 .iter()
                 .flat_map(FileRecord::all_chunk_ids)
-                .collect(),
-        )
-    })
-    .await
-    .map_err(|e| SyncError::Config(format!("GC live-set task panicked: {e}")))??;
+                .collect();
+            let packs = if let Some(snap) = v_live.load_crdt_snapshot()? {
+                VaultCrdt::open(&v_live.device_id()?, Some(&snap))?.extract_packs()?
+            } else {
+                HashMap::new()
+            };
+            Ok::<_, SyncError>((live, packs))
+        })
+        .await
+        .map_err(|e| SyncError::Config(format!("GC live-set task panicked: {e}")))??;
 
     let mut report = RemoteGcReport {
         live_chunks: live_set.len() as u64,
@@ -317,7 +331,16 @@ pub(crate) async fn gc_remote_orphan_chunks_impl(
         .await?
         .map(|s| s.epoch)
         .unwrap_or(0);
-    let orphans = collect_gc_orphan_candidates(op, &live_set, min_age, &mut report).await?;
+    let mut orphans = collect_gc_orphan_candidates(op, &live_set, min_age, &mut report).await?;
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let min_age_secs = i64::try_from(min_age.as_secs()).unwrap_or(i64::MAX);
+    let pack_orphans =
+        collect_gc_orphan_packs(op, &crdt_packs, &live_set, min_age, now_secs, min_age_secs)
+            .await?;
+    orphans.extend(pack_orphans);
     report.orphan_chunks = orphans.len() as u64;
     report.reclaimed_bytes = orphans.iter().map(|(_, sz)| *sz).sum();
 
@@ -465,29 +488,6 @@ fn decode_hex_16(hex: &str) -> Option<[u8; 16]> {
         out[i] = (hi << 4) | lo;
     }
     Some(out)
-}
-
-fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    let bytes = hex.as_bytes();
-    for i in 0..32 {
-        let hi = hex_nibble(bytes[i * 2])?;
-        let lo = hex_nibble(bytes[i * 2 + 1])?;
-        out[i] = (hi << 4) | lo;
-    }
-    Some(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

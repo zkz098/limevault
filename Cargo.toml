@@ -66,7 +66,7 @@ opendal = { version = "0.60", features = [
 opendal-http-transport-reqwest = { version = "0.60", default-features = false, features = ["rustls"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "form"] }
 sigilup = { version = "0.1.5", default-features = false, features = ["reqwest"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 sha2 = "0.11"

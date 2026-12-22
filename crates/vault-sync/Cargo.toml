@@ -19,6 +19,7 @@ futures.workspace = true
 loro.workspace = true
 mdns-sd.workspace = true
 opendal.workspace = true
+opendal-http-transport-reqwest.workspace = true
 postcard.workspace = true
 quinn.workspace = true
 rcgen.workspace = true
@@ -36,11 +37,9 @@ vault-crypto = { path = "../vault-crypto" }
 vault-store = { path = "../vault-store" }
 
 [target.'cfg(target_os = "android")'.dependencies]
-opendal-http-transport-reqwest.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
-opendal-http-transport-reqwest.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 webpki-roots.workspace = true

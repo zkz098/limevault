@@ -31,6 +31,12 @@ enum FuzzP2pFrame {
     Done {
         streams_sent: u32,
     },
+    CrdtVersionVector {
+        encrypted_blob: Vec<u8>,
+    },
+    CrdtDelta {
+        encrypted_blob: Vec<u8>,
+    },
 }
 
 impl From<FuzzP2pFrame> for P2pFrame {
@@ -66,6 +72,10 @@ impl From<FuzzP2pFrame> for P2pFrame {
                 ciphertext,
             },
             FuzzP2pFrame::Done { streams_sent } => Self::Done { streams_sent },
+            FuzzP2pFrame::CrdtVersionVector { encrypted_blob } => {
+                Self::CrdtVersionVector { encrypted_blob }
+            }
+            FuzzP2pFrame::CrdtDelta { encrypted_blob } => Self::CrdtDelta { encrypted_blob },
         }
     }
 }

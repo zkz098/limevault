@@ -446,6 +446,10 @@ fn p2p_frame_strategy() -> impl Strategy<Value = vault_sync::p2p_protocol::P2pFr
                 ciphertext,
             }),
         any::<u32>().prop_map(|streams_sent| P2pFrame::Done { streams_sent }),
+        prop::collection::vec(any::<u8>(), 0..512)
+            .prop_map(|encrypted_blob| P2pFrame::CrdtVersionVector { encrypted_blob }),
+        prop::collection::vec(any::<u8>(), 0..512)
+            .prop_map(|encrypted_blob| P2pFrame::CrdtDelta { encrypted_blob }),
     ]
 }
 

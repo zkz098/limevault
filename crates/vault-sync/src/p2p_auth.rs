@@ -110,6 +110,9 @@ fn p2p_transport_config() -> Result<Arc<TransportConfig>, SyncError> {
     cfg.max_idle_timeout(Some(idle));
     cfg.keep_alive_interval(Some(Duration::from_secs(5)));
     cfg.max_concurrent_uni_streams(32u32.into());
+    cfg.stream_receive_window(quinn::VarInt::from_u32(8 * 1024 * 1024));
+    cfg.receive_window(quinn::VarInt::from_u32(32 * 1024 * 1024));
+    cfg.send_window(32 * 1024 * 1024);
     Ok(Arc::new(cfg))
 }
 

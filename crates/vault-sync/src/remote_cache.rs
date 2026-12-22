@@ -5,12 +5,13 @@
 
 use std::collections::BTreeMap;
 
-use foldhash::{HashSet, HashSetExt};
+use foldhash::{HashMap, HashSet, HashSetExt};
 use vault_store::{FileRecord, Vault};
 
 use crate::{
     crdt::{LocalVaultState, VaultCrdt},
     error::SyncError,
+    packfile::PackManifest,
 };
 
 const REMOTE_KNOWN_CHUNKS_PREFIX: &str = "remote_known_chunks_v1:";
@@ -18,6 +19,7 @@ const REMOTE_KNOWN_SCOPES_KEY: &str = "remote_known_scopes_v1";
 const REMOTE_GC_EPOCH_PREFIX: &str = "remote_gc_epoch_v1:";
 const MIRROR_HASH_PREFIX: &str = "remote_mirror_hash_v1:";
 const SCOPED_PEER_CURSORS_PREFIX: &str = "peer_cursors_v2:";
+const PENDING_PACKS_PREFIX: &str = "pending_packs_v1:";
 
 pub(crate) fn load_scoped_peer_cursors(
     vault: &Vault,
@@ -78,6 +80,65 @@ pub(crate) struct PreparedLocalPush {
     pub(crate) skip_exists_check: bool,
     pub(crate) delta_bytes: Vec<u8>,
     pub(crate) post_push_snap: Option<Vec<u8>>,
+    pub(crate) vv_before: Vec<u8>,
+    pub(crate) need_full_snapshot: bool,
+    pub(crate) hot_chunks: HashSet<[u8; 32]>,
+    pub(crate) existing_packs: HashMap<[u8; 32], PackManifest>,
+}
+
+pub(crate) fn load_pending_packs(
+    vault: &Vault,
+    scope: &str,
+) -> Result<Vec<PackManifest>, SyncError> {
+    let key = format!("{PENDING_PACKS_PREFIX}{scope}");
+    let Some(bytes) = vault.load_sync_meta_blob(&key)? else {
+        return Ok(Vec::new());
+    };
+    Ok(postcard::from_bytes(&bytes).unwrap_or_default())
+}
+
+pub(crate) fn save_pending_packs(
+    vault: &Vault,
+    scope: &str,
+    packs: &[PackManifest],
+) -> Result<(), SyncError> {
+    let key = format!("{PENDING_PACKS_PREFIX}{scope}");
+    if packs.is_empty() {
+        vault.delete_sync_meta_blob(&key)?;
+        return Ok(());
+    }
+    let bytes =
+        postcard::to_allocvec(packs).map_err(|e| SyncError::Serialization(e.to_string()))?;
+    vault.save_sync_meta_blob(&key, &bytes)?;
+    Ok(())
+}
+
+pub(crate) fn merge_pending_packs(
+    vault: &Vault,
+    scope: &str,
+    newly_confirmed: &[PackManifest],
+) -> Result<(), SyncError> {
+    if newly_confirmed.is_empty() {
+        return Ok(());
+    }
+    let mut existing = load_pending_packs(vault, scope)?;
+    let mut seen: HashSet<[u8; 32]> = existing.iter().map(|m| m.pack_id).collect();
+    let mut changed = false;
+    for m in newly_confirmed {
+        if seen.insert(m.pack_id) {
+            existing.push(m.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        save_pending_packs(vault, scope, &existing)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn clear_pending_packs(vault: &Vault, scope: &str) -> Result<(), SyncError> {
+    vault.delete_sync_meta_blob(&format!("{PENDING_PACKS_PREFIX}{scope}"))?;
+    Ok(())
 }
 
 pub(crate) fn remote_scope_key(
@@ -178,6 +239,7 @@ pub(crate) fn clear_remote_known_chunks(vault: &Vault, scope: &str) -> Result<()
     let key = format!("{REMOTE_KNOWN_CHUNKS_PREFIX}{scope}");
     vault.delete_sync_meta_blob(&key)?;
     remove_known_scope(vault, scope)?;
+    clear_pending_packs(vault, scope)?;
     Ok(())
 }
 
@@ -236,6 +298,14 @@ pub(crate) fn collect_unknown_unique_chunks(
         .collect()
 }
 
+fn collect_hot_chunks(files: &[FileRecord]) -> HashSet<[u8; 32]> {
+    files
+        .iter()
+        .filter_map(|rec| rec.media.as_ref().and_then(|m| m.thumbnail.as_ref()))
+        .flat_map(|t| t.chunks.iter().copied())
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_local_push_sync(
     vault: &Vault,
@@ -258,6 +328,7 @@ pub(crate) fn prepare_local_push_sync(
         .map(|s| *blake3::hash(&s).as_bytes());
     let mirror_stale =
         has_mirror_scope && pre_snap_hash.is_some() && pre_snap_hash != prev_mirror_hash;
+    let vv_before = crdt.export_version_vector();
 
     if let Some(local_delta) = crdt.reconcile_local_and_export_delta_with_chunks(local_state)? {
         let need_full_snapshot = remote_was_new || mirror_stale;
@@ -280,11 +351,17 @@ pub(crate) fn prepare_local_push_sync(
         } else {
             local_delta.delta_bytes
         };
+        let hot_chunks = collect_hot_chunks(&local_state.files);
+        let existing_packs = crdt.extract_packs()?;
         return Ok(Some(PreparedLocalPush {
             candidate_chunks: chunks,
             skip_exists_check,
             delta_bytes,
             post_push_snap: Some(snap),
+            vv_before,
+            need_full_snapshot,
+            hot_chunks,
+            existing_packs,
         }));
     }
 
@@ -292,7 +369,11 @@ pub(crate) fn prepare_local_push_sync(
     let current_hash = current_snap.as_deref().map(|s| *blake3::hash(s).as_bytes());
     let mirror_behind =
         has_mirror_scope && current_hash.is_some() && current_hash != prev_mirror_hash;
-    if !(remote_was_new && !local_state.files.is_empty()) && !mirror_behind {
+    let has_pending_packs = match scope {
+        Some(sc) => !load_pending_packs(vault, sc)?.is_empty(),
+        None => false,
+    };
+    if !(remote_was_new && !local_state.files.is_empty()) && !mirror_behind && !has_pending_packs {
         return Ok(None);
     }
     let all_chunks = collect_unknown_unique_chunks(&local_state.files, &known_remote);
@@ -300,10 +381,17 @@ pub(crate) fn prepare_local_push_sync(
         Some(s) => s,
         None => crdt.export_snapshot()?,
     };
+    let hot_chunks = collect_hot_chunks(&local_state.files);
+    let existing_packs = crdt.extract_packs()?;
+    let need_full_snapshot = (remote_was_new && !local_state.files.is_empty()) || mirror_behind;
     Ok(Some(PreparedLocalPush {
         candidate_chunks: all_chunks,
         skip_exists_check: remote_was_new,
         delta_bytes: full_snap,
         post_push_snap: None,
+        vv_before,
+        need_full_snapshot,
+        hot_chunks,
+        existing_packs,
     }))
 }

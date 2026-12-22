@@ -24,8 +24,9 @@ pub use header::{
     VaultHeader, generate_keyfile_bytes,
 };
 pub use keys::{
-    ChunkIdKey, FileDek, KeyEncryptionKey, LocalDbKey, MetaLogKey, RecoveryKey, VaultKeys,
-    VaultMasterKey, fill_random_bytes, random_bytes_16, random_bytes_32, random_nonce_24,
+    ChunkIdKey, FileDek, KeyEncryptionKey, LocalDbKey, MetaLogKey, PackIndexKey, RecoveryKey,
+    VaultKeys, VaultMasterKey, fill_random_bytes, random_bytes_16, random_bytes_32,
+    random_nonce_24,
 };
 pub use otp::{
     OtpAlgorithm, OtpConfig, OtpKind, TotpCode, build_otpauth_uri, generate_hotp, generate_totp_at,
@@ -512,5 +513,28 @@ mod tests {
         }
         let bytes3 = hdr3.to_bytes().unwrap();
         assert!(VaultHeader::from_bytes(&bytes3).is_err());
+    }
+
+    #[test]
+    fn pack_index_key_is_deterministic_and_domain_separated() {
+        let vmk = VaultMasterKey::from_bytes([0x42; 32]);
+        let keys1 = VaultKeys::derive_from_vmk(vmk.clone());
+        let keys2 = VaultKeys::derive_from_vmk(vmk);
+        assert_eq!(
+            keys1.pack_index_key().as_bytes(),
+            keys2.pack_index_key().as_bytes()
+        );
+        assert_ne!(
+            keys1.pack_index_key().as_bytes(),
+            keys1.local_db_key().as_bytes()
+        );
+        assert_ne!(
+            keys1.pack_index_key().as_bytes(),
+            keys1.chunk_id_key().as_bytes()
+        );
+        assert_ne!(
+            keys1.pack_index_key().as_bytes(),
+            keys1.meta_log_key().as_bytes()
+        );
     }
 }

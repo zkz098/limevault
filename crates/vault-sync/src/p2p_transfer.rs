@@ -1,26 +1,32 @@
-//! Chunk streaming helpers for QUIC P2P synchronization.
+//! Pipelined dynamic-queue chunk streaming helpers for QUIC P2P synchronization.
 
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::Instant;
 
 use foldhash::HashSet;
 use quinn::{Connection, RecvStream, SendStream};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use vault_store::{Vault, encode_hex};
 
 use crate::{
     error::SyncError,
     p2p_protocol::{
-        MAX_FRAME_BYTES, P2P_CHUNK_IO_TIMEOUT, P2pFrame, read_done_frame_with_activity,
-        read_frame_opt_bounded, write_control_frame, write_frame,
+        P2P_CHUNK_IO_TIMEOUT, P2pFrame, read_chunk_frame, read_done_frame_with_activity,
+        write_chunk_frame, write_control_frame,
     },
+    transfer::MAX_REMOTE_CHUNK_BYTES,
 };
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) const CHUNK_STREAMS: usize = 4;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) const CHUNK_STREAMS: usize = 8;
+
+pub(crate) const MAX_P2P_CHUNK_STREAMS: usize = 16;
 
 pub(crate) async fn send_requested_chunks(
     vault: Arc<Vault>,
@@ -42,43 +48,20 @@ pub(crate) async fn send_requested_chunks(
         return Ok(0);
     }
 
-    let bucket_size = available.len().div_ceil(CHUNK_STREAMS).max(1);
+    let stream_count = available.len().min(CHUNK_STREAMS);
+    let queue = Arc::new(available);
+    let cursor = Arc::new(AtomicUsize::new(0));
     let mut join_set = JoinSet::new();
-    for bucket in available.chunks(bucket_size) {
-        let ids = bucket.to_vec();
-        let v = Arc::clone(&vault);
+
+    for _ in 0..stream_count {
         let mut uni = conn
             .open_uni()
             .await
             .map_err(|e| SyncError::Config(format!("open chunk uni stream failed: {e}")))?;
-        join_set.spawn(async move {
-            let mut count = 0u64;
-            for cid in ids {
-                let v_read = Arc::clone(&v);
-                let ciphertext =
-                    tokio::task::spawn_blocking(move || v_read.chunk_store().get_chunk(&cid))
-                        .await
-                        .map_err(|e| {
-                            SyncError::Config(format!("P2P chunk read panicked: {e}"))
-                        })??;
-                tokio::time::timeout(
-                    P2P_CHUNK_IO_TIMEOUT,
-                    write_frame(
-                        &mut uni,
-                        &P2pFrame::ChunkData {
-                            chunk_id: cid,
-                            ciphertext,
-                        },
-                    ),
-                )
-                .await
-                .map_err(|_| SyncError::Config("P2P chunk stream write timed out".into()))??;
-                count += 1;
-            }
-            uni.finish()
-                .map_err(|e| SyncError::Config(format!("finish chunk stream failed: {e}")))?;
-            Ok::<u64, SyncError>(count)
-        });
+        let v = Arc::clone(&vault);
+        let q = Arc::clone(&queue);
+        let cur = Arc::clone(&cursor);
+        join_set.spawn(async move { send_pipelined_uni_stream(v, &mut uni, q, cur).await });
     }
 
     let streams_sent = join_set.len() as u32;
@@ -89,6 +72,65 @@ pub(crate) async fn send_requested_chunks(
     }
     write_control_frame(control_send, &P2pFrame::Done { streams_sent }).await?;
     Ok(total_sent)
+}
+
+async fn send_pipelined_uni_stream(
+    vault: Arc<Vault>,
+    uni: &mut SendStream,
+    queue: Arc<Vec<[u8; 32]>>,
+    cursor: Arc<AtomicUsize>,
+) -> Result<u64, SyncError> {
+    let (tx, mut rx) = mpsc::channel::<([u8; 32], Vec<u8>)>(2);
+    let reader = tokio::spawn(async move {
+        loop {
+            let idx = cursor.fetch_add(1, Ordering::Relaxed);
+            if idx >= queue.len() {
+                break;
+            }
+            let cid = queue[idx];
+            let v_read = Arc::clone(&vault);
+            let ciphertext =
+                tokio::task::spawn_blocking(move || v_read.chunk_store().get_chunk(&cid))
+                    .await
+                    .map_err(|e| SyncError::Config(format!("P2P chunk read panicked: {e}")))??;
+            if tx.send((cid, ciphertext)).await.is_err() {
+                break;
+            }
+        }
+        Ok::<(), SyncError>(())
+    });
+
+    let mut count = 0u64;
+    let mut write_err: Option<SyncError> = None;
+    while let Some((cid, ciphertext)) = rx.recv().await {
+        let res = tokio::time::timeout(
+            P2P_CHUNK_IO_TIMEOUT,
+            write_chunk_frame(uni, &cid, &ciphertext),
+        )
+        .await;
+        match res {
+            Ok(Ok(())) => count += 1,
+            Ok(Err(e)) => {
+                write_err = Some(e);
+                break;
+            }
+            Err(_) => {
+                write_err = Some(SyncError::Config("P2P chunk stream write timed out".into()));
+                break;
+            }
+        }
+    }
+    drop(rx);
+    let reader_res = reader
+        .await
+        .map_err(|e| SyncError::Config(format!("P2P chunk reader task panicked: {e}")))?;
+    if let Some(err) = write_err {
+        return Err(err);
+    }
+    reader_res?;
+    uni.finish()
+        .map_err(|e| SyncError::Config(format!("finish chunk stream failed: {e}")))?;
+    Ok(count)
 }
 
 pub(crate) async fn receive_requested_chunks(
@@ -113,7 +155,7 @@ pub(crate) async fn receive_requested_chunks(
                 res = &mut expected_rx, if expected.is_none() => {
                     match res {
                         Ok(exp) => {
-                            if exp as usize > CHUNK_STREAMS {
+                            if exp as usize > MAX_P2P_CHUNK_STREAMS {
                                 return Err(SyncError::Config(format!(
                                     "peer reported excessive P2P chunk streams: {exp}"
                                 )));
@@ -128,7 +170,7 @@ pub(crate) async fn receive_requested_chunks(
                         return Err(SyncError::Config("timed out accepting P2P chunk stream".into()));
                     };
                     accepted_count += 1;
-                    if accepted_count > CHUNK_STREAMS {
+                    if accepted_count > MAX_P2P_CHUNK_STREAMS {
                         return Err(SyncError::Config("peer opened too many P2P chunk streams".into()));
                     }
                     activity_bg.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
@@ -173,27 +215,12 @@ async fn receive_uni_chunk_stream(
     start: Instant,
     activity: &AtomicU64,
 ) -> Result<Vec<[u8; 32]>, SyncError> {
-    let mut stored_ids = Vec::new();
-    while let Some(frame) = tokio::time::timeout(
-        P2P_CHUNK_IO_TIMEOUT,
-        read_frame_opt_bounded(uni, MAX_FRAME_BYTES),
-    )
-    .await
-    .map_err(|_| SyncError::Config("P2P chunk read timed out".into()))??
-    {
-        activity.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
-        if let P2pFrame::ChunkData {
-            chunk_id,
-            ciphertext,
-        } = frame
-        {
-            if !expected_wants.contains(&chunk_id) {
-                return Err(SyncError::Integrity(format!(
-                    "peer pushed unsolicited chunk {}",
-                    encode_hex(&chunk_id)
-                )));
-            }
-            let v_put = Arc::clone(vault);
+    let (tx, mut rx) = mpsc::channel::<([u8; 32], Vec<u8>)>(2);
+    let v_writer = Arc::clone(vault);
+    let writer = tokio::spawn(async move {
+        let mut stored_ids = Vec::new();
+        while let Some((chunk_id, ciphertext)) = rx.recv().await {
+            let v_put = Arc::clone(&v_writer);
             let stored = tokio::task::spawn_blocking(move || {
                 if v_put.keys().compute_chunk_id(&ciphertext) != chunk_id {
                     return Err(SyncError::Integrity(format!(
@@ -213,6 +240,47 @@ async fn receive_uni_chunk_stream(
                 stored_ids.push(chunk_id);
             }
         }
+        Ok::<Vec<[u8; 32]>, SyncError>(stored_ids)
+    });
+
+    let mut read_err: Option<SyncError> = None;
+    loop {
+        match tokio::time::timeout(
+            P2P_CHUNK_IO_TIMEOUT,
+            read_chunk_frame(uni, MAX_REMOTE_CHUNK_BYTES),
+        )
+        .await
+        {
+            Ok(Ok(Some((chunk_id, ciphertext)))) => {
+                activity.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+                if !expected_wants.contains(&chunk_id) {
+                    read_err = Some(SyncError::Integrity(format!(
+                        "peer pushed unsolicited chunk {}",
+                        encode_hex(&chunk_id)
+                    )));
+                    break;
+                }
+                if tx.send((chunk_id, ciphertext)).await.is_err() {
+                    break;
+                }
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => {
+                read_err = Some(e);
+                break;
+            }
+            Err(_) => {
+                read_err = Some(SyncError::Config("P2P chunk read timed out".into()));
+                break;
+            }
+        }
     }
-    Ok(stored_ids)
+    drop(tx);
+    let writer_res = writer
+        .await
+        .map_err(|e| SyncError::Config(format!("P2P chunk writer panicked: {e}")))?;
+    if let Some(err) = read_err {
+        return Err(err);
+    }
+    writer_res
 }

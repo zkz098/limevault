@@ -1,4 +1,4 @@
-//! Length-prefixed `postcard` wire frames for QUIC P2P synchronization.
+//! Wire frames for QUIC P2P synchronization (postcard control frames + zero-copy raw chunks).
 
 use std::sync::{
     Arc,
@@ -17,6 +17,8 @@ pub(crate) const P2P_CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const P2P_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const P2P_CHUNK_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const READ_CHUNK_STEP: usize = 64 * 1024;
+const RAW_CHUNK_FLAG: u32 = 0x8000_0000;
+const RAW_CHUNK_HEADER_LEN: usize = 36;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum P2pFrame {
@@ -44,10 +46,39 @@ pub enum P2pFrame {
     Done {
         streams_sent: u32,
     },
+    CrdtVersionVector {
+        encrypted_blob: Vec<u8>,
+    },
+    CrdtDelta {
+        encrypted_blob: Vec<u8>,
+    },
+}
+
+pub(crate) enum PeerCrdtInit {
+    VersionVector(Vec<u8>),
+    LegacySnapshot(Vec<u8>),
 }
 
 /// Serialize and length-prefix a `P2pFrame` for wire transport or property testing.
+/// `ChunkData` uses the zero-overhead raw binary layout `[RAW_CHUNK_FLAG | len][chunk_id][ciphertext]`.
 pub fn encode_frame_bytes(frame: &P2pFrame) -> Result<Vec<u8>, SyncError> {
+    if let P2pFrame::ChunkData {
+        chunk_id,
+        ciphertext,
+    } = frame
+    {
+        if ciphertext.len() > MAX_FRAME_BYTES {
+            return Err(SyncError::Config(
+                "P2P chunk frame exceeds maximum size".into(),
+            ));
+        }
+        let header_word = RAW_CHUNK_FLAG | (ciphertext.len() as u32);
+        let mut out = Vec::with_capacity(RAW_CHUNK_HEADER_LEN + ciphertext.len());
+        out.extend_from_slice(&header_word.to_be_bytes());
+        out.extend_from_slice(chunk_id);
+        out.extend_from_slice(ciphertext);
+        return Ok(out);
+    }
     let payload =
         postcard::to_allocvec(frame).map_err(|e| SyncError::Serialization(e.to_string()))?;
     if payload.is_empty() || payload.len() > MAX_FRAME_BYTES {
@@ -59,14 +90,39 @@ pub fn encode_frame_bytes(frame: &P2pFrame) -> Result<Vec<u8>, SyncError> {
     Ok(out)
 }
 
-/// Decode a single length-prefixed `P2pFrame` from a byte slice, returning `(frame, bytes_consumed)`.
+/// Decode a single wire frame from a byte slice, returning `(frame, bytes_consumed)`.
 pub fn decode_frame_bytes(bytes: &[u8]) -> Result<(P2pFrame, usize), SyncError> {
     if bytes.len() < 4 {
         return Err(SyncError::Config(
             "truncated P2P frame length header".into(),
         ));
     }
-    let len = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let raw_word = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if raw_word & RAW_CHUNK_FLAG != 0 {
+        let len = (raw_word & !RAW_CHUNK_FLAG) as usize;
+        if len > MAX_FRAME_BYTES {
+            return Err(SyncError::Config(format!(
+                "invalid raw P2P chunk length: {len}"
+            )));
+        }
+        let total = RAW_CHUNK_HEADER_LEN
+            .checked_add(len)
+            .ok_or_else(|| SyncError::Config("P2P chunk frame length overflow".into()))?;
+        if bytes.len() < total {
+            return Err(SyncError::Config("truncated raw P2P chunk payload".into()));
+        }
+        let mut chunk_id = [0u8; 32];
+        chunk_id.copy_from_slice(&bytes[4..RAW_CHUNK_HEADER_LEN]);
+        let ciphertext = bytes[RAW_CHUNK_HEADER_LEN..total].to_vec();
+        return Ok((
+            P2pFrame::ChunkData {
+                chunk_id,
+                ciphertext,
+            },
+            total,
+        ));
+    }
+    let len = raw_word as usize;
     if len == 0 || len > MAX_FRAME_BYTES {
         return Err(SyncError::Config(format!(
             "invalid P2P frame length: {len}"
@@ -84,11 +140,86 @@ pub fn decode_frame_bytes(bytes: &[u8]) -> Result<(P2pFrame, usize), SyncError> 
 }
 
 pub async fn write_frame(send: &mut SendStream, frame: &P2pFrame) -> Result<(), SyncError> {
+    if let P2pFrame::ChunkData {
+        chunk_id,
+        ciphertext,
+    } = frame
+    {
+        return write_chunk_frame(send, chunk_id, ciphertext).await;
+    }
     let framed = encode_frame_bytes(frame)?;
     send.write_all(&framed)
         .await
         .map_err(|e| SyncError::Config(format!("QUIC write failed: {e}")))?;
     Ok(())
+}
+
+/// Write a `ChunkData` frame directly to QUIC without intermediate `Vec` copies.
+pub(crate) async fn write_chunk_frame(
+    send: &mut SendStream,
+    chunk_id: &[u8; 32],
+    ciphertext: &[u8],
+) -> Result<(), SyncError> {
+    if ciphertext.len() > MAX_FRAME_BYTES {
+        return Err(SyncError::Config(
+            "P2P chunk exceeds maximum frame size".into(),
+        ));
+    }
+    let mut header = [0u8; RAW_CHUNK_HEADER_LEN];
+    let word = RAW_CHUNK_FLAG | (ciphertext.len() as u32);
+    header[..4].copy_from_slice(&word.to_be_bytes());
+    header[4..RAW_CHUNK_HEADER_LEN].copy_from_slice(chunk_id);
+    send.write_all(&header)
+        .await
+        .map_err(|e| SyncError::Config(format!("QUIC chunk header write failed: {e}")))?;
+    send.write_all(ciphertext)
+        .await
+        .map_err(|e| SyncError::Config(format!("QUIC chunk payload write failed: {e}")))?;
+    Ok(())
+}
+
+/// Read a chunk frame (raw zero-copy layout or legacy postcard `ChunkData`) from QUIC.
+pub(crate) async fn read_chunk_frame(
+    recv: &mut RecvStream,
+    max_len: usize,
+) -> Result<Option<([u8; 32], Vec<u8>)>, SyncError> {
+    let mut len_be = [0u8; 4];
+    match recv.read_exact(&mut len_be).await {
+        Ok(()) => {}
+        Err(ReadExactError::FinishedEarly(0)) => return Ok(None),
+        Err(e) => return Err(SyncError::Config(format!("QUIC read failed: {e}"))),
+    }
+    let raw_word = u32::from_be_bytes(len_be);
+    if raw_word & RAW_CHUNK_FLAG != 0 {
+        let len = (raw_word & !RAW_CHUNK_FLAG) as usize;
+        if len > max_len {
+            return Err(SyncError::Config(format!(
+                "invalid raw P2P chunk length: {len} (limit {max_len})"
+            )));
+        }
+        let mut chunk_id = [0u8; 32];
+        recv.read_exact(&mut chunk_id)
+            .await
+            .map_err(|e| SyncError::Config(format!("QUIC chunk ID read failed: {e}")))?;
+        let mut ciphertext = vec![0u8; len];
+        recv.read_exact(&mut ciphertext)
+            .await
+            .map_err(|e| SyncError::Config(format!("QUIC chunk payload read failed: {e}")))?;
+        return Ok(Some((chunk_id, ciphertext)));
+    }
+    let len = raw_word as usize;
+    let buf = read_postcard_payload_bounded(recv, len, max_len).await?;
+    let frame: P2pFrame =
+        postcard::from_bytes(&buf).map_err(|e| SyncError::Serialization(e.to_string()))?;
+    match frame {
+        P2pFrame::ChunkData {
+            chunk_id,
+            ciphertext,
+        } => Ok(Some((chunk_id, ciphertext))),
+        _ => Err(SyncError::Config(
+            "expected ChunkData frame on chunk stream".into(),
+        )),
+    }
 }
 
 pub async fn read_frame(recv: &mut RecvStream) -> Result<P2pFrame, SyncError> {
@@ -111,7 +242,38 @@ pub(crate) async fn read_frame_opt_bounded(
         Err(ReadExactError::FinishedEarly(0)) => return Ok(None),
         Err(e) => return Err(SyncError::Config(format!("QUIC read failed: {e}"))),
     }
-    let len = u32::from_be_bytes(len_be) as usize;
+    let raw_word = u32::from_be_bytes(len_be);
+    if raw_word & RAW_CHUNK_FLAG != 0 {
+        let len = (raw_word & !RAW_CHUNK_FLAG) as usize;
+        if len > max_len {
+            return Err(SyncError::Config(format!(
+                "invalid raw P2P chunk length: {len} (limit {max_len})"
+            )));
+        }
+        let mut chunk_id = [0u8; 32];
+        recv.read_exact(&mut chunk_id)
+            .await
+            .map_err(|e| SyncError::Config(format!("QUIC chunk ID read failed: {e}")))?;
+        let mut ciphertext = vec![0u8; len];
+        recv.read_exact(&mut ciphertext)
+            .await
+            .map_err(|e| SyncError::Config(format!("QUIC chunk payload read failed: {e}")))?;
+        return Ok(Some(P2pFrame::ChunkData {
+            chunk_id,
+            ciphertext,
+        }));
+    }
+    let len = raw_word as usize;
+    let buf = read_postcard_payload_bounded(recv, len, max_len).await?;
+    let frame = postcard::from_bytes(&buf).map_err(|e| SyncError::Serialization(e.to_string()))?;
+    Ok(Some(frame))
+}
+
+async fn read_postcard_payload_bounded(
+    recv: &mut RecvStream,
+    len: usize,
+    max_len: usize,
+) -> Result<Vec<u8>, SyncError> {
     if len == 0 || len > max_len {
         return Err(SyncError::Config(format!(
             "invalid P2P frame length: {len} (limit {max_len})"
@@ -128,8 +290,7 @@ pub(crate) async fn read_frame_opt_bounded(
             .map_err(|e| SyncError::Config(format!("QUIC read failed: {e}")))?;
         buf.extend_from_slice(&scratch[..step]);
     }
-    let frame = postcard::from_bytes(&buf).map_err(|e| SyncError::Serialization(e.to_string()))?;
-    Ok(Some(frame))
+    Ok(buf)
 }
 
 pub(crate) async fn read_auth_frame(recv: &mut RecvStream) -> Result<P2pFrame, SyncError> {
@@ -157,10 +318,24 @@ pub(crate) async fn read_control_frame(recv: &mut RecvStream) -> Result<P2pFrame
         .map_err(|_| SyncError::Config("P2P control frame read timed out".into()))?
 }
 
-pub(crate) async fn read_snapshot_frame(recv: &mut RecvStream) -> Result<Vec<u8>, SyncError> {
+pub(crate) async fn read_crdt_init_frame(recv: &mut RecvStream) -> Result<PeerCrdtInit, SyncError> {
     match read_control_frame(recv).await? {
-        P2pFrame::CrdtSnapshot { encrypted_blob } => Ok(encrypted_blob),
-        _ => Err(SyncError::Config("expected CrdtSnapshot frame".into())),
+        P2pFrame::CrdtVersionVector { encrypted_blob } => {
+            Ok(PeerCrdtInit::VersionVector(encrypted_blob))
+        }
+        P2pFrame::CrdtSnapshot { encrypted_blob } => {
+            Ok(PeerCrdtInit::LegacySnapshot(encrypted_blob))
+        }
+        _ => Err(SyncError::Config(
+            "expected CrdtVersionVector or CrdtSnapshot frame".into(),
+        )),
+    }
+}
+
+pub(crate) async fn read_delta_frame(recv: &mut RecvStream) -> Result<Vec<u8>, SyncError> {
+    match read_control_frame(recv).await? {
+        P2pFrame::CrdtDelta { encrypted_blob } => Ok(encrypted_blob),
+        _ => Err(SyncError::Config("expected CrdtDelta frame".into())),
     }
 }
 
