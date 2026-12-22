@@ -75,10 +75,8 @@ impl MediaViewerController {
         }
     }
 
-    /// Stop animations, slideshow, and wipe any decrypted PDF/image buffers from RAM.
-    pub fn reset_on_close_or_lock(&self, ui: &MainWindow) {
+    fn reset_common_state(&self, mv: &MediaViewerState) {
         self.stop_animation();
-        self.stop_slideshow(ui);
         self.inner.aux_gen.fetch_add(1, Ordering::SeqCst);
         self.inner.pdf_gen.fetch_add(1, Ordering::SeqCst);
         *self.inner.base_rgba.borrow_mut() = None;
@@ -87,18 +85,11 @@ impl MediaViewerController {
         if let Ok(mut g) = self.inner.pdf_bytes.lock() {
             *g = None;
         }
-        let mv = ui.global::<MediaViewerState>();
-        if mv.get_fullscreen() {
-            mv.set_fullscreen(false);
-            ui.window().set_fullscreen(false);
-        }
         mv.set_is_animated(false);
         mv.set_rotation_deg(0);
         mv.set_flipped_h(false);
-        mv.set_text_content("".into());
-        mv.set_text_edit_buffer("".into());
         mv.set_text_editing(false);
-        mv.set_text_truncated(false);
+        mv.set_text_content("".into());
         mv.set_pdf_has_render(false);
         mv.set_pdf_fallback_text("".into());
         mv.set_active_subtitle_text("".into());
@@ -106,30 +97,27 @@ impl MediaViewerController {
         mv.set_subtitle_label("".into());
     }
 
-    pub fn prepare_for_item(&self, ui: &MainWindow, rec: &FileRecord) {
-        self.stop_animation();
-        self.inner.aux_gen.fetch_add(1, Ordering::SeqCst);
-        self.inner.pdf_gen.fetch_add(1, Ordering::SeqCst);
-        *self.inner.base_rgba.borrow_mut() = None;
-        *self.inner.rotation_turns.borrow_mut() = 0;
-        *self.inner.flipped_h.borrow_mut() = false;
-        if let Ok(mut g) = self.inner.pdf_bytes.lock() {
-            *g = None;
-        }
-
+    /// Stop animations, slideshow, and wipe any decrypted PDF/image buffers from RAM.
+    pub fn reset_on_close_or_lock(&self, ui: &MainWindow) {
+        self.stop_slideshow(ui);
         let mv = ui.global::<MediaViewerState>();
-        mv.set_rotation_deg(0);
-        mv.set_flipped_h(false);
-        mv.set_is_animated(false);
+        self.reset_common_state(&mv);
+        if mv.get_fullscreen() {
+            mv.set_fullscreen(false);
+            ui.window().set_fullscreen(false);
+        }
+        mv.set_text_edit_buffer("".into());
+        mv.set_text_truncated(false);
+        mv.set_new_note_modal_open(false);
+        mv.set_new_note_name("".into());
+        mv.set_new_note_body("".into());
+    }
+
+    pub fn prepare_for_item(&self, ui: &MainWindow, rec: &FileRecord) {
+        let mv = ui.global::<MediaViewerState>();
+        self.reset_common_state(&mv);
         mv.set_animation_playing(true);
-        mv.set_text_editing(false);
-        mv.set_text_content("".into());
-        mv.set_pdf_has_render(false);
-        mv.set_pdf_fallback_text("".into());
         mv.set_exif_gps_revealed(false);
-        mv.set_active_subtitle_text("".into());
-        mv.set_subtitle_count(0);
-        mv.set_subtitle_label("".into());
         set_exif_file_info(&mv, rec);
     }
 

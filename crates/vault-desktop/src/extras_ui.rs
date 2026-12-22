@@ -209,7 +209,10 @@ fn export_files_to_dir(vault: &Vault, ids: &[Uuid], dest_dir: &Path) -> (usize, 
             failed += 1;
             continue;
         };
-        let target = unique_dest_path(dest_dir, &rec.name);
+        let Ok(target) = unique_dest_path(dest_dir, &rec.name) else {
+            failed += 1;
+            continue;
+        };
         match vault.export_file(fid, &target) {
             Ok(_) => exported += 1,
             Err(_) => failed += 1,
@@ -218,21 +221,17 @@ fn export_files_to_dir(vault: &Vault, ids: &[Uuid], dest_dir: &Path) -> (usize, 
     (exported, failed)
 }
 
-fn unique_dest_path(dir: &Path, name: &str) -> PathBuf {
-    let base_name = if name.trim().is_empty() {
-        "unnamed"
-    } else {
-        name.trim()
-    };
-    let initial = dir.join(base_name);
+fn unique_dest_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let base_name = vault_store::sanitize_filename(name);
+    let initial = dir.join(&base_name);
     if !initial.exists() {
-        return initial;
+        return Ok(initial);
     }
-    let path = Path::new(base_name);
+    let path = Path::new(&base_name);
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or(base_name);
+        .unwrap_or(&base_name);
     let ext = path.extension().and_then(|s| s.to_str());
     for i in 1u32..10_000 {
         let candidate_name = match ext {
@@ -241,10 +240,10 @@ fn unique_dest_path(dir: &Path, name: &str) -> PathBuf {
         };
         let candidate = dir.join(candidate_name);
         if !candidate.exists() {
-            return candidate;
+            return Ok(candidate);
         }
     }
-    initial
+    Err("too many filename collisions in export directory".into())
 }
 
 fn wire_album_edit_callbacks(ui: &MainWindow, state: Rc<AppState>) {

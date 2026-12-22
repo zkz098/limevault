@@ -78,7 +78,7 @@ impl FfplayAudioBackend {
         speed: f64,
         gain: &AudioGainState,
     ) -> Result<Self, MediaError> {
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
         let vol_pct = (gain.effective_gain() * 100.0).round() as u32;
         if vol_pct == 0 {
@@ -86,7 +86,7 @@ impl FfplayAudioBackend {
         }
         let start_secs = (start_ms as f64) / 1000.0;
         let speed_clamped = speed.clamp(0.5, 2.0);
-        let mut cmd = Command::new("ffplay");
+        let mut cmd = crate::proc_util::trusted_cmd("ffplay")?;
         cmd.args([
             "-hide_banner",
             "-loglevel",
@@ -106,7 +106,6 @@ impl FfplayAudioBackend {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        crate::no_window(&mut cmd);
         let child = cmd.spawn().ok();
         Ok(Self { child })
     }

@@ -70,9 +70,12 @@ class VaultAutofillService : AutofillService() {
             return
         }
 
-        val url = fields.webDomain?.let { "https://$it" }
-            ?: "androidapp://${fields.packageName}"
-        val title = fields.webDomain ?: fields.packageName.substringAfterLast('.')
+        val trustedDomain = TrustedBrowserVerifier.verifiedWebDomain(fields)
+        val url = trustedDomain?.let {
+            val scheme = fields.webScheme?.lowercase()?.takeIf { s -> s == "http" || s == "https" } ?: "https"
+            "$scheme://$it"
+        } ?: "androidapp://${fields.packageName}"
+        val title = trustedDomain ?: fields.packageName.substringAfterLast('.')
         runCatching {
             session.upsertSecret(
                 id = null,
@@ -97,9 +100,10 @@ class VaultAutofillService : AutofillService() {
     @Suppress("DEPRECATION")
     private fun buildLockedResponse(fields: ParsedAutofillFields): FillResponse? {
         val anchor = fields.primaryAnchorId() ?: return null
+        val trustedDomain = TrustedBrowserVerifier.verifiedWebDomain(fields)
         val authIntent = Intent(this, VaultAutofillAuthActivity::class.java).apply {
             putExtra(VaultAutofillAuthActivity.EXTRA_PACKAGE_NAME, fields.packageName)
-            putExtra(VaultAutofillAuthActivity.EXTRA_WEB_DOMAIN, fields.webDomain)
+            putExtra(VaultAutofillAuthActivity.EXTRA_WEB_DOMAIN, trustedDomain)
         }
         val pending = PendingIntent.getActivity(
             this,
@@ -120,8 +124,9 @@ class VaultAutofillService : AutofillService() {
         session: VaultSession,
         fields: ParsedAutofillFields,
     ): FillResponse? {
+        val trustedDomain = TrustedBrowserVerifier.verifiedWebDomain(fields)
         val matches = runCatching {
-            session.matchAndroidAutofill(fields.packageName, fields.webDomain)
+            session.matchAndroidAutofill(fields.packageName, trustedDomain)
         }.getOrDefault(emptyList())
 
         val builder = FillResponse.Builder()
@@ -186,5 +191,42 @@ class VaultAutofillService : AutofillService() {
         }
 
         return if (hasValue) ds.build() else null
+    }
+}
+
+private object TrustedBrowserVerifier {
+    private val TRUSTED_BROWSER_PACKAGES = setOf(
+        "com.android.chrome",
+        "com.chrome.beta",
+        "com.chrome.dev",
+        "com.chrome.canary",
+        "org.chromium.chrome",
+        "com.microsoft.emmx",
+        "org.mozilla.firefox",
+        "org.mozilla.firefox_beta",
+        "org.mozilla.fenix",
+        "com.brave.browser",
+        "com.sec.android.app.sbrowser",
+        "com.opera.browser",
+        "com.vivaldi.browser",
+        "com.duckduckgo.mobile.android",
+        "org.bromite.bromite",
+        "app.vanadium.browser",
+    )
+
+    fun verifiedWebDomain(fields: ParsedAutofillFields): String? {
+        val domain = fields.webDomain?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!TRUSTED_BROWSER_PACKAGES.contains(fields.packageName)) {
+            return null
+        }
+        val scheme = fields.webScheme?.lowercase()
+        val isLoopback = domain.equals("localhost", ignoreCase = true) ||
+            domain == "127.0.0.1" ||
+            domain == "[::1]"
+        return when (scheme) {
+            null, "https" -> domain
+            "http" -> if (isLoopback) domain else null
+            else -> null
+        }
     }
 }

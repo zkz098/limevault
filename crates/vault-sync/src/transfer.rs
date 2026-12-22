@@ -15,17 +15,51 @@ use crate::{
     config::SyncMode,
     crdt::VaultCrdt,
     error::SyncError,
-    maintenance::remote_chunk_path,
     policy::{BandwidthLimiter, DEFAULT_TRANSFER_CONCURRENCY, TransferPolicy},
     progress::{SyncPhase, SyncProgress, check_cancelled},
+    remote_cache::load_all_cloud_known_chunks,
 };
 
+pub(crate) const REMOTE_CHUNKS_PREFIX: &str = "chunks/";
+
+pub(crate) fn remote_chunk_path(chunk_id: &[u8; 32]) -> String {
+    let hex = encode_hex(chunk_id);
+    format!("{REMOTE_CHUNKS_PREFIX}{}/{hex}", &hex[0..2])
+}
+
 pub(crate) const CHUNK_TRANSFER_CONCURRENCY: usize = DEFAULT_TRANSFER_CONCURRENCY;
+pub(crate) const MAX_REMOTE_CHUNK_BYTES: usize = 16 * 1024 * 1024 + 64 * 1024;
+pub(crate) const MAX_REMOTE_LOG_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_REMOTE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const MAX_INFLIGHT_UPLOAD_KIB: usize = 16 * 1024;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_INFLIGHT_UPLOAD_KIB: usize = 32 * 1024;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_INFLIGHT_DOWNLOAD_KIB: usize = 16 * 1024;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_INFLIGHT_DOWNLOAD_KIB: usize = 32 * 1024;
+
+pub(crate) async fn read_bounded_remote(
+    op: &Operator,
+    path: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, SyncError> {
+    let reader = op.reader(path).await?;
+    let mut stream = reader.into_stream(..).await?;
+    let mut out = Vec::new();
+    while let Some(buf) = stream.try_next().await? {
+        if out.len().saturating_add(buf.len()) > max_bytes {
+            return Err(SyncError::Integrity(format!(
+                "remote object '{path}' exceeds {max_bytes} byte safety limit"
+            )));
+        }
+        out.extend_from_slice(&buf.to_bytes());
+    }
+    Ok(out)
+}
 
 /// Runtime rate-limiting and concurrency controls for chunk transfers.
 #[derive(Clone)]
@@ -190,6 +224,7 @@ where
 {
     let total = chunk_ids.len() as u64;
     let done_counter = Arc::new(AtomicU64::new(0));
+    let dl_mem_sem = Arc::new(Semaphore::new(MAX_INFLIGHT_DOWNLOAD_KIB));
     on_progress(SyncProgress {
         phase: SyncPhase::Downloading,
         done: 0,
@@ -205,15 +240,17 @@ where
             let done_counter = Arc::clone(&done_counter);
             let bytes_counter = Arc::clone(bytes_counter);
             let limiter = control.download_limiter.clone();
+            let dl_mem_sem = Arc::clone(&dl_mem_sem);
             let confirmed_remote = confirmed_remote.cloned();
             async move {
                 check_cancelled(&cancel)?;
                 let path = remote_chunk_path(&cid);
-                let data = op.read(&path).await?.to_vec();
+                let _dl_permit = dl_mem_sem
+                    .acquire_many(1024)
+                    .await
+                    .map_err(|_| SyncError::Config("download memory semaphore closed".into()))?;
+                let data = read_bounded_remote(op, &path, MAX_REMOTE_CHUNK_BYTES).await?;
                 let data_len = data.len() as u64;
-                if let Some(ref lim) = limiter {
-                    lim.acquire(data_len, &cancel).await?;
-                }
                 let stored_cid = tokio::task::spawn_blocking(move || {
                     let actual_id = v.keys().compute_chunk_id(&data);
                     if actual_id != cid {
@@ -227,6 +264,10 @@ where
                 })
                 .await
                 .map_err(|e| SyncError::Config(format!("chunk store task panicked: {e}")))??;
+                drop(_dl_permit);
+                if let Some(ref lim) = limiter {
+                    lim.acquire(data_len, &cancel).await?;
+                }
 
                 if let Some(ref tracker) = confirmed_remote {
                     record_confirmed(tracker, cid);
@@ -273,11 +314,15 @@ pub fn evict_synced_local_cache(
         return Ok(EvictReport::default());
     };
 
+    let cloud_known = load_all_cloud_known_chunks(vault)?;
     let all_local = vault.list_all_files_including_trashed()?;
     let mut protected: HashSet<[u8; 32]> = HashSet::new();
     for rec in &all_local {
-        if synced_files.get(&rec.uuid()) != Some(rec) {
-            protected.extend(rec.all_chunk_ids());
+        let chunks = rec.all_chunk_ids();
+        let confirmed_on_cloud =
+            !chunks.is_empty() && chunks.iter().all(|c| cloud_known.contains(c));
+        if synced_files.get(&rec.uuid()) != Some(rec) || !confirmed_on_cloud {
+            protected.extend(chunks);
         }
     }
     Ok(vault.evict_cold_chunks(budget_bytes, &protected)?)

@@ -18,6 +18,7 @@ pub mod image_pipe;
 pub mod pdf_pipe;
 mod pdf_writer;
 pub mod perceptual;
+mod proc_util;
 pub mod qr;
 pub mod range_server;
 pub mod recovery_pdf;
@@ -136,6 +137,12 @@ pub fn prepare_media_file(
     let mime = guess_mime(src);
 
     if is_supported_image_mime(&mime) {
+        let meta = fs::metadata(src)?;
+        if meta.len() > 256 * 1024 * 1024 {
+            return Err(MediaError::Video(
+                "image file exceeds 256 MiB import memory limit".into(),
+            ));
+        }
         let bytes = fs::read(src)?;
         return prepare_image_from_bytes(vault, src, virtual_path, mime, &bytes);
     }

@@ -180,6 +180,8 @@ pub fn save_remote_profiles(vault: &Vault, profiles: &[RemoteProfile]) -> Result
         .or_else(|| profiles.first())
     {
         save_remote_config(vault, &primary.config)?;
+    } else {
+        vault.delete_sync_meta_blob("remote_config_v1")?;
     }
     Ok(())
 }

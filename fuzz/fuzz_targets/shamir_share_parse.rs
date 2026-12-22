@@ -2,7 +2,7 @@
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use vault_crypto::{RecoveryKey, RecoveryShare, combine_recovery_shares, split_recovery_key};
+use vault_crypto::{combine_recovery_shares, split_recovery_key, RecoveryKey, RecoveryShare};
 
 #[derive(Debug, Arbitrary)]
 enum ShamirFuzzInput {

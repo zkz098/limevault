@@ -1,9 +1,13 @@
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::Mutex;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use uuid::Uuid;
 use vault_crypto::EncryptedChunkStream;
 use vault_store::{CasFileChunkSource, Vault};
+use zeroize::Zeroizing;
 
 use crate::error::MobileError;
 
@@ -15,15 +19,26 @@ use crate::error::MobileError;
 #[derive(uniffi::Object)]
 pub struct FileStreamReader {
     plain_size: u64,
+    closed: Arc<AtomicBool>,
     stream: Mutex<EncryptedChunkStream<CasFileChunkSource>>,
 }
 
 impl FileStreamReader {
-    pub(crate) fn open(vault: &Vault, file_id: Uuid) -> Result<Self, MobileError> {
+    pub(crate) fn open(
+        vault: &Vault,
+        file_id: Uuid,
+        closed: Arc<AtomicBool>,
+    ) -> Result<Self, MobileError> {
+        if closed.load(Ordering::SeqCst) {
+            return Err(MobileError::InvalidArgument {
+                reason: "vault session is locked".into(),
+            });
+        }
         let stream = vault.open_stream(file_id)?;
         let plain_size = stream.plain_size();
         Ok(Self {
             plain_size,
+            closed,
             stream: Mutex::new(stream),
         })
     }
@@ -36,6 +51,11 @@ impl FileStreamReader {
     }
 
     pub fn read_at(&self, offset: u64, length: u32) -> Result<Vec<u8>, MobileError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(MobileError::InvalidArgument {
+                reason: "vault session is locked".into(),
+            });
+        }
         if offset >= self.plain_size || length == 0 {
             return Ok(Vec::new());
         }
@@ -46,7 +66,7 @@ impl FileStreamReader {
         const MAX_STREAM_READ_BYTES: u64 = 8 * 1024 * 1024;
         let remaining = self.plain_size.saturating_sub(offset);
         let to_read = (length as u64).min(remaining).min(MAX_STREAM_READ_BYTES) as usize;
-        let mut buf = vec![0u8; to_read];
+        let mut buf = Zeroizing::new(vec![0u8; to_read]);
         let mut filled = 0usize;
         while filled < to_read {
             let n = guard.read(&mut buf[filled..])?;
@@ -56,6 +76,6 @@ impl FileStreamReader {
             filled += n;
         }
         buf.truncate(filled);
-        Ok(buf)
+        Ok(std::mem::take(&mut *buf))
     }
 }

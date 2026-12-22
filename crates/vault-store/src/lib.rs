@@ -16,6 +16,7 @@ pub mod header_ops;
 pub mod model;
 pub mod organize;
 pub mod perceptual;
+mod psl;
 pub mod scrub;
 pub mod secrets;
 pub mod secrets_io;
@@ -53,5 +54,6 @@ pub use perceptual::{
 pub use scrub::{ScrubBatchReport, ScrubFailureRecord, ScrubPreferences, ScrubState};
 pub use secrets::{CustomField, PasswordHistoryEntry, SecretAuditSummary, SecretEntry, SecretKind};
 pub use storage_analysis::{CategoryStorage, EvictReport, StorageBreakdown};
-pub use util::guess_mime;
+pub use trash::sanitize_filename;
+pub use util::{create_private_file, guess_mime, resolve_trusted_executable, write_private_file};
 pub use vault::Vault;

@@ -9,7 +9,7 @@ use foldhash::{HashMap, HashMapExt, HashSet};
 use futures::stream::{self, StreamExt, TryStreamExt};
 use opendal::{EntryMode, Operator};
 use vault_crypto::VaultHeader;
-use vault_store::{FileRecord, SyncedProjection, Vault};
+use vault_store::{FileRecord, SyncedProjection, Vault, encode_hex};
 
 use crate::{
     config::SyncMode,
@@ -17,13 +17,16 @@ use crate::{
     crypto_log::{decrypt_log_blob, encrypt_log_blob},
     error::SyncError,
     maintenance::{
-        REMOTE_LOGS_PREFIX, parse_remote_log_path, remote_log_path, save_local_snapshot_epoch,
+        REMOTE_LOGS_PREFIX, parse_remote_log_path, remote_log_path,
+        save_local_snapshot_epoch_scoped,
     },
     progress::{SyncPhase, SyncProgress, check_cancelled},
-    remote_cache::record_remote_known_chunks,
+    remote_cache::{
+        load_scoped_peer_cursors, record_remote_known_chunks, save_scoped_peer_cursors,
+    },
     transfer::{
-        CHUNK_TRANSFER_CONCURRENCY, TransferControl, desired_chunks_for_mode,
-        download_missing_chunks,
+        CHUNK_TRANSFER_CONCURRENCY, MAX_REMOTE_LOG_BYTES, TransferControl, desired_chunks_for_mode,
+        download_missing_chunks, read_bounded_remote,
     },
 };
 
@@ -149,7 +152,7 @@ where
             let bytes_counter = Arc::clone(bytes_counter);
             async move {
                 check_cancelled(&cancel)?;
-                let blob = op.read(&entry.path).await?.to_vec();
+                let blob = read_bounded_remote(op, &entry.path, MAX_REMOTE_LOG_BYTES).await?;
                 bytes_counter.fetch_add(blob.len() as u64, Ordering::Relaxed);
                 let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress(SyncProgress {
@@ -163,22 +166,57 @@ where
         })
         .buffered(CHUNK_TRANSFER_CONCURRENCY);
 
+    let mut pending_logs: Vec<(RemoteLogEntry, Vec<u8>)> = Vec::new();
     while let Some((log_entry, blob)) = stream.try_next().await? {
         let v = Arc::clone(vault);
         let c = Arc::clone(crdt);
         let dev = log_entry.device_id;
         let seq = log_entry.seq;
-        tokio::task::spawn_blocking(move || {
+        let (plain_delta, has_pending) = tokio::task::spawn_blocking(move || {
             let plain_delta =
                 decrypt_log_blob(v.keys().meta_log_key(), &v.vault_id(), &dev, seq, &blob)?;
-            c.import_delta(&plain_delta)?;
-            Ok::<_, SyncError>(())
+            let has_pending = c.import_delta_checked(&plain_delta)?;
+            Ok::<_, SyncError>((plain_delta, has_pending))
         })
         .await
         .map_err(|e| SyncError::Config(format!("merge log task panicked: {e}")))??;
 
-        applied_cursors.insert(log_entry.device_id, log_entry.seq);
-        report.pulled_logs += 1;
+        if has_pending {
+            pending_logs.push((log_entry, plain_delta));
+        } else {
+            applied_cursors.insert(log_entry.device_id, log_entry.seq);
+            report.pulled_logs += 1;
+        }
+    }
+
+    while !pending_logs.is_empty() {
+        let mut next_pending = Vec::new();
+        let mut made_progress = false;
+        for (log_entry, plain_delta) in pending_logs {
+            let c = Arc::clone(crdt);
+            let (plain_delta, still_pending) = tokio::task::spawn_blocking(move || {
+                let pending = c.import_delta_checked(&plain_delta)?;
+                Ok::<_, SyncError>((plain_delta, pending))
+            })
+            .await
+            .map_err(|e| SyncError::Config(format!("retry log task panicked: {e}")))??;
+            if still_pending {
+                next_pending.push((log_entry, plain_delta));
+            } else {
+                applied_cursors.insert(log_entry.device_id, log_entry.seq);
+                report.pulled_logs += 1;
+                made_progress = true;
+            }
+        }
+        if !next_pending.is_empty() && !made_progress {
+            let (first, _) = &next_pending[0];
+            return Err(SyncError::Integrity(format!(
+                "remote log {} seq {} is missing causal prerequisites",
+                encode_hex(&first.device_id),
+                first.seq
+            )));
+        }
+        pending_logs = next_pending;
     }
     Ok(applied_cursors)
 }
@@ -276,6 +314,7 @@ where
     let secrets = converged.secrets.clone();
     let snap_owned = crdt_snapshot.map(|s| s.to_vec());
     let cursors_owned = peer_cursors.clone();
+    let scope_owned = remote_scope.map(str::to_string);
     let counts = tokio::task::spawn_blocking(move || {
         let counts = v_proj.apply_synced_projection(&SyncedProjection {
             files: &files,
@@ -288,8 +327,9 @@ where
             peer_cursors: &cursors_owned,
         })?;
         if let Some(epoch) = snapshot_epoch {
-            save_local_snapshot_epoch(&v_proj, epoch)?;
+            save_local_snapshot_epoch_scoped(&v_proj, scope_owned.as_deref(), epoch)?;
         }
+        save_scoped_peer_cursors(&v_proj, scope_owned.as_deref(), &cursors_owned)?;
         Ok::<_, SyncError>(counts)
     })
     .await
@@ -299,12 +339,66 @@ where
     Ok(())
 }
 
+pub(crate) async fn persist_unprojected_sync_state(
+    vault: &Arc<Vault>,
+    crdt: &Arc<VaultCrdt>,
+    need_snapshot: bool,
+    cursors: &BTreeMap<[u8; 16], u64>,
+    snapshot_epoch: Option<u64>,
+    scope: Option<String>,
+) -> Result<(), SyncError> {
+    if !need_snapshot && cursors.is_empty() && snapshot_epoch.is_none() {
+        return Ok(());
+    }
+    let c_snap = Arc::clone(crdt);
+    let v_save = Arc::clone(vault);
+    let cursors_owned = cursors.clone();
+    tokio::task::spawn_blocking(move || {
+        let new_snapshot = need_snapshot
+            .then(|| c_snap.export_snapshot())
+            .transpose()?;
+        if new_snapshot.is_some() || !cursors_owned.is_empty() {
+            v_save.save_sync_state_batch(new_snapshot.as_deref(), &cursors_owned)?;
+        }
+        save_scoped_peer_cursors(&v_save, scope.as_deref(), &cursors_owned)?;
+        if let Some(epoch) = snapshot_epoch {
+            save_local_snapshot_epoch_scoped(&v_save, scope.as_deref(), epoch)?;
+        }
+        Ok::<_, SyncError>(())
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("save sync state task panicked: {e}")))?
+}
+
+pub(crate) async fn update_remote_mirror_hashes(
+    vault: &Arc<Vault>,
+    scope: Option<String>,
+    profile_id: Option<String>,
+) -> Result<(), SyncError> {
+    let Some(scope) = scope else {
+        return Ok(());
+    };
+    let v_hash = Arc::clone(vault);
+    tokio::task::spawn_blocking(move || {
+        if let Some(snap) = v_hash.load_crdt_snapshot()? {
+            let hash = *blake3::hash(&snap).as_bytes();
+            save_remote_mirror_hash(&v_hash, &scope, &hash)?;
+            if let Some(pid) = profile_id {
+                save_remote_mirror_hash(&v_hash, &pid, &hash)?;
+            }
+        }
+        Ok::<_, SyncError>(())
+    })
+    .await
+    .map_err(|e| SyncError::Config(format!("save mirror hash task panicked: {e}")))?
+}
+
 pub(crate) async fn ensure_remote_header_op(
     vault: &Arc<Vault>,
     op: &Operator,
 ) -> Result<bool, SyncError> {
     if op.exists(REMOTE_HEADER_PATH).await? {
-        let remote_bytes = op.read(REMOTE_HEADER_PATH).await?.to_vec();
+        let remote_bytes = read_bounded_remote(op, REMOTE_HEADER_PATH, 32 * 1024).await?;
         let expected_id = vault.vault_id();
         tokio::task::spawn_blocking(move || {
             let remote_header = VaultHeader::from_bytes(&remote_bytes)?;
@@ -360,6 +454,7 @@ pub(crate) async fn list_unseen_peer_logs_op(
     op: &Operator,
     my_device_id: &[u8; 16],
     snapshot_cursors: &BTreeMap<[u8; 16], u64>,
+    remote_scope: Option<&str>,
 ) -> Result<Vec<RemoteLogEntry>, SyncError> {
     if !op.exists(REMOTE_LOGS_PREFIX).await? {
         return Ok(Vec::new());
@@ -367,9 +462,11 @@ pub(crate) async fn list_unseen_peer_logs_op(
 
     let entries = op.list_with(REMOTE_LOGS_PREFIX).recursive(true).await?;
     let v = Arc::clone(vault);
-    let cursors = tokio::task::spawn_blocking(move || v.load_all_peer_sync_cursors())
-        .await
-        .map_err(|e| SyncError::Config(format!("load cursors task panicked: {e}")))??;
+    let scope_owned = remote_scope.map(str::to_string);
+    let cursors =
+        tokio::task::spawn_blocking(move || load_scoped_peer_cursors(&v, scope_owned.as_deref()))
+            .await
+            .map_err(|e| SyncError::Config(format!("load cursors task panicked: {e}")))??;
 
     let mut pending = Vec::new();
     for entry in entries {

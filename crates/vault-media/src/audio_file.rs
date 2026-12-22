@@ -2,8 +2,8 @@
 //! and streaming playback over `EncryptedRangeServer` + `AudioPlaybackHandle`.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -11,7 +11,13 @@ use uuid::Uuid;
 use vault_store::Vault;
 
 use crate::{
-    MediaError, audio::AudioGainState, audio_player::AudioPlaybackHandle,
+    MediaError,
+    audio::AudioGainState,
+    audio_player::AudioPlaybackHandle,
+    proc_util::{
+        DEFAULT_PROBE_TIMEOUT, MAX_COVER_STDOUT_BYTES, MAX_PROBE_STDOUT_BYTES, run_command_bounded,
+        safe_ffmpeg_path_arg, trusted_cmd, validate_loopback_stream_url,
+    },
     range_server::EncryptedRangeServer,
 };
 
@@ -52,7 +58,8 @@ pub struct EncryptedAudioSession {
 impl EncryptedAudioSession {
     pub fn open(vault: Arc<Vault>, file_id: Uuid) -> Result<Self, MediaError> {
         let server = EncryptedRangeServer::start(vault, file_id)?;
-        let probe = probe_audio_input(&server.url()).unwrap_or_default();
+        validate_loopback_stream_url(&server.url())?;
+        let probe = probe_audio_input(OsStr::new(&server.url()), true).unwrap_or_default();
         Ok(Self { server, probe })
     }
 
@@ -72,39 +79,31 @@ impl EncryptedAudioSession {
 
 /// Probe a local audio file prior to import.
 pub fn probe_audio_path(path: &Path) -> Result<AudioFileProbe, MediaError> {
-    probe_audio_input(&path.to_string_lossy())
+    let arg = safe_ffmpeg_path_arg(path);
+    probe_audio_input(&arg, false)
 }
 
 /// Extract embedded album artwork from a local audio file as PNG bytes in memory.
 pub fn extract_audio_cover_path(path: &Path) -> Result<Vec<u8>, MediaError> {
-    let mut cmd = Command::new("ffmpeg");
-    cmd.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        &path.to_string_lossy(),
-        "-an",
-        "-frames:v",
-        "1",
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "png",
-        "pipe:1",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null());
-    crate::no_window(&mut cmd);
-
-    let output = cmd
-        .output()
-        .map_err(|e| MediaError::Video(format!("failed to extract audio cover: {e}")))?;
-    if !output.status.success() || output.stdout.is_empty() {
+    let arg = safe_ffmpeg_path_arg(path);
+    let mut cmd = trusted_cmd("ffmpeg")?;
+    cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&arg)
+        .args([
+            "-an",
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "pipe:1",
+        ]);
+    let stdout = run_command_bounded(cmd, MAX_COVER_STDOUT_BYTES, DEFAULT_PROBE_TIMEOUT)?;
+    if stdout.is_empty() {
         return Err(MediaError::Video("no embedded cover art".into()));
     }
-    Ok(output.stdout)
+    Ok(stdout)
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,10 +130,10 @@ struct FfprobeAudioFormat {
     tags: BTreeMap<String, String>,
 }
 
-fn probe_audio_input(input: &str) -> Result<AudioFileProbe, MediaError> {
-    let mut cmd = Command::new("ffprobe");
+fn probe_audio_input(input: &OsStr, is_loopback_http: bool) -> Result<AudioFileProbe, MediaError> {
+    let mut cmd = trusted_cmd("ffprobe")?;
     cmd.args(["-v", "error"]);
-    if input.starts_with("http://") {
+    if is_loopback_http {
         cmd.args(["-multiple_requests", "1"]);
     }
     cmd.args([
@@ -142,17 +141,11 @@ fn probe_audio_input(input: &str) -> Result<AudioFileProbe, MediaError> {
         "stream=codec_type,codec_name,sample_rate,channels,duration:format=duration,bit_rate:format_tags=title,artist,album",
         "-of",
         "json",
-        input,
     ]);
-    crate::no_window(&mut cmd);
-    let output = cmd
-        .output()
-        .map_err(|e| MediaError::Video(format!("ffprobe audio failed: {e}")))?;
-    if !output.status.success() {
-        return Err(MediaError::Video("ffprobe audio stream unreadable".into()));
-    }
+    cmd.arg(input);
+    let stdout = run_command_bounded(cmd, MAX_PROBE_STDOUT_BYTES, DEFAULT_PROBE_TIMEOUT)?;
 
-    let parsed: FfprobeAudioJson = serde_json::from_slice(&output.stdout)
+    let parsed: FfprobeAudioJson = serde_json::from_slice(&stdout)
         .map_err(|e| MediaError::Video(format!("invalid audio ffprobe json: {e}")))?;
     let stream = parsed
         .streams

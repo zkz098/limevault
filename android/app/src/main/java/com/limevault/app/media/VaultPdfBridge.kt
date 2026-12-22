@@ -40,35 +40,41 @@ class VaultPdfProxy(
             val thread = HandlerThread("VaultPdfProxy").apply { start() }
             val handler = Handler(thread.looper)
 
-            val callback = object : ProxyFileDescriptorCallback() {
-                override fun onGetSize(): Long = plainSize
+            try {
+                val callback = object : ProxyFileDescriptorCallback() {
+                    override fun onGetSize(): Long = plainSize
 
-                override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
-                    if (offset >= plainSize || size <= 0) return 0
-                    return try {
-                        val chunk = streamReader.readAt(
-                            offset = offset.toULong(),
-                            length = size.toUInt(),
-                        )
-                        val count = minOf(chunk.size, size)
-                        System.arraycopy(chunk, 0, data, 0, count)
-                        count
-                    } catch (_: Exception) {
-                        throw ErrnoException("onRead", OsConstants.EIO)
+                    override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
+                        if (offset >= plainSize || size <= 0) return 0
+                        return try {
+                            val chunk = streamReader.readAt(
+                                offset = offset.toULong(),
+                                length = size.toUInt(),
+                            )
+                            val count = minOf(chunk.size, size)
+                            System.arraycopy(chunk, 0, data, 0, count)
+                            count
+                        } catch (_: Exception) {
+                            throw ErrnoException("onRead", OsConstants.EIO)
+                        }
+                    }
+
+                    override fun onRelease() {
+                        runCatching { streamReader.close() }
                     }
                 }
 
-                override fun onRelease() {
-                    runCatching { streamReader.close() }
-                }
+                val pfd = storageManager.openProxyFileDescriptor(
+                    ParcelFileDescriptor.MODE_READ_ONLY,
+                    callback,
+                    handler,
+                )
+                return VaultPdfProxy(pfd, streamReader, thread)
+            } catch (t: Throwable) {
+                runCatching { streamReader.close() }
+                thread.quitSafely()
+                throw t
             }
-
-            val pfd = storageManager.openProxyFileDescriptor(
-                ParcelFileDescriptor.MODE_READ_ONLY,
-                callback,
-                handler,
-            )
-            return VaultPdfProxy(pfd, streamReader, thread)
         }
     }
 }

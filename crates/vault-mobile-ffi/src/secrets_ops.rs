@@ -71,11 +71,13 @@ pub struct SecretAuditDto {
 #[uniffi::export]
 impl VaultSession {
     pub fn list_secrets(&self) -> Result<Vec<SecretEntryDto>, MobileError> {
+        self.ensure_open()?;
         let entries = self.vault_ref().list_secrets(false)?;
         Ok(entries.iter().map(SecretEntryDto::from_entry).collect())
     }
 
     pub fn search_secrets(&self, query: String) -> Result<Vec<SecretEntryDto>, MobileError> {
+        self.ensure_open()?;
         let entries = self.vault_ref().search_secrets(&query)?;
         Ok(entries.iter().map(SecretEntryDto::from_entry).collect())
     }
@@ -95,6 +97,7 @@ impl VaultSession {
         tags: Vec<String>,
         favorite: bool,
     ) -> Result<SecretEntryDto, MobileError> {
+        self.ensure_open()?;
         let mut entry = SecretEntry::new_login(title, username, password);
         entry.kind = SecretKind::parse(&kind);
         if let Some(raw_id) = id.filter(|s| !s.trim().is_empty()) {
@@ -121,6 +124,7 @@ impl VaultSession {
     }
 
     pub fn delete_secret(&self, secret_id: String) -> Result<bool, MobileError> {
+        self.ensure_open()?;
         let uuid = Uuid::parse_str(secret_id.trim()).map_err(|_| MobileError::InvalidArgument {
             reason: format!("invalid secret UUID: {secret_id}"),
         })?;
@@ -128,6 +132,7 @@ impl VaultSession {
     }
 
     pub fn generate_totp_for_secret(&self, secret_id: String) -> Result<TotpCodeDto, MobileError> {
+        self.ensure_open()?;
         let uuid = Uuid::parse_str(secret_id.trim()).map_err(|_| MobileError::InvalidArgument {
             reason: format!("invalid secret UUID: {secret_id}"),
         })?;
@@ -176,18 +181,22 @@ impl VaultSession {
     }
 
     pub fn export_secrets_json(&self) -> Result<String, MobileError> {
+        self.ensure_open()?;
         Ok(self.vault_ref().export_secrets_json()?)
     }
 
     pub fn import_secrets_json(&self, json: String) -> Result<u32, MobileError> {
+        self.ensure_open()?;
         Ok(self.vault_ref().import_secrets_json(&json)? as u32)
     }
 
     pub fn export_secrets_csv(&self) -> Result<String, MobileError> {
+        self.ensure_open()?;
         Ok(self.vault_ref().export_secrets_csv()?)
     }
 
     pub fn import_secrets_csv(&self, csv: String) -> Result<u32, MobileError> {
+        self.ensure_open()?;
         Ok(self.vault_ref().import_secrets_csv(&csv)? as u32)
     }
 
@@ -195,6 +204,7 @@ impl VaultSession {
         &self,
         origin: String,
     ) -> Result<Vec<SecretEntryDto>, MobileError> {
+        self.ensure_open()?;
         let entries = self.vault_ref().find_secrets_for_origin(&origin)?;
         Ok(entries.iter().map(SecretEntryDto::from_entry).collect())
     }
@@ -204,6 +214,7 @@ impl VaultSession {
         package_name: String,
         web_domain: Option<String>,
     ) -> Result<Vec<SecretEntryDto>, MobileError> {
+        self.ensure_open()?;
         let entries = self
             .vault_ref()
             .match_autofill_secrets(web_domain.as_deref(), Some(package_name.as_str()))?;

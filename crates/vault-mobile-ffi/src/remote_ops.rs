@@ -14,7 +14,8 @@ use vault_sync::{
 };
 
 use crate::error::MobileError;
-use crate::sync_ops::{from_remote_config, to_remote_config, to_sync_result};
+use crate::session::VaultSession;
+use crate::sync_ops::{from_remote_config, shared_runtime, to_remote_config, to_sync_result};
 use crate::types::{
     MultiSyncResultDto, OAuthStartDto, RemoteProfileDto, RemoteSyncConfig, RemoteSyncOutcomeDto,
     SyncProgressDto, SyncProgressListener, SyncRuntimeEnvDto, TransferPolicyDto,
@@ -151,6 +152,114 @@ pub async fn run_sync_all(
         succeeded_count,
         failed_count,
     })
+}
+
+#[uniffi::export]
+impl VaultSession {
+    pub fn get_transfer_policy(&self) -> Result<TransferPolicyDto, MobileError> {
+        self.ensure_open()?;
+        load_policy(&self.vault)
+    }
+
+    pub fn set_transfer_policy(&self, policy: TransferPolicyDto) -> Result<(), MobileError> {
+        self.ensure_open()?;
+        save_policy(&self.vault, policy)
+    }
+
+    pub fn list_remote_profiles(&self) -> Result<Vec<RemoteProfileDto>, MobileError> {
+        self.ensure_open()?;
+        list_profiles(&self.vault)
+    }
+
+    pub fn upsert_remote_profile(
+        &self,
+        id: Option<String>,
+        name: String,
+        is_primary: bool,
+        enabled: bool,
+        config: RemoteSyncConfig,
+    ) -> Result<String, MobileError> {
+        self.ensure_open()?;
+        upsert_profile(&self.vault, id, name, is_primary, enabled, config)
+    }
+
+    pub fn remove_remote_profile(&self, profile_id: String) -> Result<bool, MobileError> {
+        self.ensure_open()?;
+        delete_profile(&self.vault, &profile_id)
+    }
+
+    pub fn set_primary_remote_profile(&self, profile_id: String) -> Result<bool, MobileError> {
+        self.ensure_open()?;
+        promote_profile(&self.vault, &profile_id)
+    }
+
+    pub fn sync_all_remotes(
+        &self,
+        env: SyncRuntimeEnvDto,
+    ) -> Result<MultiSyncResultDto, MobileError> {
+        self.ensure_open()?;
+        let vault = Arc::clone(&self.vault);
+        let cancel = Arc::clone(&self.sync_cancel);
+        let lock = Arc::clone(&self.sync_lock);
+        shared_runtime()?.block_on(async {
+            let _guard = lock.lock().await;
+            run_sync_all(vault, env, Some(cancel), None).await
+        })
+    }
+
+    pub fn sync_all_remotes_with_progress(
+        &self,
+        env: SyncRuntimeEnvDto,
+        listener: Arc<dyn SyncProgressListener>,
+    ) -> Result<MultiSyncResultDto, MobileError> {
+        self.ensure_open()?;
+        let vault = Arc::clone(&self.vault);
+        let cancel = Arc::clone(&self.sync_cancel);
+        let lock = Arc::clone(&self.sync_lock);
+        shared_runtime()?.block_on(async {
+            let _guard = lock.lock().await;
+            run_sync_all(vault, env, Some(cancel), Some(listener)).await
+        })
+    }
+
+    pub fn start_oauth_pkce(
+        &self,
+        provider: String,
+        client_id: String,
+        redirect_uri: String,
+    ) -> Result<OAuthStartDto, MobileError> {
+        self.ensure_open()?;
+        build_oauth_start(&provider, &client_id, &redirect_uri)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_oauth_pkce(
+        &self,
+        provider: String,
+        client_id: String,
+        client_secret: Option<String>,
+        redirect_uri: String,
+        code: String,
+        code_verifier: String,
+        profile_name: String,
+        is_primary: bool,
+        remote_root: String,
+    ) -> Result<String, MobileError> {
+        self.ensure_open()?;
+        let vault = Arc::clone(&self.vault);
+        shared_runtime()?.block_on(complete_oauth_and_save_profile(
+            vault,
+            &provider,
+            &client_id,
+            client_secret,
+            &redirect_uri,
+            &code,
+            &code_verifier,
+            profile_name,
+            is_primary,
+            remote_root,
+        ))
+    }
 }
 
 pub fn build_oauth_start(

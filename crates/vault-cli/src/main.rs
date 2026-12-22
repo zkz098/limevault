@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
-use vault_crypto::{Argon2Params, RecoveryKey};
+use vault_crypto::Argon2Params;
 use vault_store::Vault;
 use vault_sync::{SyncEngine, clone_from_remote, save_remote_config};
 
@@ -36,7 +36,7 @@ use crate::{
     secrets_cmd::{PassAction, run_pass},
     security_cmd::{
         DuressAction, KeyfileAction, SharesAction, TrashAction, run_duress, run_keyfile, run_note,
-        run_rename, run_rotate_recovery, run_shares, run_trash,
+        run_passwd, run_rename, run_rotate_recovery, run_shares, run_trash,
     },
     update_cmd::{UpdateAction, run_update},
 };
@@ -47,6 +47,9 @@ use crate::{
     about = "LimeVault CLI (pure-Rust crypto, encrypted redb, media pipeline & sync)"
 )]
 struct Cli {
+    /// Read vault password from stdin (first line) instead of passing via argv/env
+    #[arg(long, global = true, default_value_t = false)]
+    password_stdin: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -274,44 +277,69 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    let from_stdin = cli.password_stdin;
     match cli.command {
         Command::Init {
             vault_dir,
             password,
             fast_kdf,
-        } => cmd_init(&vault_dir, &password, fast_kdf),
+        } => cmd_init(
+            &vault_dir,
+            &security_cmd::resolve_cli_secret(password, from_stdin)?,
+            fast_kdf,
+        ),
         Command::Import {
             vault_dir,
             source,
             virtual_path,
             password,
-        } => cmd_import(&vault_dir, &source, virtual_path.as_deref(), &password),
+        } => cmd_import(
+            &vault_dir,
+            &source,
+            virtual_path.as_deref(),
+            &security_cmd::resolve_cli_secret(password, from_stdin)?,
+        ),
         Command::Ls {
             vault_dir,
             password,
-        } => cmd_ls(&vault_dir, &password),
+        } => cmd_ls(
+            &vault_dir,
+            &security_cmd::resolve_cli_secret(password, from_stdin)?,
+        ),
         Command::Export {
             vault_dir,
             file_id,
             dest,
             password,
-        } => cmd_export(&vault_dir, file_id, &dest, &password),
+        } => cmd_export(
+            &vault_dir,
+            file_id,
+            &dest,
+            &security_cmd::resolve_cli_secret(password, from_stdin)?,
+        ),
         Command::Delete {
             vault_dir,
             file_id,
             password,
-        } => cmd_delete(&vault_dir, file_id, &password),
+        } => cmd_delete(
+            &vault_dir,
+            file_id,
+            &security_cmd::resolve_cli_secret(password, from_stdin)?,
+        ),
         Command::Verify {
             vault_dir,
             password,
-        } => cmd_verify(&vault_dir, &password),
+        } => cmd_verify(
+            &vault_dir,
+            &security_cmd::resolve_cli_secret(password, from_stdin)?,
+        ),
         Command::Passwd {
             vault_dir,
             password,
             recovery_key,
             new_password,
             fast_kdf,
-        } => cmd_passwd(
+        } => run_passwd(
             &vault_dir,
             password.as_deref(),
             recovery_key.as_deref(),
@@ -508,31 +536,6 @@ fn cmd_verify(vault_dir: &PathBuf, password: &str) -> Result<(), Box<dyn std::er
     if !report.is_ok() {
         return Err("vault integrity check failed".into());
     }
-    Ok(())
-}
-
-fn cmd_passwd(
-    vault_dir: &PathBuf,
-    password: Option<&str>,
-    recovery_key: Option<&str>,
-    new_password: &str,
-    fast_kdf: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut vault = match (password, recovery_key) {
-        (Some(pw), _) => Vault::open_with_password(vault_dir, pw.as_bytes())?,
-        (None, Some(rk)) => {
-            let parsed = RecoveryKey::from_display_string(rk)?;
-            Vault::open_with_recovery_key(vault_dir, &parsed)?
-        }
-        (None, None) => return Err("provide either --password or --recovery-key".into()),
-    };
-    let params = if fast_kdf {
-        Argon2Params::fast_for_tests()
-    } else {
-        Argon2Params::default()
-    };
-    vault.change_password(new_password.as_bytes(), params)?;
-    println!("Password updated successfully (vault data was not re-encrypted).");
     Ok(())
 }
 

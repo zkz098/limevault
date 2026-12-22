@@ -249,6 +249,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlockWithPassword(password: String) {
+        if (_uiState.value.isBusy) return
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             runCatching {
@@ -268,6 +269,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlockWithRecoveryKey(rawInput: String) {
+        if (_uiState.value.isBusy) return
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             runCatching {
@@ -290,14 +292,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlockWithKeyfileUri(uri: Uri) {
+        if (_uiState.value.isBusy) return
         val resolver = getApplication<Application>().contentResolver
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException("无法读取密钥文件")
-                    openVaultWithKeyfileBytes(vaultDir, bytes)
+                    val bytes = resolver.openInputStream(uri)?.use {
+                        readBytesCapped(it, MAX_KEYFILE_BYTES)
+                    } ?: throw IllegalStateException("无法读取密钥文件")
+                    try {
+                        openVaultWithKeyfileBytes(vaultDir, bytes)
+                    } finally {
+                        bytes.fill(0)
+                    }
                 }
             }.onSuccess { unlocked ->
                 onSessionUnlocked(unlocked)
@@ -314,13 +322,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlockWithBiometrics(activity: FragmentActivity) {
+        if (_uiState.value.isBusy) return
         biometricKeystore.unlockVmk(
             activity = activity,
             onSuccess = { vmk ->
                 viewModelScope.launch {
                     _uiState.update { it.copy(isBusy = true, errorMessage = null) }
                     runCatching {
-                        withContext(Dispatchers.IO) { openVaultWithVmk(vaultDir, vmk) }
+                        withContext(Dispatchers.IO) {
+                            try {
+                                openVaultWithVmk(vaultDir, vmk)
+                            } finally {
+                                vmk.fill(0)
+                            }
+                        }
                     }.onSuccess { unlocked ->
                         onSessionUnlocked(unlocked)
                     }.onFailure { err ->
@@ -337,13 +352,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun enrollBiometrics(activity: FragmentActivity) {
         val active = session ?: return
         val vmk = active.exportVmkBytes()
+        if (vmk.isEmpty()) return
         biometricKeystore.enrollVmk(
             activity = activity,
             vmkBytes = vmk,
             onSuccess = {
+                vmk.fill(0)
                 _uiState.update { it.copy(isBiometricEnrolled = true, statusMessage = "已启用硬件生物识别解锁") }
             },
-            onError = { msg -> _uiState.update { it.copy(errorMessage = msg) } },
+            onError = { msg ->
+                vmk.fill(0)
+                _uiState.update { it.copy(errorMessage = msg) }
+            },
         )
     }
 
@@ -393,6 +413,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val old = session
         session = null
         VaultAutofillSessionStore.clear()
+        old?.invalidate()
         old?.close()
         imageLoader.memoryCache?.clear()
         ThumbHashCache.clear()
@@ -412,7 +433,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun onSessionUnlocked(unlocked: VaultSession) {
+        val prev = session
         session = unlocked
+        prev?.invalidate()
+        prev?.close()
         VaultAutofillSessionStore.setSession(unlocked)
         _uiState.update {
             it.copy(
@@ -1334,9 +1358,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 withContext(Dispatchers.IO) {
                     val bytes = generateKeyfileBytes()
-                    resolver.openOutputStream(saveUri)?.use { it.write(bytes) }
-                        ?: throw IllegalStateException("无法写入密钥文件")
-                    active.addKeyfileSlot(label.ifBlank { "Android Keyfile" }, bytes)
+                    try {
+                        resolver.openOutputStream(saveUri)?.use { it.write(bytes) }
+                            ?: throw IllegalStateException("无法写入密钥文件")
+                        active.addKeyfileSlot(label.ifBlank { "Android Keyfile" }, bytes)
+                    } finally {
+                        bytes.fill(0)
+                    }
                 }
             }.onSuccess {
                 _uiState.update { it.copy(hasKeyfileSlots = true, statusMessage = "已生成并注册密钥文件槽位") }
@@ -1351,9 +1379,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException("无法读取密钥文件")
-                    active.addKeyfileSlot(label.ifBlank { "Keyfile" }, bytes)
+                    val bytes = resolver.openInputStream(uri)?.use {
+                        readBytesCapped(it, MAX_KEYFILE_BYTES)
+                    } ?: throw IllegalStateException("无法读取密钥文件")
+                    try {
+                        active.addKeyfileSlot(label.ifBlank { "Keyfile" }, bytes)
+                    } finally {
+                        bytes.fill(0)
+                    }
                 }
             }.onSuccess {
                 _uiState.update { it.copy(hasKeyfileSlots = true, statusMessage = "已注册密钥文件槽位") }
@@ -1464,7 +1497,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val MAX_IN_MEMORY_IMAGE_BYTES = 24L * 1024L * 1024L
+        private const val MAX_KEYFILE_BYTES = 1024 * 1024
         private const val STREAM_CHUNK_BYTES = 256 * 1024
+
+        private fun readBytesCapped(stream: java.io.InputStream, maxBytes: Int): ByteArray {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw IllegalStateException("密钥文件过大（最大 ${maxBytes / 1024} KiB）")
+                }
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
     }
 }
 

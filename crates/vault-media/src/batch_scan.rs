@@ -226,33 +226,10 @@ fn walk_directory(
                 seen_paths,
                 result,
             );
-        } else if is_symlink && let Ok(meta) = fs::metadata(&path) {
-            if meta.is_dir() && options.recursive {
-                walk_directory(
-                    base_dir,
-                    &path,
-                    root_name,
-                    options,
-                    seen_paths,
-                    visited_dirs,
-                    depth + 1,
-                    result,
-                );
-            } else if meta.is_file() {
-                let key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                let rel_vpath = build_folder_virtual_path(base_dir, &path, root_name);
-                let album_name = build_folder_album_name(base_dir, &path, root_name);
-                collect_single_file(
-                    &path,
-                    key,
-                    meta.len(),
-                    Some(rel_vpath),
-                    Some(album_name),
-                    options,
-                    seen_paths,
-                    result,
-                );
-            }
+        } else if is_symlink {
+            // Skip symlinks during recursive directory walks so external targets cannot be
+            // pulled into post-import Delete / ShredAndDelete cleanup.
+            continue;
         }
     }
 }
@@ -388,6 +365,29 @@ fn shred_file_contents(path: &Path) -> io::Result<()> {
         return Ok(());
     }
     let mut file = OpenOptions::new().write(true).open(path)?;
+    let fd_meta = file.metadata()?;
+    if !fd_meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "target is not a regular file",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "file changed during shred open (possible symlink race)",
+            ));
+        }
+        if fd_meta.nlink() > 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "refusing to zero-overwrite hardlinked file",
+            ));
+        }
+    }
     file.seek(SeekFrom::Start(0))?;
     let zeros = [0u8; 64 * 1024];
     let mut remaining = total_len;

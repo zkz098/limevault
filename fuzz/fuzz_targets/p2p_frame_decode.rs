@@ -2,7 +2,8 @@
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use vault_sync::p2p_protocol::{P2pFrame, decode_frame_bytes, encode_frame_bytes};
+use vault_sync::p2p_auth::{compute_auth_proof, verify_auth_proof};
+use vault_sync::p2p_protocol::{decode_frame_bytes, encode_frame_bytes, P2pFrame};
 
 #[derive(Debug, Arbitrary)]
 enum FuzzP2pFrame {
@@ -84,6 +85,14 @@ fuzz_target!(|input: P2pFuzzInput| match input {
         if let Ok((frame, consumed)) = decode_frame_bytes(&data) {
             assert!(consumed <= data.len());
             let _ = encode_frame_bytes(&frame);
+        }
+        if data.len() >= 96 {
+            let key: [u8; 32] = data[..32].try_into().unwrap();
+            let vid: [u8; 16] = data[32..48].try_into().unwrap();
+            let bind: [u8; 32] = data[48..80].try_into().unwrap();
+            let nonce: [u8; 32] = [0xAA; 32];
+            let proof = compute_auth_proof(&key, 1, &vid, &bind, &nonce, &nonce);
+            assert!(verify_auth_proof(&proof, &proof));
         }
     }
     P2pFuzzInput::Structured {

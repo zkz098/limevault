@@ -15,6 +15,7 @@ mod gallery_model;
 mod i18n;
 mod import_ui;
 mod lan_drop_server;
+mod lan_drop_tls;
 mod lan_drop_ui;
 mod mount_ui;
 mod organize_ui;
@@ -71,7 +72,7 @@ use crate::{
     p2p_ui::{P2pRuntime, stop_p2p_on_lock, wire_p2p_callbacks},
     recent::load_recent_vaults,
     scrub_ui::{ScrubRuntime, cancel_scrub_on_lock, wire_scrub_callbacks},
-    secrets_ui::wire_secrets_callbacks,
+    secrets_ui::{reset_secrets_on_lock, wire_secrets_callbacks},
     security_ui::{SecurityRuntime, clear_clipboard_on_lock, wire_security_callbacks},
     settings_ui::{
         refresh_recent_vaults_ui, refresh_settings_runtime_info, save_current_settings,
@@ -154,10 +155,15 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_clone_remote_callbacks(&ui, Arc::clone(&vault_slot));
     let sync_runtime = Rc::new(wire_sync_callbacks(&ui, Arc::clone(&vault_slot)));
     let scrub_runtime = Rc::new(wire_scrub_callbacks(&ui, Arc::clone(&vault_slot)));
-    let lan_drop_runtime = Rc::new(wire_lan_drop_callbacks(&ui, Arc::clone(&vault_slot)));
+    let lan_drop_runtime = Rc::new(wire_lan_drop_callbacks(
+        &ui,
+        Arc::clone(&vault_slot),
+        Rc::clone(&security_runtime),
+    ));
     let mount_runtime = wire_mount_callbacks(&ui, Arc::clone(&vault_slot));
     let p2p_runtime = wire_p2p_callbacks(&ui, Arc::clone(&vault_slot));
-    let _secrets_runtime = wire_secrets_callbacks(&ui, Arc::clone(&vault_slot));
+    let _secrets_runtime =
+        wire_secrets_callbacks(&ui, Arc::clone(&vault_slot), Rc::clone(&security_runtime));
     wire_dedupe_callbacks(&ui, Arc::clone(&vault_slot));
     wire_storage_callbacks(&ui, vault_slot);
     wire_settings_callbacks(&ui, Rc::clone(&state));
@@ -314,6 +320,7 @@ fn wire_lock_callback(
 
         if let Some(ui) = ui_weak.upgrade() {
             state.media_viewer.reset_on_close_or_lock(&ui);
+            reset_secrets_on_lock(&ui);
             clear_clipboard_on_lock(&runtimes.security, &ui);
             cancel_sync_on_lock(&runtimes.sync, &ui);
             cancel_scrub_on_lock(&runtimes.scrub, &ui);
@@ -322,6 +329,7 @@ fn wire_lock_callback(
             stop_p2p_on_lock(&runtimes.p2p, &ui);
             close_dedupe_on_lock(&ui);
             close_and_cancel_import_on_lock(&ui, &import_cancel);
+            ui.set_created_recovery_key("".into());
             let ex = ui.global::<VaultExtras>();
             ex.set_drag_hovering(false);
             ex.set_trash_view(false);

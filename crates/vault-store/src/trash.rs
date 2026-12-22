@@ -353,9 +353,17 @@ impl Vault {
     }
 }
 
-fn sanitize_filename(raw: &str) -> String {
-    raw.trim()
+/// Sanitize an untrusted file name into a single safe basename (never `.` or `..` or empty).
+pub fn sanitize_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
         .chars()
-        .filter(|&c| c != '/' && c != '\\' && c != '\0')
-        .collect()
+        .filter(|&c| c != '/' && c != '\\' && c != '\0' && !c.is_control())
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        "unnamed".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }

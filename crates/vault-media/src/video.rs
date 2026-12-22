@@ -1,6 +1,7 @@
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Stdio};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -12,6 +13,10 @@ use crate::{
     audio::AudioGainState,
     audio_player::AudioPlaybackHandle,
     image_pipe::{RgbaImageBuf, fit_dimensions},
+    proc_util::{
+        DEFAULT_PROBE_TIMEOUT, MAX_COVER_STDOUT_BYTES, MAX_PROBE_STDOUT_BYTES, run_command_bounded,
+        safe_ffmpeg_path_arg, trusted_cmd, validate_loopback_stream_url,
+    },
     range_server::EncryptedRangeServer,
     subtitles::{
         SubtitleCue, SubtitleTrackInfo, extract_subtitle_cues_from_url,
@@ -75,7 +80,8 @@ impl EncryptedVideoSession {
     /// Open an encrypted video from `vault` and probe its dimensions, FPS, and duration.
     pub fn open(vault: Arc<Vault>, file_id: Uuid) -> Result<Self, MediaError> {
         let server = EncryptedRangeServer::start(vault, file_id)?;
-        let probe = probe_video_input(&server.url())?;
+        validate_loopback_stream_url(&server.url())?;
+        let probe = probe_video_input(OsStr::new(&server.url()), true)?;
         Ok(Self { server, probe })
     }
 
@@ -138,7 +144,7 @@ impl EncryptedVideoSession {
         } else {
             format!("scale={out_w}:{out_h}:flags=fast_bilinear,fps={fps:.3}")
         };
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = trusted_cmd("ffmpeg")?;
         cmd.args([
             "-hide_banner",
             "-loglevel",
@@ -164,7 +170,6 @@ impl EncryptedVideoSession {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-        crate::no_window(&mut cmd);
         let mut child = cmd
             .spawn()
             .map_err(|e| MediaError::Video(format!("failed to spawn ffmpeg: {e}")))?;
@@ -248,12 +253,14 @@ impl Drop for VideoFrameReader {
 
 /// Probe a local video file prior to import (width, height, duration, fps).
 pub fn probe_video_path(path: &Path) -> Result<VideoProbe, MediaError> {
-    probe_video_input(&path.to_string_lossy())
+    let arg = safe_ffmpeg_path_arg(path);
+    probe_video_input(&arg, false)
 }
 
 /// Extract a single PNG keyframe poster from a local video file directly into memory.
 pub fn extract_video_poster_path(path: &Path, seek_secs: f64) -> Result<Vec<u8>, MediaError> {
-    extract_video_poster_input(&path.to_string_lossy(), seek_secs)
+    let arg = safe_ffmpeg_path_arg(path);
+    extract_video_poster_input(&arg, seek_secs)
 }
 
 /// Format milliseconds as `MM:SS` or `HH:MM:SS` for gallery badges and player controls.
@@ -290,10 +297,10 @@ struct FfprobeFormat {
     duration: Option<String>,
 }
 
-fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
-    let mut cmd = Command::new("ffprobe");
+fn probe_video_input(input: &OsStr, is_loopback_http: bool) -> Result<VideoProbe, MediaError> {
+    let mut cmd = trusted_cmd("ffprobe")?;
     cmd.args(["-v", "error"]);
-    if input.starts_with("http://") {
+    if is_loopback_http {
         cmd.args(["-multiple_requests", "1"]);
     }
     cmd.args([
@@ -301,19 +308,11 @@ fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
         "stream=codec_type,width,height,r_frame_rate,duration:format=duration",
         "-of",
         "json",
-        input,
     ]);
-    crate::no_window(&mut cmd);
-    let output = cmd
-        .output()
-        .map_err(|e| MediaError::Video(format!("failed to run ffprobe: {e}")))?;
+    cmd.arg(input);
+    let stdout = run_command_bounded(cmd, MAX_PROBE_STDOUT_BYTES, DEFAULT_PROBE_TIMEOUT)?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(MediaError::Video(format!("ffprobe failed: {stderr}")));
-    }
-
-    let parsed: FfprobeJson = serde_json::from_slice(&output.stdout)
+    let parsed: FfprobeJson = serde_json::from_slice(&stdout)
         .map_err(|e| MediaError::Video(format!("invalid ffprobe json: {e}")))?;
     let stream = parsed
         .streams
@@ -353,8 +352,8 @@ fn probe_video_input(input: &str) -> Result<VideoProbe, MediaError> {
     })
 }
 
-fn extract_video_poster_input(input: &str, seek_secs: f64) -> Result<Vec<u8>, MediaError> {
-    let mut cmd = Command::new("ffmpeg");
+fn extract_video_poster_input(input: &OsStr, seek_secs: f64) -> Result<Vec<u8>, MediaError> {
+    let mut cmd = trusted_cmd("ffmpeg")?;
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -362,7 +361,8 @@ fn extract_video_poster_input(input: &str, seek_secs: f64) -> Result<Vec<u8>, Me
         "-ss",
         &format!("{:.3}", seek_secs.max(0.0)),
         "-i",
-        input,
+    ]);
+    cmd.arg(input).args([
         "-frames:v",
         "1",
         "-f",
@@ -371,15 +371,11 @@ fn extract_video_poster_input(input: &str, seek_secs: f64) -> Result<Vec<u8>, Me
         "png",
         "pipe:1",
     ]);
-    crate::no_window(&mut cmd);
-    let output = cmd
-        .output()
-        .map_err(|e| MediaError::Video(format!("failed to run ffmpeg poster extract: {e}")))?;
-
-    if !output.status.success() || output.stdout.is_empty() {
+    let stdout = run_command_bounded(cmd, MAX_COVER_STDOUT_BYTES, DEFAULT_PROBE_TIMEOUT)?;
+    if stdout.is_empty() {
         return Err(MediaError::Video("ffmpeg produced no poster frame".into()));
     }
-    Ok(output.stdout)
+    Ok(stdout)
 }
 
 fn parse_fraction(raw: &str) -> Option<f64> {

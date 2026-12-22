@@ -8,22 +8,18 @@ use std::sync::{
 use uuid::Uuid;
 use vault_media::EncryptedRangeServer;
 use vault_store::{FileAnnotation, FileRecord, Vault};
+use zeroize::Zeroizing;
 
 use crate::error::MobileError;
 use crate::import::{ImportStreamWriter, import_bytes_into_vault};
-use crate::remote_ops::{
-    build_oauth_start, complete_oauth_and_save_profile, delete_profile, list_profiles, load_policy,
-    promote_profile, run_sync_all, save_policy, upsert_profile,
-};
 use crate::stream_io::FileStreamReader;
 use crate::sync_ops::{
     discover_lan_p2p, get_saved_remote, hydrate_file_from_remote, load_sync_prefs,
     push_file_to_lan_drop, run_sync, save_remote, save_sync_prefs, shared_runtime, sync_p2p,
 };
 use crate::types::{
-    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, MultiSyncResultDto, OAuthStartDto,
-    P2pPeerInfo, RemoteProfileDto, RemoteSyncConfig, SyncPrefsDto, SyncProgressListener,
-    SyncResult, SyncRuntimeEnvDto, TagSummaryItem, TransferPolicyDto, VaultSummary,
+    AlbumItem, FileItem, GalleryFilter, MediaImportMeta, P2pPeerInfo, RemoteSyncConfig,
+    SyncPrefsDto, SyncProgressListener, SyncResult, TagSummaryItem, VaultSummary,
 };
 
 /// Active loopback Range HTTP stream handle for zero-disk-plaintext video/audio playback.
@@ -45,7 +41,9 @@ impl RangeStreamHandle {
 #[derive(uniffi::Object)]
 pub struct VaultSession {
     pub(crate) vault: Arc<Vault>,
-    sync_cancel: Arc<AtomicBool>,
+    pub(crate) sync_cancel: Arc<AtomicBool>,
+    pub(crate) sync_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) closed: Arc<AtomicBool>,
 }
 
 impl VaultSession {
@@ -54,26 +52,53 @@ impl VaultSession {
         Ok(Self {
             vault,
             sync_cancel: Arc::new(AtomicBool::new(false)),
+            sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            closed: Arc::new(AtomicBool::new(false)),
         })
     }
 
     pub(crate) fn vault_ref(&self) -> &Vault {
         &self.vault
     }
+
+    pub(crate) fn ensure_open(&self) -> Result<(), MobileError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(MobileError::InvalidArgument {
+                reason: "vault session is locked".into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl Drop for VaultSession {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.sync_cancel.store(true, Ordering::SeqCst);
+    }
 }
 
 #[uniffi::export]
 impl VaultSession {
+    pub fn invalidate(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.sync_cancel.store(true, Ordering::SeqCst);
+    }
+
     pub fn vault_id(&self) -> String {
         Uuid::from_bytes(self.vault.vault_id()).to_string()
     }
 
     /// Export raw 32-byte VMK so Android Keystore (BiometricPrompt) can seal it in hardware TEE.
     pub fn export_vmk_bytes(&self) -> Vec<u8> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
         self.vault.keys().vmk().as_bytes().to_vec()
     }
 
     pub fn summary(&self) -> Result<VaultSummary, MobileError> {
+        self.ensure_open()?;
         let stats = self.vault.stats()?;
         let trashed_count = self.vault.trashed_count()?;
         Ok(VaultSummary {
@@ -91,6 +116,7 @@ impl VaultSession {
         album_id: Option<String>,
         search_query: Option<String>,
     ) -> Result<Vec<FileItem>, MobileError> {
+        self.ensure_open()?;
         let records = match filter {
             GalleryFilter::Trash => self
                 .vault
@@ -134,6 +160,7 @@ impl VaultSession {
     }
 
     pub fn get_file(&self, file_id: String) -> Result<FileItem, MobileError> {
+        self.ensure_open()?;
         let uuid = parse_uuid(&file_id)?;
         let rec = self
             .vault
@@ -147,6 +174,7 @@ impl VaultSession {
 
     /// Read decrypted 320px thumbnail JPEG bytes (or fallback to small image original) in memory.
     pub fn read_thumbnail_bytes(&self, file_id: String) -> Result<Vec<u8>, MobileError> {
+        self.ensure_open()?;
         let uuid = parse_uuid(&file_id)?;
         let rec = self
             .vault
@@ -169,6 +197,7 @@ impl VaultSession {
 
     /// Read decrypted display bytes (1600px preview if available, otherwise bounded original) in memory.
     pub fn read_display_bytes(&self, file_id: String) -> Result<Vec<u8>, MobileError> {
+        self.ensure_open()?;
         const MAX_DISPLAY_FALLBACK_BYTES: u64 = 32 * 1024 * 1024;
         let uuid = parse_uuid(&file_id)?;
         let rec = self
@@ -207,11 +236,12 @@ impl VaultSession {
         offset: u64,
         length: u32,
     ) -> Result<Vec<u8>, MobileError> {
+        self.ensure_open()?;
         const MAX_RANGE_READ_BYTES: usize = 8 * 1024 * 1024;
         let uuid = parse_uuid(&file_id)?;
         let mut stream = self.vault.open_stream(uuid)?;
         stream.seek(SeekFrom::Start(offset))?;
-        let mut buf = vec![0u8; (length as usize).min(MAX_RANGE_READ_BYTES)];
+        let mut buf = Zeroizing::new(vec![0u8; (length as usize).min(MAX_RANGE_READ_BYTES)]);
         let mut filled = 0usize;
         while filled < buf.len() {
             let n = stream.read(&mut buf[filled..])?;
@@ -221,14 +251,19 @@ impl VaultSession {
             filled += n;
         }
         buf.truncate(filled);
-        Ok(buf)
+        Ok(std::mem::take(&mut *buf))
     }
 
     /// Open a stateful, chunk-cached random-access decrypting reader for zero-port Media3 playback
     /// and `PdfRenderer` proxy file descriptors.
     pub fn open_file_reader(&self, file_id: String) -> Result<Arc<FileStreamReader>, MobileError> {
+        self.ensure_open()?;
         let uuid = parse_uuid(&file_id)?;
-        Ok(Arc::new(FileStreamReader::open(&self.vault, uuid)?))
+        Ok(Arc::new(FileStreamReader::open(
+            &self.vault,
+            uuid,
+            Arc::clone(&self.closed),
+        )?))
     }
 
     /// Begin a streaming encrypted import for large files (videos, audio, PDFs) without OOM.
@@ -238,6 +273,7 @@ impl VaultSession {
         mime_type: Option<String>,
         meta: Option<MediaImportMeta>,
     ) -> Result<Arc<ImportStreamWriter>, MobileError> {
+        self.ensure_open()?;
         Ok(Arc::new(ImportStreamWriter::start(
             Arc::clone(&self.vault),
             filename,
@@ -251,6 +287,7 @@ impl VaultSession {
         &self,
         file_id: String,
     ) -> Result<Arc<RangeStreamHandle>, MobileError> {
+        self.ensure_open()?;
         let uuid = parse_uuid(&file_id)?;
         let server = EncryptedRangeServer::start(Arc::clone(&self.vault), uuid)?;
         Ok(Arc::new(RangeStreamHandle { server }))
@@ -263,6 +300,7 @@ impl VaultSession {
         bytes: Vec<u8>,
         meta: Option<MediaImportMeta>,
     ) -> Result<FileItem, MobileError> {
+        self.ensure_open()?;
         let rec =
             import_bytes_into_vault(&self.vault, &filename, mime_type.as_deref(), &bytes, meta)?;
         let ann = self.vault.get_annotation(rec.uuid())?;
@@ -397,17 +435,20 @@ impl VaultSession {
     }
 
     pub fn hydrate_file(&self, file_id: String) -> Result<u64, MobileError> {
+        self.ensure_open()?;
         let uuid = parse_uuid(&file_id)?;
         let vault = Arc::clone(&self.vault);
         shared_runtime()?.block_on(hydrate_file_from_remote(vault, uuid))
     }
 
     pub fn send_to_lan_drop(&self, file_id: String, drop_url: String) -> Result<(), MobileError> {
+        self.ensure_open()?;
         let uuid = parse_uuid(&file_id)?;
         push_file_to_lan_drop(&self.vault, uuid, &drop_url)
     }
 
     pub fn is_file_hydrated(&self, file_id: String) -> Result<bool, MobileError> {
+        self.ensure_open()?;
         let uuid = parse_uuid(&file_id)?;
         let Some(rec) = self.vault.get_file(uuid)? else {
             return Ok(false);
@@ -420,35 +461,50 @@ impl VaultSession {
         current_password: String,
         new_password: String,
     ) -> Result<(), MobileError> {
+        self.ensure_open()?;
+        let cur = Zeroizing::new(current_password);
+        let new = Zeroizing::new(new_password);
         self.vault.change_password_verified(
-            current_password.as_bytes(),
-            new_password.as_bytes(),
+            cur.as_bytes(),
+            new.as_bytes(),
             vault_crypto::Argon2Params::default(),
         )?;
         Ok(())
     }
 
     pub fn get_remote_config(&self) -> Result<Option<RemoteSyncConfig>, MobileError> {
+        self.ensure_open()?;
         get_saved_remote(&self.vault)
     }
 
     pub fn save_remote_config(&self, config: RemoteSyncConfig) -> Result<(), MobileError> {
+        self.ensure_open()?;
         save_remote(&self.vault, config)
     }
 
     pub fn sync_now(&self) -> Result<SyncResult, MobileError> {
+        self.ensure_open()?;
         let vault = Arc::clone(&self.vault);
         let cancel = Arc::clone(&self.sync_cancel);
-        shared_runtime()?.block_on(run_sync(vault, Some(cancel), None))
+        let lock = Arc::clone(&self.sync_lock);
+        shared_runtime()?.block_on(async {
+            let _guard = lock.lock().await;
+            run_sync(vault, Some(cancel), None).await
+        })
     }
 
     pub fn sync_now_with_progress(
         &self,
         listener: Arc<dyn SyncProgressListener>,
     ) -> Result<SyncResult, MobileError> {
+        self.ensure_open()?;
         let vault = Arc::clone(&self.vault);
         let cancel = Arc::clone(&self.sync_cancel);
-        shared_runtime()?.block_on(run_sync(vault, Some(cancel), Some(listener)))
+        let lock = Arc::clone(&self.sync_lock);
+        shared_runtime()?.block_on(async {
+            let _guard = lock.lock().await;
+            run_sync(vault, Some(cancel), Some(listener)).await
+        })
     }
 
     pub fn cancel_sync(&self) {
@@ -456,99 +512,18 @@ impl VaultSession {
     }
 
     pub fn discover_p2p_peers(&self, timeout_secs: u32) -> Result<Vec<P2pPeerInfo>, MobileError> {
+        self.ensure_open()?;
         discover_lan_p2p(&self.vault, timeout_secs)
     }
 
     pub fn sync_with_p2p_peer(&self, peer_addr: String) -> Result<SyncResult, MobileError> {
+        self.ensure_open()?;
         let vault = Arc::clone(&self.vault);
-        shared_runtime()?.block_on(sync_p2p(vault, peer_addr))
-    }
-
-    pub fn get_transfer_policy(&self) -> Result<TransferPolicyDto, MobileError> {
-        load_policy(&self.vault)
-    }
-
-    pub fn set_transfer_policy(&self, policy: TransferPolicyDto) -> Result<(), MobileError> {
-        save_policy(&self.vault, policy)
-    }
-
-    pub fn list_remote_profiles(&self) -> Result<Vec<RemoteProfileDto>, MobileError> {
-        list_profiles(&self.vault)
-    }
-
-    pub fn upsert_remote_profile(
-        &self,
-        id: Option<String>,
-        name: String,
-        is_primary: bool,
-        enabled: bool,
-        config: RemoteSyncConfig,
-    ) -> Result<String, MobileError> {
-        upsert_profile(&self.vault, id, name, is_primary, enabled, config)
-    }
-
-    pub fn remove_remote_profile(&self, profile_id: String) -> Result<bool, MobileError> {
-        delete_profile(&self.vault, &profile_id)
-    }
-
-    pub fn set_primary_remote_profile(&self, profile_id: String) -> Result<bool, MobileError> {
-        promote_profile(&self.vault, &profile_id)
-    }
-
-    pub fn sync_all_remotes(
-        &self,
-        env: SyncRuntimeEnvDto,
-    ) -> Result<MultiSyncResultDto, MobileError> {
-        let vault = Arc::clone(&self.vault);
-        let cancel = Arc::clone(&self.sync_cancel);
-        shared_runtime()?.block_on(run_sync_all(vault, env, Some(cancel), None))
-    }
-
-    pub fn sync_all_remotes_with_progress(
-        &self,
-        env: SyncRuntimeEnvDto,
-        listener: Arc<dyn SyncProgressListener>,
-    ) -> Result<MultiSyncResultDto, MobileError> {
-        let vault = Arc::clone(&self.vault);
-        let cancel = Arc::clone(&self.sync_cancel);
-        shared_runtime()?.block_on(run_sync_all(vault, env, Some(cancel), Some(listener)))
-    }
-
-    pub fn start_oauth_pkce(
-        &self,
-        provider: String,
-        client_id: String,
-        redirect_uri: String,
-    ) -> Result<OAuthStartDto, MobileError> {
-        build_oauth_start(&provider, &client_id, &redirect_uri)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn finish_oauth_pkce(
-        &self,
-        provider: String,
-        client_id: String,
-        client_secret: Option<String>,
-        redirect_uri: String,
-        code: String,
-        code_verifier: String,
-        profile_name: String,
-        is_primary: bool,
-        remote_root: String,
-    ) -> Result<String, MobileError> {
-        let vault = Arc::clone(&self.vault);
-        shared_runtime()?.block_on(complete_oauth_and_save_profile(
-            vault,
-            &provider,
-            &client_id,
-            client_secret,
-            &redirect_uri,
-            &code,
-            &code_verifier,
-            profile_name,
-            is_primary,
-            remote_root,
-        ))
+        let lock = Arc::clone(&self.sync_lock);
+        shared_runtime()?.block_on(async {
+            let _guard = lock.lock().await;
+            sync_p2p(vault, peer_addr).await
+        })
     }
 }
 

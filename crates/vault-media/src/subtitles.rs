@@ -1,10 +1,14 @@
 //! Zero-disk-plaintext embedded subtitle probing, RAM-only SRT extraction, and cue lookup.
 
-use std::process::{Command, Stdio};
-
 use serde::Deserialize;
 
-use crate::MediaError;
+use crate::{
+    MediaError,
+    proc_util::{
+        DEFAULT_PROBE_TIMEOUT, MAX_PROBE_STDOUT_BYTES, run_command_bounded, trusted_cmd,
+        validate_loopback_stream_url,
+    },
+};
 
 /// Metadata describing an embedded subtitle track inside a video container.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +42,12 @@ struct FfprobeSubStream {
 
 /// Probe embedded subtitle tracks from an encrypted loopback stream URL.
 pub fn probe_subtitle_tracks_from_url(stream_url: &str) -> Vec<SubtitleTrackInfo> {
-    let mut cmd = Command::new("ffprobe");
+    if validate_loopback_stream_url(stream_url).is_err() {
+        return Vec::new();
+    }
+    let Ok(mut cmd) = trusted_cmd("ffprobe") else {
+        return Vec::new();
+    };
     cmd.args([
         "-v",
         "error",
@@ -52,14 +61,10 @@ pub fn probe_subtitle_tracks_from_url(stream_url: &str) -> Vec<SubtitleTrackInfo
         "json",
         stream_url,
     ]);
-    crate::no_window(&mut cmd);
-    let Ok(output) = cmd.output() else {
+    let Ok(stdout) = run_command_bounded(cmd, MAX_PROBE_STDOUT_BYTES, DEFAULT_PROBE_TIMEOUT) else {
         return Vec::new();
     };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    let Ok(parsed) = serde_json::from_slice::<FfprobeSubJson>(&output.stdout) else {
+    let Ok(parsed) = serde_json::from_slice::<FfprobeSubJson>(&stdout) else {
         return Vec::new();
     };
 
@@ -90,7 +95,8 @@ pub fn extract_subtitle_cues_from_url(
     stream_url: &str,
     track_index: usize,
 ) -> Result<Vec<SubtitleCue>, MediaError> {
-    let mut cmd = Command::new("ffmpeg");
+    validate_loopback_stream_url(stream_url)?;
+    let mut cmd = trusted_cmd("ffmpeg")?;
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -104,21 +110,9 @@ pub fn extract_subtitle_cues_from_url(
         "-f",
         "srt",
         "pipe:1",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null());
-    crate::no_window(&mut cmd);
-
-    let output = cmd
-        .output()
-        .map_err(|e| MediaError::Video(format!("failed to extract subtitle track: {e}")))?;
-    if !output.status.success() {
-        return Err(MediaError::Video(
-            "subtitle track is bitmap-based or unreadable as text".into(),
-        ));
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
+    ]);
+    let stdout = run_command_bounded(cmd, MAX_PROBE_STDOUT_BYTES, DEFAULT_PROBE_TIMEOUT)?;
+    let text = String::from_utf8_lossy(&stdout);
     Ok(parse_srt(&text))
 }
 

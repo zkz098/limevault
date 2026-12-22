@@ -168,10 +168,17 @@ impl VaultCrdt {
     }
 
     pub fn import_delta(&self, delta: &[u8]) -> Result<(), SyncError> {
-        self.doc
+        let _ = self.import_delta_checked(delta)?;
+        Ok(())
+    }
+
+    /// Import a Loro snapshot or delta, returning `true` if causal prerequisites are still missing (`pending`).
+    pub fn import_delta_checked(&self, delta: &[u8]) -> Result<bool, SyncError> {
+        let status = self
+            .doc
             .import(delta)
             .map_err(|e| SyncError::Crdt(e.to_string()))?;
-        Ok(())
+        Ok(status.pending.is_some())
     }
 
     pub fn export_snapshot(&self) -> Result<Vec<u8>, SyncError> {

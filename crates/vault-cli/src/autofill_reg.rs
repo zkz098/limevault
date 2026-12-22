@@ -129,6 +129,30 @@ pub fn manifest_path_for(browser: BrowserTarget) -> Result<PathBuf, String> {
     Ok(dir.join(filename))
 }
 
+/// Validate extension identifier format (Chrome 32-char lowercase a-p or Firefox ID).
+pub fn validate_extension_id(browser: BrowserTarget, ext: &str) -> Result<(), String> {
+    let trimmed = ext.trim();
+    if trimmed.is_empty() || trimmed.contains('*') || trimmed.chars().any(char::is_control) {
+        return Err("invalid extension_id".into());
+    }
+    if browser == BrowserTarget::Firefox {
+        if !(trimmed.contains('@') || (trimmed.starts_with('{') && trimmed.ends_with('}')))
+            || trimmed.chars().any(char::is_whitespace)
+        {
+            return Err("invalid Firefox extension_id format".into());
+        }
+        return Ok(());
+    }
+    let id = trimmed
+        .strip_prefix("chrome-extension://")
+        .map(|s| s.trim_end_matches('/'))
+        .unwrap_or(trimmed);
+    if id.len() != 32 || !id.bytes().all(|b| (b'a'..=b'p').contains(&b)) {
+        return Err("Chrome/Edge extension_id must be 32 lowercase characters [a-p]".into());
+    }
+    Ok(())
+}
+
 /// Register the Native Messaging Host manifest for the given browser target(s).
 pub fn register_native_host(
     target: BrowserTarget,
@@ -137,6 +161,9 @@ pub fn register_native_host(
 ) -> Result<Vec<(BrowserTarget, PathBuf)>, String> {
     let mut written = Vec::new();
     for browser in target.expand() {
+        if let Some(ext) = extension_id.filter(|s| !s.trim().is_empty()) {
+            validate_extension_id(browser, ext)?;
+        }
         let path = manifest_path_for(browser)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
@@ -204,7 +231,9 @@ fn register_windows_registry_key(
     manifest_path: &Path,
 ) -> Result<(), String> {
     let key = windows_registry_key(browser);
-    let status = std::process::Command::new("reg")
+    let reg_exe = vault_store::resolve_trusted_executable("reg.exe")
+        .map_err(|e| format!("failed to locate reg.exe: {e}"))?;
+    let status = std::process::Command::new(reg_exe)
         .args([
             "add",
             key,
@@ -234,9 +263,11 @@ fn register_windows_registry_key(
 
 #[cfg(windows)]
 fn unregister_windows_registry_key(browser: BrowserTarget) {
-    let _ = std::process::Command::new("reg")
-        .args(["delete", windows_registry_key(browser), "/f"])
-        .status();
+    if let Ok(reg_exe) = vault_store::resolve_trusted_executable("reg.exe") {
+        let _ = std::process::Command::new(reg_exe)
+            .args(["delete", windows_registry_key(browser), "/f"])
+            .status();
+    }
 }
 
 #[cfg(not(windows))]

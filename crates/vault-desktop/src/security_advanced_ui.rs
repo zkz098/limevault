@@ -1,7 +1,6 @@
 //! Desktop UI wiring for Shamir M-of-N recovery key splitting, Duress / Decoy space,
 //! FIDO2 hardware keys, brute-force policy, and encrypted audit log.
 
-use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -194,7 +193,7 @@ fn wire_shamir_split_callbacks(ui: &MainWindow) {
                  # Any {m} shares reconstruct the full recovery key.\n\n\
                  {shares}\n"
             );
-            match fs::write(&dest, body) {
+            match vault_store::write_private_file(&dest, body.as_bytes()) {
                 Ok(()) => set_shamir_feedback(&ui, tr("Recovery shares saved to file."), false),
                 Err(e) => set_shamir_feedback(&ui, &tr_fmt("Save failed: {}", &[&e]), true),
             }
@@ -293,7 +292,7 @@ fn export_recovery_kit_pdf_action(ui: &MainWindow, state: &AppState) {
     };
     match generate_recovery_kit_pdf(&opts, &mfa_items)
         .map_err(|e| e.to_string())
-        .and_then(|bytes| fs::write(&dest, bytes).map_err(|e| e.to_string()))
+        .and_then(|bytes| vault_store::write_private_file(&dest, &bytes).map_err(|e| e.to_string()))
     {
         Ok(()) => set_shamir_feedback(ui, tr("Emergency recovery PDF exported."), false),
         Err(e) => set_shamir_feedback(ui, &tr_fmt("Save failed: {}", &[&e]), true),
@@ -329,7 +328,7 @@ fn export_shares_pdf_action(ui: &MainWindow, state: &AppState) {
     let date = Local::now().format("%Y-%m-%d").to_string();
     match generate_shamir_shares_pdf(&vault_label, &date, threshold, &shares)
         .map_err(|e| e.to_string())
-        .and_then(|bytes| fs::write(&dest, bytes).map_err(|e| e.to_string()))
+        .and_then(|bytes| vault_store::write_private_file(&dest, &bytes).map_err(|e| e.to_string()))
     {
         Ok(()) => set_shamir_feedback(ui, tr("Shamir recovery shares PDF exported."), false),
         Err(e) => set_shamir_feedback(ui, &tr_fmt("Save failed: {}", &[&e]), true),

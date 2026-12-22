@@ -139,7 +139,7 @@ function hexToBytes(hex) {
 
 const params = new URLSearchParams(location.search);
 const sidHex = params.get("s") || "";
-const keyFrag = location.hash.replace(/^#/, "");
+const keyFrag = location.hash.slice(1).split("&")[0] || "";
 const badge = document.getElementById("keyBadge");
 const fileInput = document.getElementById("fileInput");
 const sendBtn = document.getElementById("sendBtn");
@@ -173,7 +173,12 @@ sendBtn.addEventListener("click", async () => {
   for (const file of fileInput.files) {
     const row = document.createElement("div");
     row.className = "item";
-    row.innerHTML = `<span>${file.name.replace(/[<>&]/g, "_")}</span><span>Encrypting...</span>`;
+    const nameEl = document.createElement("span");
+    nameEl.textContent = file.name;
+    const statusEl = document.createElement("span");
+    statusEl.textContent = "Encrypting...";
+    row.appendChild(nameEl);
+    row.appendChild(statusEl);
     logEl.prepend(row);
     try {
       const raw = new Uint8Array(await file.arrayBuffer());

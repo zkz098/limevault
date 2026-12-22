@@ -73,6 +73,9 @@ pub fn scan_qr_from_clipboard(ui: &MainWindow) -> bool {
 }
 
 pub fn toggle_totp_qr_preview(ui: &MainWindow) {
+    if !ui.get_is_unlocked() {
+        return;
+    }
     let s = ui.global::<SecretsState>();
     if s.get_show_totp_qr() {
         s.set_show_totp_qr(false);
@@ -136,7 +139,7 @@ pub fn export_mfa_backup_pdf_dialog(ui: &MainWindow, vault: &Vault) {
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     match generate_mfa_backup_pdf(label, &date, &items)
         .map_err(|e| e.to_string())
-        .and_then(|bytes| fs::write(&dest, bytes).map_err(|e| e.to_string()))
+        .and_then(|bytes| vault_store::write_private_file(&dest, &bytes).map_err(|e| e.to_string()))
     {
         Ok(()) => {
             s.set_status_error(false);

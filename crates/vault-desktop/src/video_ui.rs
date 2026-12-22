@@ -318,14 +318,13 @@ fn open_and_start_session(
         if shared.session_gen.load(Ordering::SeqCst) != cur_session {
             return;
         }
+        shared.duration_ms.store(dur, Ordering::SeqCst);
+        shared.fps_milli.store(fps_milli, Ordering::Relaxed);
+        shared.subtitles.set_tracks(tracks);
         *guard = Some(Arc::clone(&arc_sess));
     } else {
         return;
     }
-
-    shared.duration_ms.store(dur, Ordering::SeqCst);
-    shared.fps_milli.store(fps_milli, Ordering::Relaxed);
-    shared.subtitles.set_tracks(tracks);
 
     let ui_dur = ui_weak.clone();
     let _ = slint::invoke_from_event_loop(move || {
@@ -338,6 +337,9 @@ fn open_and_start_session(
     });
 
     let expected_gen = shared.bump_stream_gen();
+    if shared.session_gen.load(Ordering::SeqCst) != cur_session {
+        return;
+    }
     run_frame_loop(arc_sess, 0, false, expected_gen, shared, ui_weak);
 }
 

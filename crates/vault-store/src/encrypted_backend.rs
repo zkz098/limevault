@@ -8,7 +8,7 @@ use std::sync::RwLock;
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::AeadInOut};
 use redb::{BackendError, StorageBackend};
 use vault_crypto::{LocalDbKey, random_bytes_32, random_nonce_24};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 pub use crate::encrypted_backend_io::{HEADER_SIZE, V1_HEADER_SIZE, V2_SLOT_LEN};
 use crate::encrypted_backend_io::{
@@ -59,12 +59,16 @@ impl EncryptedPageBackend {
     /// Open an existing encrypted database file or initialize a new one if empty/missing.
     pub fn open_or_create(path: impl AsRef<Path>, key: LocalDbKey) -> io::Result<Self> {
         let path_ref = path.as_ref();
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path_ref)?;
+        let file = {
+            let mut opts = OpenOptions::new();
+            opts.read(true).write(true).create(true).truncate(false);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            opts.open(path_ref)?
+        };
 
         match file.try_lock() {
             Ok(()) => {}
@@ -92,11 +96,10 @@ impl EncryptedPageBackend {
                 read_and_verify_header(&file, &key, phys_len)?;
             let expected_pages = logical_len.div_ceil(PAGE_SIZE as u64);
             let expected_phys = header_size + expected_pages * (SLOT_SIZE as u64);
-            if phys_len > expected_phys && (phys_len - header_size).is_multiple_of(SLOT_SIZE as u64)
-            {
+            if phys_len > expected_phys {
                 file.set_len(expected_phys)?;
                 file.sync_all()?;
-            } else if phys_len != expected_phys {
+            } else if phys_len < expected_phys {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -213,18 +216,17 @@ impl EncryptedPageBackend {
         })
     }
 
-    fn write_active_header(&self, state: &mut BackendLenState) -> io::Result<()> {
+    fn write_header_values(&self, logical_len: u64, generation: u64) -> io::Result<()> {
         if self.is_v2 {
-            state.generation = state.generation.saturating_add(1);
             write_v2_slot(
                 &self.file,
                 &self.key,
                 &self.db_salt,
-                state.logical_len,
-                state.generation,
+                logical_len,
+                generation,
             )
         } else {
-            write_v1_header(&self.file, &self.key, &self.db_salt, state.logical_len)
+            write_v1_header(&self.file, &self.key, &self.db_salt, logical_len)
         }
     }
 
@@ -236,19 +238,21 @@ impl EncryptedPageBackend {
 
         let old_pages = old_len.div_ceil(PAGE_SIZE as u64);
         let new_pages = new_len.div_ceil(PAGE_SIZE as u64);
+        let mut next_gen = state.generation;
 
         if new_len > old_len {
             if new_pages > old_pages {
                 self.write_zero_pages(old_pages, new_pages)?;
                 self.file.sync_all()?;
             }
-            state.logical_len = new_len;
-            state.size_dirty = true;
-            self.write_active_header(state)?;
+            next_gen = next_gen.saturating_add(1);
+            self.write_header_values(new_len, next_gen)?;
             self.file.sync_all()?;
-            self.write_active_header(state)?;
-            self.file.sync_all()?;
-            state.size_dirty = false;
+            if self.is_v2 {
+                next_gen = next_gen.saturating_add(1);
+                self.write_header_values(new_len, next_gen)?;
+                self.file.sync_all()?;
+            }
         } else {
             let rem = (new_len % (PAGE_SIZE as u64)) as usize;
             if rem != 0 {
@@ -256,18 +260,23 @@ impl EncryptedPageBackend {
                 let mut page = self.read_single_page(last_page_idx)?;
                 page[rem..].fill(0);
                 self.write_single_page(last_page_idx, &page)?;
+                self.file.sync_all()?;
             }
-            state.logical_len = new_len;
-            state.size_dirty = true;
-            self.write_active_header(state)?;
+            next_gen = next_gen.saturating_add(1);
+            self.write_header_values(new_len, next_gen)?;
             self.file.sync_all()?;
-            self.write_active_header(state)?;
-            self.file.sync_all()?;
+            if self.is_v2 {
+                next_gen = next_gen.saturating_add(1);
+                self.write_header_values(new_len, next_gen)?;
+                self.file.sync_all()?;
+            }
             let new_phys_len = self.header_size + new_pages * (SLOT_SIZE as u64);
             self.file.set_len(new_phys_len)?;
             self.file.sync_all()?;
-            state.size_dirty = false;
         }
+        state.logical_len = new_len;
+        state.generation = next_gen;
+        state.size_dirty = false;
         Ok(())
     }
 
@@ -346,15 +355,23 @@ fn with_slot_scratch<R>(
     needed: usize,
     f: impl FnOnce(&mut [u8]) -> io::Result<R>,
 ) -> io::Result<R> {
+    struct ZeroizeSlice<'a>(&'a mut [u8]);
+    impl Drop for ZeroizeSlice<'_> {
+        fn drop(&mut self) {
+            self.0.zeroize();
+        }
+    }
     thread_local! {
         static SCRATCH: RefCell<Zeroizing<Vec<u8>>> = RefCell::new(Zeroizing::new(Vec::new()));
     }
     SCRATCH.with(|cell| {
         let mut buf = cell.borrow_mut();
         if buf.len() < needed {
-            buf.resize(needed, 0);
+            // Replace rather than Vec::resize so the old allocation is explicitly zeroized before free.
+            *buf = Zeroizing::new(vec![0u8; needed]);
         }
-        f(&mut buf[..needed])
+        let guard = ZeroizeSlice(&mut buf[..needed]);
+        f(guard.0)
     })
 }
 
@@ -427,27 +444,13 @@ impl StorageBackend for EncryptedPageBackend {
             .checked_add(data.len() as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write offset overflow"))?;
 
-        let read_guard = self
+        let mut write_guard = self
             .state
-            .read()
+            .write()
             .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
-        if end > read_guard.logical_len {
-            drop(read_guard);
-            let mut write_guard = self
-                .state
-                .write()
-                .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
-            if end > write_guard.logical_len {
-                self.set_len_locked(&mut write_guard, end)?;
-            }
-            drop(write_guard);
-            let _guard = self
-                .state
-                .read()
-                .map_err(|_| io::Error::other("encrypted backend rwlock poisoned"))?;
-            return Ok(self.write_in_bounds(offset, data)?);
+        if end > write_guard.logical_len {
+            self.set_len_locked(&mut write_guard, end)?;
         }
-
         Ok(self.write_in_bounds(offset, data)?)
     }
 }

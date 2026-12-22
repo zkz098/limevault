@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use uuid::Uuid;
@@ -8,6 +8,31 @@ use vault_crypto::{
     generate_keyfile_bytes, split_recovery_key,
 };
 use vault_store::{Vault, encode_hex};
+
+pub fn run_passwd(
+    vault_dir: &Path,
+    password: Option<&str>,
+    recovery_key: Option<&str>,
+    new_password: &str,
+    fast_kdf: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut vault = match (password, recovery_key) {
+        (Some(pw), _) => Vault::open_with_password(vault_dir, pw.as_bytes())?,
+        (None, Some(rk)) => {
+            let parsed = RecoveryKey::from_display_string(rk)?;
+            Vault::open_with_recovery_key(vault_dir, &parsed)?
+        }
+        (None, None) => return Err("provide either --password or --recovery-key".into()),
+    };
+    let params = if fast_kdf {
+        Argon2Params::fast_for_tests()
+    } else {
+        Argon2Params::default()
+    };
+    vault.change_password(new_password.as_bytes(), params)?;
+    println!("Password updated successfully (vault data was not re-encrypted).");
+    Ok(())
+}
 
 #[derive(Debug, Subcommand)]
 pub enum TrashAction {
@@ -37,6 +62,24 @@ pub enum TrashAction {
         #[arg(long, env = "VAULT_PASSWORD")]
         password: String,
     },
+}
+
+pub(crate) fn resolve_cli_secret(
+    raw: String,
+    from_stdin: bool,
+) -> Result<zeroize::Zeroizing<String>, Box<dyn std::error::Error>> {
+    if from_stdin || raw == "-" {
+        let mut line = zeroize::Zeroizing::new(String::new());
+        std::io::stdin().read_line(&mut line)?;
+        while line.ends_with('\n') || line.ends_with('\r') {
+            line.pop();
+        }
+        if line.is_empty() {
+            return Err("empty password read from stdin".into());
+        }
+        return Ok(line);
+    }
+    Ok(zeroize::Zeroizing::new(raw))
 }
 
 #[derive(Debug, Subcommand)]
@@ -132,9 +175,15 @@ pub fn run_keyfile(action: KeyfileAction) -> Result<(), Box<dyn std::error::Erro
             password,
         } => {
             let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
-            let bytes = generate_keyfile_bytes();
-            fs::write(&output_path, bytes)?;
-            let slot_id = vault.add_keyfile_slot(label, &bytes)?;
+            let bytes = zeroize::Zeroizing::new(generate_keyfile_bytes());
+            vault_store::write_private_file(&output_path, &*bytes)?;
+            let slot_id = match vault.add_keyfile_slot(label, &*bytes) {
+                Ok(id) => id,
+                Err(e) => {
+                    let _ = fs::remove_file(&output_path);
+                    return Err(e.into());
+                }
+            };
             println!(
                 "Generated keyfile at {} and enrolled slot {} (header v{})",
                 output_path.display(),

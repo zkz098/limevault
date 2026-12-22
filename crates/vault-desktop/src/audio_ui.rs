@@ -284,19 +284,20 @@ fn open_audio_worker(
         }
     };
 
-    if shared.session_gen.load(Ordering::SeqCst) != cur_gen {
-        return;
-    }
-
     let probe = sess.probe().clone();
     let dur = if probe.duration_ms > 0 {
         probe.duration_ms
     } else {
         known_duration_ms
     };
-    shared.duration_ms.store(dur, Ordering::SeqCst);
     if let Ok(mut g) = shared.session.lock() {
+        if shared.session_gen.load(Ordering::SeqCst) != cur_gen {
+            return;
+        }
+        shared.duration_ms.store(dur, Ordering::SeqCst);
         *g = Some(sess);
+    } else {
+        return;
     }
 
     let tech = format_audio_tech_meta(&probe);

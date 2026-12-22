@@ -1,6 +1,7 @@
 //! Desktop UI callbacks and live 1s TOTP ticker for Password & MFA Manager.
 
 use std::fs;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,9 +14,10 @@ use vault_crypto::{
 use vault_store::{SecretEntry, SecretKind, Vault};
 
 use crate::{
-    MainWindow, SecretItem, SecretsState, clipboard,
+    MainWindow, SecretItem, SecretsState,
     i18n::{tr, tr_fmt},
     secrets_qr,
+    security_ui::{SecurityRuntime, copy_secret_with_auto_clear},
 };
 
 /// Keeps the 1-second TOTP countdown timer alive for the lifetime of the desktop window.
@@ -23,12 +25,24 @@ pub struct SecretsRuntime {
     _totp_timer: Timer,
 }
 
+pub fn reset_secrets_on_lock(ui: &MainWindow) {
+    let s = ui.global::<SecretsState>();
+    s.set_open(false);
+    s.set_search_query(SharedString::default());
+    s.set_items(ModelRc::new(VecModel::default()));
+    s.set_audit_summary(SharedString::default());
+    s.set_edit_totp_qr_image(slint::Image::default());
+    s.set_status_error(false);
+    clear_editor(ui);
+}
+
 pub fn wire_secrets_callbacks(
     ui: &MainWindow,
     vault_slot: Arc<Mutex<Option<Arc<Vault>>>>,
+    security_runtime: Rc<SecurityRuntime>,
 ) -> SecretsRuntime {
     wire_crud_callbacks(ui, Arc::clone(&vault_slot));
-    wire_tools_and_io_callbacks(ui, Arc::clone(&vault_slot));
+    wire_tools_and_io_callbacks(ui, Arc::clone(&vault_slot), security_runtime);
     wire_qr_and_autofill_callbacks(ui);
 
     let totp_timer = Timer::default();
@@ -36,6 +50,7 @@ pub fn wire_secrets_callbacks(
     let vs_tick = Arc::clone(&vault_slot);
     totp_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         if let Some(ui) = ui_tick.upgrade()
+            && ui.get_is_unlocked()
             && ui.global::<SecretsState>().get_open()
         {
             refresh_secrets_ui(&ui, &vs_tick);
@@ -138,7 +153,11 @@ fn delete_editor_entry(ui: &MainWindow, vault_slot: &Arc<Mutex<Option<Arc<Vault>
     }
 }
 
-fn wire_tools_and_io_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc<Vault>>>>) {
+fn wire_tools_and_io_callbacks(
+    ui: &MainWindow,
+    vault_slot: Arc<Mutex<Option<Arc<Vault>>>>,
+    security_runtime: Rc<SecurityRuntime>,
+) {
     let secrets = ui.global::<SecretsState>();
     {
         let ui_weak = ui.as_weak();
@@ -158,9 +177,10 @@ fn wire_tools_and_io_callbacks(ui: &MainWindow, vault_slot: Arc<Mutex<Option<Arc
     }
     {
         let ui_weak = ui.as_weak();
+        let sec_rt = Rc::clone(&security_runtime);
         secrets.on_copy_field(move |field| {
             if let Some(ui) = ui_weak.upgrade() {
-                copy_editor_field(&ui, field.as_str());
+                copy_editor_field(&ui, &sec_rt, field.as_str());
             }
         });
     }
@@ -242,7 +262,10 @@ fn apply_generated_password(ui: &MainWindow, pw: String) {
     s.set_reveal_password(true);
 }
 
-fn copy_editor_field(ui: &MainWindow, field: &str) {
+fn copy_editor_field(ui: &MainWindow, sec_rt: &SecurityRuntime, field: &str) {
+    if !ui.get_is_unlocked() {
+        return;
+    }
     let s = ui.global::<SecretsState>();
     let text = match field {
         "username" => s.get_edit_username().to_string(),
@@ -253,14 +276,10 @@ fn copy_editor_field(ui: &MainWindow, field: &str) {
     if text.is_empty() {
         return;
     }
-    match clipboard::copy_text(&text) {
-        Ok(()) => {
+    match copy_secret_with_auto_clear(sec_rt, ui, &text) {
+        Ok(_) => {
             s.set_status_error(false);
             s.set_status_text(tr("Copied to clipboard (auto-clears in 30s).").into());
-            std::thread::spawn(|| {
-                std::thread::sleep(Duration::from_secs(30));
-                let _ = clipboard::clear_clipboard();
-            });
         }
         Err(e) => {
             s.set_status_error(true);
@@ -329,10 +348,9 @@ fn run_export_dialog(ui: &MainWindow, vault_slot: &Arc<Mutex<Option<Arc<Vault>>>
     } else {
         vault.export_secrets_json()
     };
-    match data
-        .map_err(|e| e.to_string())
-        .and_then(|txt| fs::write(&path, txt).map_err(|e| e.to_string()))
-    {
+    match data.map_err(|e| e.to_string()).and_then(|txt| {
+        vault_store::write_private_file(&path, txt.as_bytes()).map_err(|e| e.to_string())
+    }) {
         Ok(()) => {
             s.set_status_error(false);
             s.set_status_text(tr("Exported secrets successfully.").into());

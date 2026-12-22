@@ -33,6 +33,7 @@ struct CacheInner {
     lru: LruCache<CacheKey, SharedPixelBuffer<Rgba8Pixel>>,
     current_bytes: usize,
     max_bytes: usize,
+    generation: u64,
 }
 
 /// Thread-safe, byte-bounded LRU cache for decrypted RGBA pixel buffers.
@@ -50,8 +51,13 @@ impl RgbaCache {
                 lru: LruCache::unbounded(),
                 current_bytes: 0,
                 max_bytes: max_bytes.max(1024 * 1024),
+                generation: 0,
             }),
         }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.inner.lock().map(|i| i.generation).unwrap_or(0)
     }
 
     pub fn get(&self, key: CacheKey) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
@@ -63,6 +69,26 @@ impl RgbaCache {
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };
+        Self::insert_locked(&mut inner, key, buf);
+    }
+
+    pub fn insert_if_gen(
+        &self,
+        expected_gen: u64,
+        key: CacheKey,
+        buf: SharedPixelBuffer<Rgba8Pixel>,
+    ) -> bool {
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        if inner.generation != expected_gen {
+            return false;
+        }
+        Self::insert_locked(&mut inner, key, buf);
+        true
+    }
+
+    fn insert_locked(inner: &mut CacheInner, key: CacheKey, buf: SharedPixelBuffer<Rgba8Pixel>) {
         let entry_bytes = buf.as_bytes().len();
 
         if let Some(prev) = inner.lru.pop(&key) {
@@ -80,6 +106,17 @@ impl RgbaCache {
         inner.lru.put(key, buf);
     }
 
+    pub fn insert_rgba_buf_if_gen(
+        &self,
+        expected_gen: u64,
+        key: CacheKey,
+        buf: &RgbaImageBuf,
+    ) -> bool {
+        let pixel_buf = rgba_buf_to_pixel_buffer(buf);
+        self.insert_if_gen(expected_gen, key, pixel_buf)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn insert_rgba_buf(
         &self,
         key: CacheKey,
@@ -105,6 +142,7 @@ impl RgbaCache {
 
     pub fn clear(&self) {
         if let Ok(mut inner) = self.inner.lock() {
+            inner.generation = inner.generation.saturating_add(1);
             inner.lru.clear();
             inner.current_bytes = 0;
         }

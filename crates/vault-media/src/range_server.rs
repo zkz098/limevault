@@ -36,12 +36,18 @@ struct SharedRangeSource {
     plain_size: u64,
     mime_type: String,
     expected_path: String,
+    bound_port: u16,
     cache_cap: usize,
     cache: Mutex<VecDeque<(u64, SharedPlainChunk)>>,
 }
 
 impl SharedRangeSource {
-    fn new(vault: &Vault, rec: &FileRecord, expected_path: String) -> Result<Self, MediaError> {
+    fn new(
+        vault: &Vault,
+        rec: &FileRecord,
+        expected_path: String,
+        bound_port: u16,
+    ) -> Result<Self, MediaError> {
         let ctx = rec.crypto_context(vault.vault_id());
         let cache_cap = cache_chunks_for_budget(
             ctx.chunk_size,
@@ -52,6 +58,11 @@ impl SharedRangeSource {
         let chunk_count = ctx
             .chunk_count()
             .map_err(|e| MediaError::Video(e.to_string()))?;
+        let clean_mime: String = rec
+            .mime_type
+            .chars()
+            .filter(|c| !c.is_control() && *c != '\0')
+            .collect();
         Ok(Self {
             cipher: FileChunkCipher::new(ctx),
             chunks: vault.chunk_store().clone(),
@@ -59,8 +70,13 @@ impl SharedRangeSource {
             chunk_ids: rec.chunks.clone(),
             chunk_count,
             plain_size: rec.plain_size,
-            mime_type: rec.mime_type.clone(),
+            mime_type: if clean_mime.is_empty() {
+                "application/octet-stream".into()
+            } else {
+                clean_mime
+            },
             expected_path,
+            bound_port,
             cache_cap,
             cache: Mutex::new(VecDeque::with_capacity(cache_cap)),
         })
@@ -154,6 +170,7 @@ pub struct EncryptedRangeServer {
     addr: SocketAddr,
     expected_path: String,
     shutdown: Arc<AtomicBool>,
+    active_conns: Arc<AtomicUsize>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -168,10 +185,16 @@ impl EncryptedRangeServer {
         let token = encode_hex(&random_bytes_32());
         let expected_path = format!("/{token}/stream");
         let shutdown = Arc::new(AtomicBool::new(false));
-        let source = Arc::new(SharedRangeSource::new(&vault, &rec, expected_path.clone())?);
+        let source = Arc::new(SharedRangeSource::new(
+            &vault,
+            &rec,
+            expected_path.clone(),
+            addr.port(),
+        )?);
 
         let srv_shutdown = Arc::clone(&shutdown);
         let active_conns = Arc::new(AtomicUsize::new(0));
+        let active_conns_ref = Arc::clone(&active_conns);
         let handle = thread::spawn(move || {
             for incoming in listener.incoming() {
                 if srv_shutdown.load(Ordering::SeqCst) {
@@ -208,6 +231,7 @@ impl EncryptedRangeServer {
             addr,
             expected_path,
             shutdown,
+            active_conns: active_conns_ref,
             handle: Some(handle),
         })
     }
@@ -224,9 +248,14 @@ impl EncryptedRangeServer {
 impl Drop for EncryptedRangeServer {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(self.addr);
+        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(500));
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while self.active_conns.load(Ordering::Acquire) > 0 && std::time::Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(5));
         }
     }
 }
@@ -252,13 +281,21 @@ fn handle_connection(
     Ok(())
 }
 
+fn is_valid_loopback_host(host: &str, port: u16) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    lower == "127.0.0.1"
+        || lower == "localhost"
+        || lower == format!("127.0.0.1:{port}")
+        || lower == format!("localhost:{port}")
+}
+
 /// Handle one HTTP/1.1 request on `socket`. Returns `Ok(true)` if the connection should stay open.
 fn handle_single_request<R: BufRead>(
     reader: &mut R,
     socket: &mut TcpStream,
     source: &SharedRangeSource,
 ) -> io::Result<bool> {
-    let (method, path, range_header, keep_alive) = match parse_http_request_full(reader) {
+    let req = match parse_http_request_with_meta(reader) {
         Ok(parsed) => parsed,
         Err(e) if e.kind() == io::ErrorKind::InvalidData => {
             let status = if e.to_string().contains("header") {
@@ -272,26 +309,38 @@ fn handle_single_request<R: BufRead>(
         }
         Err(e) => return Err(e),
     };
-    if method.is_empty() {
+    if req.method.is_empty() {
         return Ok(false);
     }
 
-    if !constant_time_eq(path.as_bytes(), source.expected_path.as_bytes()) {
+    if req.has_origin
+        || req
+            .host
+            .as_deref()
+            .is_some_and(|h| !is_valid_loopback_host(h, source.bound_port))
+        || !constant_time_eq(req.path.as_bytes(), source.expected_path.as_bytes())
+    {
         socket.write_all(
             b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         )?;
         return Ok(false);
     }
 
-    if method != "GET" && method != "HEAD" {
+    if req.method != "GET" && req.method != "HEAD" {
         socket.write_all(
             b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         )?;
         return Ok(false);
     }
 
-    serve_validated_request(socket, source, &method, range_header.as_deref(), keep_alive)?;
-    Ok(keep_alive)
+    serve_validated_request(
+        socket,
+        source,
+        &req.method,
+        req.range_header.as_deref(),
+        req.keep_alive,
+    )?;
+    Ok(req.keep_alive)
 }
 
 fn serve_validated_request(
@@ -370,47 +419,62 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> io::Result<Opt
 pub fn parse_http_request<R: BufRead>(
     reader: &mut R,
 ) -> io::Result<(String, String, Option<String>)> {
-    let (method, path, range, _) = parse_http_request_full(reader)?;
-    Ok((method, path, range))
+    let req = parse_http_request_with_meta(reader)?;
+    Ok((req.method, req.path, req.range_header))
 }
 
-fn parse_http_request_full<R: BufRead>(
-    reader: &mut R,
-) -> io::Result<(String, String, Option<String>, bool)> {
+#[derive(Default)]
+struct ParsedRangeHttpRequest {
+    method: String,
+    path: String,
+    range_header: Option<String>,
+    host: Option<String>,
+    has_origin: bool,
+    keep_alive: bool,
+}
+
+fn parse_http_request_with_meta<R: BufRead>(reader: &mut R) -> io::Result<ParsedRangeHttpRequest> {
+    let invalid = |msg: &str| io::Error::new(io::ErrorKind::InvalidData, msg);
     let Some(request_line) = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)? else {
-        return Ok((String::new(), String::new(), None, false));
+        return Ok(ParsedRangeHttpRequest::default());
     };
-
     let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default().to_string();
-    let path = parts.next().unwrap_or_default().to_string();
-
-    let mut range_header = None;
-    let mut keep_alive = true;
+    let mut parsed = ParsedRangeHttpRequest {
+        method: parts.next().unwrap_or_default().to_string(),
+        path: parts.next().unwrap_or_default().to_string(),
+        keep_alive: true,
+        ..ParsedRangeHttpRequest::default()
+    };
+    let deadline = std::time::Instant::now() + INITIAL_READ_TIMEOUT;
     for count in 0..=MAX_HTTP_HEADERS {
-        let Some(line) = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)? else {
-            break;
-        };
-        if line == "\r\n" || line == "\n" {
-            return Ok((method, path, range_header, keep_alive));
-        }
-        if count == MAX_HTTP_HEADERS {
+        if std::time::Instant::now() >= deadline {
             return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "too many HTTP headers",
+                io::ErrorKind::TimedOut,
+                "HTTP header deadline exceeded",
             ));
         }
+        let line = read_bounded_line(reader, MAX_HTTP_LINE_BYTES)?
+            .ok_or_else(|| invalid("truncated HTTP request headers"))?;
+        if line == "\r\n" || line == "\n" {
+            return Ok(parsed);
+        }
+        if count == MAX_HTTP_HEADERS {
+            return Err(invalid("too many HTTP headers"));
+        }
         if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim();
-            let val = v.trim();
+            let (key, val) = (k.trim(), v.trim());
             if key.eq_ignore_ascii_case("range") {
-                range_header = Some(val.to_string());
+                parsed.range_header = Some(val.to_string());
+            } else if key.eq_ignore_ascii_case("host") {
+                parsed.host = Some(val.to_string());
+            } else if key.eq_ignore_ascii_case("origin") {
+                parsed.has_origin = true;
             } else if key.eq_ignore_ascii_case("connection") && val.eq_ignore_ascii_case("close") {
-                keep_alive = false;
+                parsed.keep_alive = false;
             }
         }
     }
-    Ok((method, path, range_header, keep_alive))
+    Err(invalid("too many HTTP headers"))
 }
 
 /// Parse an HTTP `Range: bytes=...` header value against a resource of `total` bytes.
@@ -447,11 +511,10 @@ pub fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
+    let da = blake3::hash(a);
+    let db = blake3::hash(b);
+    let mut diff = (a.len() ^ b.len()) as u8;
+    for (&x, &y) in da.as_bytes().iter().zip(db.as_bytes().iter()) {
         diff |= x ^ y;
     }
     diff == 0
@@ -490,17 +553,17 @@ mod tests {
         assert_eq!(rec.chunk_size, LARGE_CHUNK_SIZE);
         assert_eq!(rec.chunks.len(), 2);
 
-        let src_2m = SharedRangeSource::new(&vault, &rec, "/p/stream".into()).unwrap();
+        let src_2m = SharedRangeSource::new(&vault, &rec, "/p/stream".into(), 0).unwrap();
         assert_eq!(src_2m.cache_cap, 4); // 8 MiB / 2 MiB = 4 chunks
 
         let mut rec_4m = rec.clone();
         rec_4m.chunk_size = MAX_CHUNK_SIZE;
-        let src_4m = SharedRangeSource::new(&vault, &rec_4m, "/p/stream".into()).unwrap();
+        let src_4m = SharedRangeSource::new(&vault, &rec_4m, "/p/stream".into(), 0).unwrap();
         assert_eq!(src_4m.cache_cap, 2); // 8 MiB / 4 MiB = 2 chunks
 
         let mut rec_256k = rec.clone();
         rec_256k.chunk_size = DEFAULT_CHUNK_SIZE;
-        let src_256k = SharedRangeSource::new(&vault, &rec_256k, "/p/stream".into()).unwrap();
+        let src_256k = SharedRangeSource::new(&vault, &rec_256k, "/p/stream".into(), 0).unwrap();
         assert_eq!(src_256k.cache_cap, SHARED_CHUNK_CACHE_MAX_CHUNKS);
 
         let server = EncryptedRangeServer::start(Arc::clone(&vault), rec.uuid()).unwrap();

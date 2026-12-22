@@ -510,15 +510,16 @@ fn draw_mfa_card(
     }
 
     if let Some(uri) = item.otpauth_uri.as_deref() {
-        draw_text(s, "F4", 6.5, x + 10.0, y + 24.0, &truncate_str(uri, 52));
-        if uri.len() > 52 {
+        let chars: Vec<char> = uri.chars().collect();
+        for (line_idx, chunk) in chars.chunks(52).take(4).enumerate() {
+            let line: String = chunk.iter().collect();
             draw_text(
                 s,
                 "F4",
-                6.5,
+                6.0,
                 x + 10.0,
-                y + 13.0,
-                &truncate_str(&uri[52..], 52),
+                y + 34.0 - (line_idx as f32) * 8.5,
+                &line,
             );
         }
     }
@@ -568,5 +569,27 @@ mod tests {
         assert!(text.contains("/Count 3"));
         assert!(text.contains("SHAMIR RECOVERY SHARE 1 OF 3"));
         assert!(text.contains("SHAMIR RECOVERY SHARE 3 OF 3"));
+    }
+
+    #[test]
+    fn recovery_kit_preserves_long_utf8_otpauth_uri_without_truncation_or_panic() {
+        let opts = RecoveryKitPdfOptions {
+            vault_label: "Vault".into(),
+            created_date: "2026-12-22".into(),
+            recovery_key: "ABCD-EFGH".into(),
+        };
+        let uri = "otpauth://totp/安全账户测试:user@example.com?secret=JBSWY3DPEHPK3PXP7777&issuer=ExampleCorp&digits=6";
+        let mfa = vec![MfaBackupItem {
+            title: "UTF8 Test".into(),
+            username: "user@example.com".into(),
+            otpauth_uri: Some(uri.into()),
+            recovery_codes: vec![],
+        }];
+        let pdf = generate_recovery_kit_pdf(&opts, &mfa).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        // Wrapped across 52-char lines: line 1 ends with JBSWY3, line 2 continues with DPEHPK3PXP7777.
+        assert!(text.contains("JBSWY3"));
+        assert!(text.contains("DPEHPK3PXP7777"));
+        assert!(text.contains("ExampleCorp&digits=6"));
     }
 }

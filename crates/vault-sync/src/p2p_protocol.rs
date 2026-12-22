@@ -1,14 +1,22 @@
 //! Length-prefixed `postcard` wire frames for QUIC P2P synchronization.
 
-use std::time::Duration;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::{Duration, Instant};
 
 use quinn::{ReadExactError, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 
 use crate::error::SyncError;
 
-const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
-const P2P_CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_AUTH_FRAME_BYTES: usize = 512;
+pub(crate) const P2P_CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const P2P_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const P2P_CHUNK_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const READ_CHUNK_STEP: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum P2pFrame {
@@ -84,12 +92,19 @@ pub async fn write_frame(send: &mut SendStream, frame: &P2pFrame) -> Result<(), 
 }
 
 pub async fn read_frame(recv: &mut RecvStream) -> Result<P2pFrame, SyncError> {
-    read_frame_opt(recv)
+    read_frame_opt_bounded(recv, MAX_FRAME_BYTES)
         .await?
         .ok_or_else(|| SyncError::Config("unexpected EOF on QUIC stream".into()))
 }
 
 pub async fn read_frame_opt(recv: &mut RecvStream) -> Result<Option<P2pFrame>, SyncError> {
+    read_frame_opt_bounded(recv, MAX_FRAME_BYTES).await
+}
+
+pub(crate) async fn read_frame_opt_bounded(
+    recv: &mut RecvStream,
+    max_len: usize,
+) -> Result<Option<P2pFrame>, SyncError> {
     let mut len_be = [0u8; 4];
     match recv.read_exact(&mut len_be).await {
         Ok(()) => {}
@@ -97,17 +112,34 @@ pub async fn read_frame_opt(recv: &mut RecvStream) -> Result<Option<P2pFrame>, S
         Err(e) => return Err(SyncError::Config(format!("QUIC read failed: {e}"))),
     }
     let len = u32::from_be_bytes(len_be) as usize;
-    if len == 0 || len > MAX_FRAME_BYTES {
+    if len == 0 || len > max_len {
         return Err(SyncError::Config(format!(
-            "invalid P2P frame length: {len}"
+            "invalid P2P frame length: {len} (limit {max_len})"
         )));
     }
-    let mut buf = vec![0u8; len];
-    recv.read_exact(&mut buf)
-        .await
-        .map_err(|e| SyncError::Config(format!("QUIC read failed: {e}")))?;
+    // Read incrementally in bounded steps so an unauthenticated peer cannot force
+    // an immediate multi-megabyte allocation from a 4-byte length prefix alone.
+    let mut buf = Vec::with_capacity(len.min(READ_CHUNK_STEP));
+    let mut scratch = vec![0u8; READ_CHUNK_STEP.min(len)];
+    while buf.len() < len {
+        let step = (len - buf.len()).min(READ_CHUNK_STEP);
+        recv.read_exact(&mut scratch[..step])
+            .await
+            .map_err(|e| SyncError::Config(format!("QUIC read failed: {e}")))?;
+        buf.extend_from_slice(&scratch[..step]);
+    }
     let frame = postcard::from_bytes(&buf).map_err(|e| SyncError::Serialization(e.to_string()))?;
     Ok(Some(frame))
+}
+
+pub(crate) async fn read_auth_frame(recv: &mut RecvStream) -> Result<P2pFrame, SyncError> {
+    tokio::time::timeout(P2P_AUTH_TIMEOUT, async {
+        read_frame_opt_bounded(recv, MAX_AUTH_FRAME_BYTES)
+            .await?
+            .ok_or_else(|| SyncError::Config("unexpected EOF during P2P auth".into()))
+    })
+    .await
+    .map_err(|_| SyncError::Config("P2P auth frame read timed out".into()))?
 }
 
 pub(crate) async fn write_control_frame(
@@ -145,5 +177,37 @@ pub(crate) async fn read_done_frame(recv: &mut RecvStream) -> Result<u32, SyncEr
         _ => Err(SyncError::Config(
             "expected Done frame on control stream".into(),
         )),
+    }
+}
+
+/// Wait for `Done` on `recv` without failing long chunk transfers that show active progress,
+/// while still aborting if no chunk progress occurs for `inactivity_limit`.
+pub(crate) async fn read_done_frame_with_activity(
+    recv: &mut RecvStream,
+    start: Instant,
+    last_activity_ms: &Arc<AtomicU64>,
+    inactivity_limit: Duration,
+) -> Result<u32, SyncError> {
+    let mut read_fut = std::pin::pin!(read_frame(recv));
+    let mut tick = tokio::time::interval(Duration::from_secs(2));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            res = &mut read_fut => {
+                return match res? {
+                    P2pFrame::Done { streams_sent } => Ok(streams_sent),
+                    _ => Err(SyncError::Config("expected Done frame on control stream".into())),
+                };
+            }
+            _ = tick.tick() => {
+                let now_ms = start.elapsed().as_millis() as u64;
+                let last_ms = last_activity_ms.load(Ordering::Relaxed);
+                if now_ms.saturating_sub(last_ms) > inactivity_limit.as_millis() as u64 {
+                    return Err(SyncError::Config(
+                        "P2P chunk transfer stalled waiting for Done frame".into(),
+                    ));
+                }
+            }
+        }
     }
 }

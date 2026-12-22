@@ -1,9 +1,9 @@
-//! Ephemeral LAN Encrypted Drop server (zero-disk-plaintext).
+//! Ephemeral LAN Encrypted Drop server (zero-disk-plaintext over ephemeral TLS).
 //!
-//! Binds a temporary LAN HTTP/1.1 listener with a random 256-bit `session_key` delivered
-//! strictly via the QR URL `#fragment` (never transmitted on the wire). The embedded mobile
-//! webpage encrypts each file in-browser using pure-JS `XChaCha20-Poly1305` before upload;
-//! this server authenticates & decrypts in memory and commits directly into `Vault`.
+//! Binds a temporary LAN HTTPS listener with an ephemeral self-signed P-256 TLS cert
+//! pinned via `#...&fp=<sha256>` and a random 256-bit `session_key` delivered strictly via the
+//! QR URL `#fragment`. The embedded webpage encrypts files with `XChaCha20-Poly1305` before
+//! upload; the server enforces connection/upload caps, nonce replay checks, and RAM zeroization.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{
@@ -18,16 +18,20 @@ use chacha20poly1305::{
 };
 use qrcode::{Color as QrColor, QrCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::net::TcpListener;
+use tokio::sync::{Semaphore, oneshot};
 use vault_crypto::{random_bytes_16, random_bytes_32};
 use vault_media::{RgbaImageBuf, import_bytes_to_vault};
-use vault_store::{Vault, encode_hex, guess_mime};
-use zeroize::Zeroizing;
+use vault_store::{Vault, encode_hex, guess_mime, sanitize_filename};
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::lan_drop_tls::{
+    NonceReplayGuard, base64url_encode, build_ephemeral_tls, new_concurrencies, parse_request_meta,
+    query_has_session, read_http_head, read_request_body, write_http,
+};
 
 const DROP_HTML: &str = include_str!("lan_drop_web.html");
 const AAD_PREFIX: &[u8] = b"LVLT-LANDROP-V1";
-const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
 const LAN_DROP_ALBUM_NAME: &str = "LAN Drop";
 
@@ -68,7 +72,7 @@ pub struct DecryptedDropFile {
     pub bytes: Vec<u8>,
 }
 
-/// Start an ephemeral LAN Drop HTTP server bound to `0.0.0.0:0` (or `bind_addr`).
+/// Start an ephemeral LAN Drop HTTPS server bound to `0.0.0.0:0` (or `bind_addr`).
 pub async fn start_lan_drop_server(
     vault: Arc<Vault>,
     bind_addr: SocketAddr,
@@ -83,20 +87,26 @@ pub async fn start_lan_drop_server(
 
     let session_id = random_bytes_16();
     let key_bytes = Zeroizing::new(random_bytes_32());
-
     let session_id_hex = encode_hex(&session_id);
     let key_b64url = base64url_encode(&*key_bytes);
-    let lan_ip = detect_lan_ipv4().unwrap_or(Ipv4Addr::LOCALHOST);
+    let lan_ip = if local_addr.ip().is_loopback() {
+        Ipv4Addr::LOCALHOST
+    } else {
+        detect_lan_ipv4().unwrap_or(Ipv4Addr::LOCALHOST)
+    };
+    let (tls_acceptor, cert_fp) = build_ephemeral_tls(lan_ip)?;
     let url = format!(
-        "http://{}:{}/drop?s={}#{}",
+        "https://{}:{}/drop?s={}#{}&fp={}",
         lan_ip,
         local_addr.port(),
         session_id_hex,
-        key_b64url
+        key_b64url,
+        cert_fp
     );
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let received_count = Arc::new(AtomicU64::new(0));
+    let (conn_sem, upload_sem) = new_concurrencies();
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
     let ctx = Arc::new(DropSessionCtx {
@@ -105,6 +115,9 @@ pub async fn start_lan_drop_server(
         session_id_hex: session_id_hex.clone(),
         session_key: key_bytes,
         received_count: Arc::clone(&received_count),
+        stop_flag: Arc::clone(&stop_flag),
+        upload_sem,
+        nonce_guard: NonceReplayGuard::new(),
         on_received,
     });
 
@@ -117,10 +130,21 @@ pub async fn start_lan_drop_server(
                     if stop_loop.load(Ordering::Relaxed) {
                         break;
                     }
-                    if let Ok((stream, _peer)) = accepted {
+                    if let Ok((stream, _peer)) = accepted
+                        && let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned()
+                    {
                         let ctx_conn = Arc::clone(&ctx);
+                        let acc = tls_acceptor.clone();
                         tokio::spawn(async move {
-                            let _ = handle_connection(stream, ctx_conn).await;
+                            let _permit = permit;
+                            if let Ok(Ok(tls_stream)) = tokio::time::timeout(
+                                Duration::from_secs(10),
+                                acc.accept(stream),
+                            )
+                            .await
+                            {
+                                let _ = handle_connection(tls_stream, ctx_conn).await;
+                            }
                         });
                     }
                 }
@@ -187,15 +211,17 @@ pub fn decrypt_drop_envelope(
     aad.extend_from_slice(session_id);
 
     let cipher = XChaCha20Poly1305::new(session_key.into());
-    let plain = cipher
-        .decrypt(
-            &nonce,
-            Payload {
-                msg: ciphertext,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| "AEAD authentication failed (wrong key or tampered upload)".to_string())?;
+    let plain = Zeroizing::new(
+        cipher
+            .decrypt(
+                &nonce,
+                Payload {
+                    msg: ciphertext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| "AEAD authentication failed (wrong key or tampered upload)".to_string())?,
+    );
 
     parse_plain_envelope(&plain)
 }
@@ -239,74 +265,14 @@ struct DropSessionCtx {
     session_id_hex: String,
     session_key: Zeroizing<[u8; 32]>,
     received_count: Arc<AtomicU64>,
+    stop_flag: Arc<AtomicBool>,
+    upload_sem: Arc<Semaphore>,
+    nonce_guard: NonceReplayGuard,
     on_received: OnFileReceived,
 }
 
-async fn read_http_head(stream: &mut TcpStream) -> Result<Option<(Vec<u8>, usize)>, String> {
-    let mut head_buf = Vec::with_capacity(2048);
-    let mut tmp = [0u8; 2048];
-    loop {
-        let n = stream.read(&mut tmp).await.map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Ok(None);
-        }
-        head_buf.extend_from_slice(&tmp[..n]);
-        if let Some(pos) = find_header_end(&head_buf) {
-            return Ok(Some((head_buf, pos)));
-        }
-        if head_buf.len() > MAX_HEADER_BYTES {
-            write_http(
-                stream,
-                "431 Request Header Fields Too Large",
-                "text/plain",
-                b"header too large",
-            )
-            .await;
-            return Ok(None);
-        }
-    }
-}
-
-fn parse_request_meta(header_bytes: &[u8]) -> (String, String, usize) {
-    let header_text = String::from_utf8_lossy(header_bytes);
-    let mut lines = header_text.lines();
-    let req_line = lines.next().unwrap_or_default();
-    let mut parts = req_line.split_whitespace();
-    let method = parts.next().unwrap_or("").to_string();
-    let target = parts.next().unwrap_or("").to_string();
-    let content_length = lines
-        .filter_map(|line| line.split_once(':'))
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
-        .unwrap_or(0);
-    (method, target, content_length)
-}
-
-async fn read_request_body(
-    stream: &mut TcpStream,
-    initial: &[u8],
-    content_length: usize,
-) -> Result<Vec<u8>, String> {
-    let mut body = Vec::with_capacity(initial.len().max(content_length.min(64 * 1024)));
-    let take_init = initial.len().min(content_length);
-    body.extend_from_slice(&initial[..take_init]);
-    let mut chunk = vec![0u8; 64 * 1024];
-    while body.len() < content_length {
-        let need = (content_length - body.len()).min(chunk.len());
-        let n = tokio::time::timeout(Duration::from_secs(60), stream.read(&mut chunk[..need]))
-            .await
-            .map_err(|_| "upload body timed out".to_string())?
-            .map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Err("client closed before finishing upload body".into());
-        }
-        body.extend_from_slice(&chunk[..n]);
-    }
-    Ok(body)
-}
-
-async fn handle_upload_request(
-    stream: &mut TcpStream,
+async fn handle_upload_request<S: AsyncReadExt + AsyncWriteExt + Unpin>(
+    stream: &mut S,
     ctx: Arc<DropSessionCtx>,
     initial_body: &[u8],
     content_length: usize,
@@ -321,13 +287,36 @@ async fn handle_upload_request(
         .await;
         return Ok(());
     }
+    let Ok(_upload_permit) = Arc::clone(&ctx.upload_sem).try_acquire_owned() else {
+        write_http(
+            stream,
+            "429 Too Many Requests",
+            "text/plain",
+            b"upload busy",
+        )
+        .await;
+        return Ok(());
+    };
     let body = read_request_body(stream, initial_body, content_length).await?;
     let ctx_imp = Arc::clone(&ctx);
     let import_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let file = decrypt_drop_envelope(&ctx_imp.session_key, &ctx_imp.session_id, &body)?;
+        let mut file = decrypt_drop_envelope(&ctx_imp.session_key, &ctx_imp.session_id, &body)?;
+        let nonce_arr: [u8; 24] = body[..24]
+            .try_into()
+            .map_err(|_| "invalid nonce length".to_string())?;
+        if !ctx_imp.nonce_guard.check_and_record(&nonce_arr) {
+            file.bytes.zeroize();
+            return Err("replayed upload nonce".into());
+        }
+        if ctx_imp.stop_flag.load(Ordering::SeqCst) {
+            file.bytes.zeroize();
+            return Err("server stopped".into());
+        }
         let vpath = format!("/lan-drop/{}", file.filename);
-        let rec = import_bytes_to_vault(&ctx_imp.vault, &vpath, &file.mime_type, &file.bytes)
-            .map_err(|e| e.to_string())?;
+        let imp = import_bytes_to_vault(&ctx_imp.vault, &vpath, &file.mime_type, &file.bytes)
+            .map_err(|e| e.to_string());
+        file.bytes.zeroize();
+        let rec = imp?;
         attach_to_lan_drop_album(&ctx_imp.vault, rec.uuid());
         Ok(rec.name)
     })
@@ -340,14 +329,17 @@ async fn handle_upload_request(
             (ctx.on_received)(name, count);
             write_http(stream, "200 OK", "application/json", br#"{"ok":true}"#).await;
         }
-        Err(err) => {
-            write_http(stream, "400 Bad Request", "text/plain", err.as_bytes()).await;
+        Err(_) => {
+            write_http(stream, "400 Bad Request", "text/plain", b"bad upload").await;
         }
     }
     Ok(())
 }
 
-async fn handle_connection(mut stream: TcpStream, ctx: Arc<DropSessionCtx>) -> Result<(), String> {
+async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin>(
+    mut stream: S,
+    ctx: Arc<DropSessionCtx>,
+) -> Result<(), String> {
     let head = tokio::time::timeout(Duration::from_secs(15), read_http_head(&mut stream))
         .await
         .map_err(|_| "request header read timed out".to_string())??;
@@ -409,44 +401,6 @@ fn attach_to_lan_drop_album(vault: &Vault, file_id: uuid::Uuid) {
     }
 }
 
-async fn write_http(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(body).await;
-    let _ = stream.flush().await;
-}
-
-fn find_header_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n")
-}
-
-fn query_has_session(query: &str, expected: &str) -> bool {
-    query
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .any(|(k, v)| k == "s" && v == expected)
-}
-
-fn sanitize_filename(raw: &str) -> String {
-    let base = raw
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("upload.bin")
-        .trim();
-    let cleaned: String = base
-        .chars()
-        .filter(|&c| !c.is_control() && c != '/' && c != '\\' && c != '\0')
-        .collect();
-    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
-        "upload.bin".to_string()
-    } else {
-        cleaned
-    }
-}
-
 fn detect_lan_ipv4() -> Option<Ipv4Addr> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("1.1.1.1:80").ok()?;
@@ -454,26 +408,6 @@ fn detect_lan_ipv4() -> Option<Ipv4Addr> {
         IpAddr::V4(ip) if !ip.is_loopback() => Some(ip),
         _ => None,
     }
-}
-
-fn base64url_encode(data: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 63) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 63) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 63) as usize] as char);
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 63) as usize] as char);
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -551,12 +485,17 @@ mod tests {
             .await
             .unwrap();
 
-            // Extract session key from URL fragment
+            assert!(handle.url.starts_with("https://"));
             let frag = handle.url.split('#').nth(1).unwrap();
-            assert!(!frag.is_empty());
+            let fp = frag.split("&fp=").nth(1).unwrap();
+            assert_eq!(fp.len(), 64);
 
-            // Verify GET /drop returns the embedded HTML
-            let mut conn = TcpStream::connect(handle.local_addr).await.unwrap();
+            let connector = crate::lan_drop_tls::build_pinned_test_connector(fp).unwrap();
+            let tcp = tokio::net::TcpStream::connect(handle.local_addr)
+                .await
+                .unwrap();
+            let server_name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
+            let mut conn = connector.connect(server_name, tcp).await.unwrap();
             let req = format!(
                 "GET /drop?s={} HTTP/1.1\r\nHost: localhost\r\n\r\n",
                 handle.session_id_hex
@@ -566,6 +505,7 @@ mod tests {
             conn.read_to_end(&mut resp).await.unwrap();
             let text = String::from_utf8_lossy(&resp);
             assert!(text.starts_with("HTTP/1.1 200 OK"));
+            assert!(text.contains("Content-Security-Policy:"));
             assert!(text.contains("xchacha20Poly1305Encrypt"));
 
             handle.stop();

@@ -80,3 +80,51 @@ fn audit_log_bruteforce_lockout_and_fido2_driver_work_end_to_end() {
     assert_eq!(after_clear[0].event, AuditEvent::AuditCleared);
     let _ = slot_id;
 }
+
+#[test]
+fn duress_cannot_reauth_real_header_or_leak_cas_or_disable_bruteforce() {
+    let dir = tempdir().unwrap();
+    let (vault, _) = Vault::init(dir.path(), b"real-pw", Argon2Params::fast_for_tests()).unwrap();
+    vault
+        .import_reader(
+            "/secret.bin",
+            "application/octet-stream",
+            &b"hidden-real-payload"[..],
+        )
+        .unwrap();
+    vault
+        .set_duress_password(b"real-pw", b"decoy-pw", Argon2Params::fast_for_tests())
+        .unwrap();
+
+    // Duress password must NOT authorize real password/recovery rotation
+    assert!(
+        vault
+            .change_password_verified(b"decoy-pw", b"pwned", Argon2Params::fast_for_tests())
+            .is_err()
+    );
+    assert!(vault.rotate_recovery_key_verified(b"decoy-pw").is_err());
+    drop(vault);
+
+    // Decoy session must NOT leak real CAS chunks or mutate brute-force policy
+    let decoy = Vault::open_with_password(dir.path(), b"decoy-pw").unwrap();
+    assert!(decoy.is_decoy());
+    let stats = decoy.analyze_storage().unwrap();
+    assert_eq!(stats.local_cas_chunks, 0);
+    assert_eq!(stats.local_cas_bytes, 0);
+    assert!(
+        decoy
+            .set_brute_force_policy(BruteForcePolicy {
+                enabled: false,
+                ..BruteForcePolicy::default()
+            })
+            .is_err()
+    );
+    drop(decoy);
+
+    // Corrupting .lockout.state must fail closed (trigger lockout)
+    std::fs::write(dir.path().join(".lockout.state"), b"corrupt-state").unwrap();
+    assert!(matches!(
+        Vault::open_with_password(dir.path(), b"real-pw"),
+        Err(StoreError::LockedOut { .. })
+    ));
+}

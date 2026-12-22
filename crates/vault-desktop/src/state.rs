@@ -488,6 +488,7 @@ impl AppState {
         let req_id = self.lightbox_request_id.fetch_add(1, Ordering::SeqCst) + 1;
         let req_counter = Arc::clone(&self.lightbox_request_id);
         let cache = Arc::clone(&self.cache);
+        let cache_gen = cache.generation();
         let ui_weak = ui.as_weak();
         let file_id = rec.uuid();
 
@@ -498,14 +499,20 @@ impl AppState {
             }
             match decoded {
                 Ok(rgba) => {
-                    let _ = cache.insert_rgba_buf(
+                    if !cache.insert_rgba_buf_if_gen(
+                        cache_gen,
                         CacheKey {
                             file_id,
                             tier: target_tier,
                         },
                         &rgba,
-                    );
+                    ) {
+                        return;
+                    }
                     let _ = slint::invoke_from_event_loop(move || {
+                        if req_counter.load(Ordering::SeqCst) != req_id {
+                            return;
+                        }
                         if let Some(ui) = ui_weak.upgrade()
                             && ui.get_lightbox_open()
                             && ui.get_lightbox_index() == index
@@ -541,6 +548,8 @@ impl AppState {
             .filter(|r| r.is_image())
             .collect();
 
+        let expected_app_gen = self.generation.load(Ordering::SeqCst);
+        let cache_gen = self.cache.generation();
         for rec in neighbors {
             let tier = pick_target_tier(&rec, false);
             let key = CacheKey {
@@ -552,9 +561,16 @@ impl AppState {
             }
             let vault_clone = Arc::clone(&vault);
             let cache_clone = Arc::clone(&self.cache);
+            let gen_ref = Arc::clone(&self.generation);
             workers::spawn_decode(move || {
-                if let Ok(rgba) = load_image_tier(&vault_clone, &rec, tier) {
-                    cache_clone.insert(key, rgba_buf_to_pixel_buffer(&rgba));
+                if gen_ref.load(Ordering::SeqCst) != expected_app_gen {
+                    return;
+                }
+                if let Ok(rgba) = load_image_tier(&vault_clone, &rec, tier)
+                    && gen_ref.load(Ordering::SeqCst) == expected_app_gen
+                {
+                    let _ =
+                        cache_clone.insert_if_gen(cache_gen, key, rgba_buf_to_pixel_buffer(&rgba));
                 }
             });
         }

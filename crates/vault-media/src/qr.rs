@@ -1,6 +1,8 @@
 //! Pure-Rust QR code decoding (`rqrr`) and rendering (`qrcode`) for TOTP/MFA `otpauth://` URIs.
 
-use image::GrayImage;
+use std::io::Cursor;
+
+use image::{GrayImage, ImageReader, Limits};
 use qrcode::{Color as QrColor, QrCode};
 use vault_crypto::{OtpConfig, parse_otpauth_uri};
 
@@ -12,10 +14,16 @@ pub fn render_qr_rgba(content: &str, module_px: u32) -> Result<RgbaImageBuf, Med
         .map_err(|e| MediaError::Resize(format!("QR encode failed: {e}")))?;
     let modules = code.width() as u32;
     let quiet = 4u32;
-    let total_modules = modules + quiet * 2;
-    let scale = module_px.max(2);
-    let size = total_modules * scale;
-    let mut pixels = vec![255u8; (size * size * 4) as usize];
+    let total_modules = modules.saturating_add(quiet * 2);
+    let scale = module_px.clamp(2, 64);
+    let size = total_modules
+        .checked_mul(scale)
+        .ok_or_else(|| MediaError::Resize("QR dimensions overflow".into()))?;
+    let buf_len = (size as usize)
+        .checked_mul(size as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| MediaError::Resize("QR buffer size overflow".into()))?;
+    let mut pixels = vec![255u8; buf_len];
 
     for my in 0..modules {
         for mx in 0..modules {
@@ -47,9 +55,10 @@ pub fn render_qr_png(content: &str, module_px: u32) -> Result<Vec<u8>, MediaErro
 
 /// Decode all QR code payloads found in an in-memory RGBA8 image (e.g. clipboard screenshot).
 pub fn decode_qr_from_rgba(rgba: &RgbaImageBuf) -> Result<Vec<String>, MediaError> {
-    if rgba.width == 0
-        || rgba.height == 0
-        || rgba.pixels.len() < (rgba.width as usize) * (rgba.height as usize) * 4
+    let expected_len = (rgba.width as usize)
+        .checked_mul(rgba.height as usize)
+        .and_then(|n| n.checked_mul(4));
+    if rgba.width == 0 || rgba.height == 0 || expected_len.is_none_or(|len| rgba.pixels.len() < len)
     {
         return Err(MediaError::Resize("invalid RGBA buffer dimensions".into()));
     }
@@ -70,7 +79,13 @@ pub fn decode_qr_from_rgba(rgba: &RgbaImageBuf) -> Result<Vec<String>, MediaErro
 
 /// Decode all QR code payloads found in encoded image bytes (PNG, JPEG, WebP, BMP, GIF, TIFF).
 pub fn decode_qr_from_image_bytes(bytes: &[u8]) -> Result<Vec<String>, MediaError> {
-    let dyn_img = image::load_from_memory(bytes)?;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let dyn_img = reader.decode()?;
     let rgba = dyn_img.to_rgba8();
     let buf = RgbaImageBuf {
         width: rgba.width(),

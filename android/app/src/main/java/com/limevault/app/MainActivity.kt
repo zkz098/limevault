@@ -1,10 +1,14 @@
 package com.limevault.app
 
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,21 +42,35 @@ import uniffi.vault_mobile_ffi.GalleryFilter
 class MainActivity : FragmentActivity() {
 
     private val viewModel: VaultViewModel by viewModels()
-    private var backgroundedAtMs: Long = 0L
+    private val autoLockHandler = Handler(Looper.getMainLooper())
+    private val autoLockRunnable = Runnable {
+        if (viewModel.uiState.value.isUnlocked) {
+            viewModel.lockVault()
+        }
+    }
+    private var backgroundedAtElapsedMs: Long = 0L
 
     private val appLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) {
-            backgroundedAtMs = System.currentTimeMillis()
+            autoLockHandler.removeCallbacks(autoLockRunnable)
+            val timeoutSecs = viewModel.uiState.value.autoLockSeconds
+            if (timeoutSecs > 0 && viewModel.uiState.value.isUnlocked) {
+                backgroundedAtElapsedMs = SystemClock.elapsedRealtime()
+                autoLockHandler.postDelayed(autoLockRunnable, timeoutSecs * 1000L)
+            } else {
+                backgroundedAtElapsedMs = 0L
+            }
         }
 
         override fun onStart(owner: LifecycleOwner) {
-            if (backgroundedAtMs > 0L) {
+            autoLockHandler.removeCallbacks(autoLockRunnable)
+            if (backgroundedAtElapsedMs > 0L) {
                 val timeoutSecs = viewModel.uiState.value.autoLockSeconds
-                val elapsed = System.currentTimeMillis() - backgroundedAtMs
+                val elapsed = SystemClock.elapsedRealtime() - backgroundedAtElapsedMs
                 if (timeoutSecs > 0 && elapsed >= timeoutSecs * 1000L && viewModel.uiState.value.isUnlocked) {
                     viewModel.lockVault()
                 }
-                backgroundedAtMs = 0L
+                backgroundedAtElapsedMs = 0L
             }
         }
     }
@@ -308,7 +326,7 @@ class MainActivity : FragmentActivity() {
                 list.orEmpty()
             }
             else -> emptyList()
-        }
+        }.filter { it.scheme == ContentResolver.SCHEME_CONTENT }
         if (sharedUris.isNotEmpty()) {
             viewModel.enqueueSharedUris(sharedUris)
             intent.action = Intent.ACTION_MAIN
@@ -316,6 +334,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        autoLockHandler.removeCallbacks(autoLockRunnable)
         ProcessLifecycleOwner.get().lifecycle.removeObserver(appLifecycleObserver)
         super.onDestroy()
     }

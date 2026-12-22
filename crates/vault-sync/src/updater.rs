@@ -295,19 +295,23 @@ pub fn default_epoch_store_path() -> PathBuf {
     if let Some(home) = std::env::var_os("HOME") {
         return PathBuf::from(home).join(".config/limevault/sigilup-epoch.json");
     }
-    std::env::temp_dir().join("limevault-sigilup-epoch.json")
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".limevault-sigilup-epoch.json")
 }
 
 fn build_http_client() -> Result<reqwest::Client, UpdateError> {
     crate::http_client::build_http_client_builder()
         .map_err(UpdateError::Config)?
-        .timeout(Duration::from_secs(60))
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
         .user_agent(concat!("LimeVault/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| UpdateError::Config(format!("failed to build update HTTP client: {e}")))
 }
 
-fn build_evaluator(cfg: &UpdateConfig) -> Result<UpdateEvaluator, UpdateError> {
+fn build_evaluator(cfg: &UpdateConfig) -> Result<(UpdateEvaluator, u64), UpdateError> {
     let pins = KeyPinFile::from_json_str(&cfg.pins_json)?;
     let trust_store = pins.to_trust_store();
     let current = semver::Version::parse(cfg.current_version.trim())
@@ -322,18 +326,24 @@ fn build_evaluator(cfg: &UpdateConfig) -> Result<UpdateEvaluator, UpdateError> {
         .with_expected_kind(cfg.channel.expected_kind());
     eval.platform_base = cfg.channel.platform_base().to_string();
     eval.channel = cfg.channel.channel_suffix().map(ToOwned::to_owned);
-    Ok(eval)
+    Ok((eval, pins.min_security_epoch))
 }
 
 /// Fetch and cryptographically verify `latest.hsig.json` against pinned Ed25519 + ML-DSA-65 keys.
 pub async fn check_for_update(cfg: &UpdateConfig) -> Result<UpdateCheckResult, UpdateError> {
+    if !cfg.manifest_url.trim().starts_with("https://") {
+        return Err(UpdateError::Config(
+            "update manifest_url must use https://".into(),
+        ));
+    }
     if let Some(parent) = cfg.epoch_file.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut evaluator = build_evaluator(cfg)?;
+    let (mut evaluator, min_epoch) = build_evaluator(cfg)?;
     let mut epoch_store = FileEpochStore::new(&cfg.epoch_file);
     let updater = ReqwestUpdater::new(build_http_client()?);
-    let ctx = VerifyContext::now();
+    let mut ctx = VerifyContext::now();
+    ctx.min_security_epoch = min_epoch;
 
     match updater
         .check_for_update::<serde_json::Value, _>(
@@ -387,6 +397,10 @@ pub fn apply_verified_update(
     verified_artifact: &Path,
     staging_dir: &Path,
 ) -> Result<ApplyUpdateOutcome, UpdateError> {
+    let file = std::fs::File::open(verified_artifact)?;
+    let actual_digest = sigilup::stream::hash_reader(file)?;
+    update.inner.asset.digest.verify_matches(&actual_digest)?;
+
     match update.kind.as_str() {
         "portable" => {
             #[cfg(feature = "self-replace")]
@@ -412,7 +426,8 @@ pub fn apply_verified_update(
         "installer" => {
             #[cfg(target_os = "windows")]
             {
-                std::process::Command::new("msiexec")
+                let msiexec = vault_store::resolve_trusted_executable("msiexec.exe")?;
+                std::process::Command::new(msiexec)
                     .arg("/i")
                     .arg(verified_artifact)
                     .spawn()?;
@@ -470,7 +485,8 @@ mod tests {
     #[test]
     fn config_builds_valid_evaluator() {
         let cfg = UpdateConfig::for_limevault("0.1.0", "limevault");
-        let eval = build_evaluator(&cfg).expect("evaluator should initialize cleanly");
+        let (eval, _min_epoch) =
+            build_evaluator(&cfg).expect("evaluator should initialize cleanly");
         assert_eq!(eval.platform_base, cfg.channel.platform_base());
         assert_eq!(cfg.manifest_url, DEFAULT_MANIFEST_URL);
     }

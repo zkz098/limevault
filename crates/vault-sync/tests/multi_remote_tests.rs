@@ -546,3 +546,48 @@ async fn sync_skips_chunk_head_requests_and_recovers_partial_uploads() {
     assert_eq!(counters.stats(), 0);
     assert_eq!(counters.writes(), 7);
 }
+
+#[tokio::test]
+async fn new_backup_remote_with_pending_local_edit_pushes_full_snapshot() {
+    let tmp = tempdir().unwrap();
+    let (vault, _) = Vault::init(
+        tmp.path().join("src"),
+        b"pw",
+        Argon2Params::fast_for_tests(),
+    )
+    .unwrap();
+    let vault = Arc::new(vault);
+    let f1 = vault
+        .import_reader("/one.txt", "text/plain", &b"first"[..])
+        .unwrap();
+
+    let r1 = RemoteConfig::Fs {
+        root: tmp.path().join("r1"),
+    };
+    SyncEngine::from_config(Arc::clone(&vault), &r1)
+        .unwrap()
+        .sync()
+        .await
+        .unwrap();
+
+    // Add f2 locally BEFORE syncing brand-new backup remote r2
+    let f2 = vault
+        .import_reader("/two.txt", "text/plain", &b"second"[..])
+        .unwrap();
+    let r2 = RemoteConfig::Fs {
+        root: tmp.path().join("r2"),
+    };
+    SyncEngine::from_config(Arc::clone(&vault), &r2)
+        .unwrap()
+        .sync()
+        .await
+        .unwrap();
+
+    // Cloning from r2 must restore BOTH f1 and f2
+    let (restored, _) = clone_from_remote(tmp.path().join("clone_r2"), b"pw", &r2)
+        .await
+        .unwrap();
+    assert_eq!(restored.list_files().unwrap().len(), 2);
+    assert_eq!(&*restored.read_file_bytes(f1.uuid()).unwrap(), b"first");
+    assert_eq!(&*restored.read_file_bytes(f2.uuid()).unwrap(), b"second");
+}

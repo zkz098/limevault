@@ -1,6 +1,6 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vault_crypto::{MAX_CHUNK_SIZE, random_bytes_16, select_chunk_size};
@@ -29,11 +29,83 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Create a new private file (`0o600` on Unix) for writing sensitive outputs.
+pub fn create_private_file(path: &Path) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+/// Atomically write `data` to `path` with owner-only (`0o600` on Unix) permissions.
+pub fn write_private_file(path: &Path, data: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    write_atomic(path, data)
+}
+
+/// Resolve an external executable strictly from trusted absolute `PATH` / OS system directories
+/// (never from the current working directory or relative `PATH` entries).
+pub fn resolve_trusted_executable(name: &str) -> io::Result<PathBuf> {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid executable name",
+        ));
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.is_absolute() && dir != Path::new("") {
+                dirs.push(dir);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(sys_root) = std::env::var_os("SystemRoot") {
+            dirs.push(PathBuf::from(&sys_root).join("System32"));
+            dirs.push(PathBuf::from(&sys_root));
+        }
+    }
+    #[cfg(unix)]
+    {
+        for sys in ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"] {
+            dirs.push(PathBuf::from(sys));
+        }
+    }
+
+    for dir in dirs {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+        #[cfg(windows)]
+        if !name.to_ascii_lowercase().ends_with(".exe") {
+            let exe = dir.join(format!("{name}.exe"));
+            if exe.is_file() {
+                return Ok(exe);
+            }
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("executable '{name}' not found in trusted paths"),
+    ))
+}
+
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let tmp_suffix = encode_hex(&random_bytes_16());
     let tmp_path = path.with_extension(format!("tmp.{tmp_suffix}"));
     {
-        let mut file = File::create(&tmp_path)?;
+        let mut file = create_private_file(&tmp_path)?;
         if let Err(err) = file.write_all(data).and_then(|()| file.sync_all()) {
             drop(file);
             let _ = fs::remove_file(&tmp_path);
@@ -44,7 +116,9 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         sync_dir(parent)?;
     }
     Ok(())
@@ -109,14 +183,20 @@ pub(crate) fn read_chunk_into<R: Read>(
 }
 
 pub(crate) fn normalize_virtual_path(path: &str) -> String {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return "/unnamed".into();
-    }
-    if trimmed.starts_with('/') {
-        trimmed.to_string()
+    let segments: Vec<&str> = path
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|seg| {
+            !seg.is_empty()
+                && *seg != "."
+                && *seg != ".."
+                && !seg.chars().any(|c| c == '\0' || c.is_control())
+        })
+        .collect();
+    if segments.is_empty() {
+        "/unnamed".into()
     } else {
-        format!("/{trimmed}")
+        format!("/{}", segments.join("/"))
     }
 }
 

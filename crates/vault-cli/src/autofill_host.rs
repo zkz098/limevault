@@ -2,17 +2,20 @@
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 use vault_crypto::{PasswordGenOptions, generate_password, generate_totp_now};
 use vault_store::{SecretEntry, Vault};
+use zeroize::Zeroizing;
 
 use crate::autofill_reg::{
     BrowserTarget, check_registration_status, register_native_host, unregister_native_host,
 };
 
 const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
+const HOST_IDLE_LOCK_SECS: u64 = 15 * 60;
 
 #[derive(Debug, Subcommand)]
 pub enum AutofillAction {
@@ -105,6 +108,7 @@ impl HostResponse {
 pub struct HostSession {
     default_vault_dir: Option<PathBuf>,
     vault: Option<Vault>,
+    last_activity: Instant,
 }
 
 impl HostSession {
@@ -112,10 +116,17 @@ impl HostSession {
         Self {
             default_vault_dir,
             vault: None,
+            last_activity: Instant::now(),
         }
     }
 
     pub fn handle(&mut self, req: HostRequest) -> HostResponse {
+        if self.vault.is_some()
+            && self.last_activity.elapsed() >= Duration::from_secs(HOST_IDLE_LOCK_SECS)
+        {
+            self.vault = None;
+        }
+        self.last_activity = Instant::now();
         match req {
             HostRequest::Ping | HostRequest::Status => HostResponse {
                 ok: true,
@@ -128,7 +139,10 @@ impl HostSession {
             HostRequest::Unlock {
                 vault_dir,
                 password,
-            } => self.handle_unlock(vault_dir, &password),
+            } => {
+                let pw = Zeroizing::new(password);
+                self.handle_unlock(vault_dir, &pw)
+            }
             HostRequest::Lock => {
                 self.vault = None;
                 HostResponse {
@@ -166,16 +180,24 @@ impl HostSession {
     }
 
     fn handle_unlock(&mut self, dir: Option<String>, password: &str) -> HostResponse {
-        let target = dir
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-            .or_else(|| self.default_vault_dir.clone());
-        let Some(path) = target else {
-            return HostResponse::err("vault_dir is required to unlock");
+        let requested = dir.filter(|s| !s.trim().is_empty()).map(PathBuf::from);
+        let path = match (&self.default_vault_dir, requested) {
+            (Some(def), Some(req)) => {
+                let def_canon = def.canonicalize().unwrap_or_else(|_| def.clone());
+                let req_canon = req.canonicalize().unwrap_or_else(|_| req.clone());
+                if def_canon != req_canon {
+                    return HostResponse::err("vault_dir override is not permitted");
+                }
+                def.clone()
+            }
+            (Some(def), None) => def.clone(),
+            (None, Some(req)) => req,
+            (None, None) => return HostResponse::err("vault_dir is required to unlock"),
         };
         match Vault::open_with_password(&path, password.as_bytes()) {
             Ok(v) => {
                 self.vault = Some(v);
+                self.last_activity = Instant::now();
                 HostResponse {
                     ok: true,
                     error: None,
@@ -193,6 +215,9 @@ impl HostSession {
         let Some(vault) = self.vault.as_ref() else {
             return HostResponse::err("vault is locked");
         };
+        if !is_safe_autofill_origin(origin) {
+            return HostResponse::err("autofill requires https:// or loopback http:// origin");
+        }
         match vault.find_secrets_for_origin(origin) {
             Ok(entries) => {
                 let items = entries
@@ -275,11 +300,31 @@ pub fn read_native_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>>
 }
 
 pub fn write_native_frame<W: Write>(writer: &mut W, payload: &[u8]) -> io::Result<()> {
+    if payload.len() > MAX_NATIVE_MESSAGE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native messaging response exceeds 1 MiB limit",
+        ));
+    }
     let len = u32::try_from(payload.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "frame too large"))?;
     writer.write_all(&len.to_le_bytes())?;
     writer.write_all(payload)?;
     writer.flush()
+}
+
+fn is_safe_autofill_origin(origin: &str) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    lower.starts_with("https://")
+        || lower.starts_with("http://localhost:")
+        || lower.starts_with("http://localhost/")
+        || lower == "http://localhost"
+        || lower.starts_with("http://127.0.0.1:")
+        || lower.starts_with("http://127.0.0.1/")
+        || lower == "http://127.0.0.1"
+        || lower.starts_with("http://[::1]:")
+        || lower.starts_with("http://[::1]/")
+        || lower == "http://[::1]"
 }
 
 pub fn run_autofill(action: AutofillAction) -> Result<(), Box<dyn std::error::Error>> {

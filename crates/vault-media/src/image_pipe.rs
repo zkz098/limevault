@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::io::{Cursor, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDateTime;
 use exif::{In, Reader as ExifReader, Tag};
@@ -13,7 +14,7 @@ use image::{
 };
 use vault_store::{DerivativeInput, ImportOptions};
 
-use crate::MediaError;
+use crate::{MediaError, proc_util::trusted_cmd};
 
 /// Maximum edge (pixels) for gallery grid thumbnails.
 pub const THUMBNAIL_MAX_EDGE: u32 = 320;
@@ -282,7 +283,7 @@ fn decode_dynamic_image_memory(bytes: &[u8]) -> Result<(DynamicImage, bool), Med
 }
 
 fn decode_via_ffmpeg_pipe(bytes: &[u8]) -> Result<DynamicImage, MediaError> {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = trusted_cmd("ffmpeg")?;
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -300,7 +301,6 @@ fn decode_via_ffmpeg_pipe(bytes: &[u8]) -> Result<DynamicImage, MediaError> {
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
-    crate::no_window(&mut cmd);
 
     let mut child = cmd
         .spawn()
@@ -331,7 +331,18 @@ fn decode_via_ffmpeg_pipe(bytes: &[u8]) -> Result<DynamicImage, MediaError> {
             "ffmpeg decoded image exceeds size cap".into(),
         ));
     }
-    let status = child.wait()?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        match child.try_wait()? {
+            Some(st) => break st,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(MediaError::Video("ffmpeg image pipe timed out".into()));
+            }
+            None => std::thread::sleep(Duration::from_millis(15)),
+        }
+    };
     if !status.success() || png_bytes.is_empty() {
         return Err(MediaError::Video("ffmpeg failed to decode image".into()));
     }
@@ -370,7 +381,7 @@ pub fn decode_rgba_no_exif(
     bytes: &[u8],
     max_edge: Option<u32>,
 ) -> Result<RgbaImageBuf, MediaError> {
-    let decoded = image::load_from_memory(bytes)?;
+    let decoded = load_bounded_image(bytes)?;
     finish_rgba_display(decoded, max_edge)
 }
 

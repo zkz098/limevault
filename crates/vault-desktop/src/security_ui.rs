@@ -55,6 +55,7 @@ impl Default for SecuritySettings {
 }
 
 pub struct SecurityRuntime {
+    pub clipboard_clear_gen: Arc<AtomicU64>,
     pub clipboard_deadline: Arc<Mutex<Option<Instant>>>,
     pub os_lock_monitor: Arc<OsLockMonitor>,
     pub _ticker: Timer,
@@ -130,6 +131,7 @@ pub fn wire_security_callbacks(ui: &MainWindow, state: Rc<AppState>) -> Security
     );
 
     SecurityRuntime {
+        clipboard_clear_gen,
         clipboard_deadline,
         os_lock_monitor,
         _ticker: ticker,
@@ -253,6 +255,41 @@ fn wire_protection_toggles(
     }
 }
 
+fn apply_clipboard_copied(
+    ui: &MainWindow,
+    clear_gen: &Arc<AtomicU64>,
+    deadline_slot: &Arc<Mutex<Option<Instant>>>,
+    secs: i32,
+) {
+    clear_gen.fetch_add(1, Ordering::SeqCst);
+    if secs > 0 {
+        if let Ok(mut g) = deadline_slot.lock() {
+            *g = Some(Instant::now() + Duration::from_secs(secs as u64));
+        }
+        ui.global::<SecurityState>().set_clipboard_countdown(secs);
+    }
+}
+
+pub fn copy_secret_with_auto_clear(
+    runtime: &SecurityRuntime,
+    ui: &MainWindow,
+    secret: &str,
+) -> Result<i32, String> {
+    if !ui.get_is_unlocked() || secret.is_empty() {
+        return Ok(0);
+    }
+    clipboard::copy_text(secret)?;
+    let configured = ui.global::<SecurityState>().get_clipboard_clear_seconds();
+    let effective = if configured > 0 { configured } else { 30 };
+    apply_clipboard_copied(
+        ui,
+        &runtime.clipboard_clear_gen,
+        &runtime.clipboard_deadline,
+        effective,
+    );
+    Ok(effective)
+}
+
 fn wire_clipboard_callback(
     ui: &MainWindow,
     clear_gen: Arc<AtomicU64>,
@@ -262,6 +299,9 @@ fn wire_clipboard_callback(
     let ui_weak = ui.as_weak();
     sec.on_copy_secret_to_clipboard(move |secret| {
         let Some(ui) = ui_weak.upgrade() else { return };
+        if !ui.get_is_unlocked() {
+            return;
+        }
         let text = secret.to_string();
         if text.is_empty() {
             return;
@@ -277,12 +317,8 @@ fn wire_clipboard_callback(
                 let Some(ui) = ui_inner.upgrade() else { return };
                 match res {
                     Ok(()) => {
-                        gen_ref.fetch_add(1, Ordering::SeqCst);
+                        apply_clipboard_copied(&ui, &gen_ref, &dl_ref, secs);
                         if secs > 0 {
-                            if let Ok(mut g) = dl_ref.lock() {
-                                *g = Some(Instant::now() + Duration::from_secs(secs as u64));
-                            }
-                            ui.global::<SecurityState>().set_clipboard_countdown(secs);
                             ui.set_status_text(
                                 tr_fmt("Copied to clipboard (auto-clears in {}s)", &[&secs]).into(),
                             );
@@ -366,36 +402,18 @@ fn wire_enroll_keyfile_callbacks(ui: &MainWindow, state: Rc<AppState>) {
             else {
                 return;
             };
-            let label = ui
-                .global::<SecurityState>()
-                .get_keyfile_label_input()
-                .to_string();
             let bytes = generate_keyfile_bytes();
-            if let Err(e) = fs::write(&dest, bytes) {
+            if let Err(e) = vault_store::write_private_file(&dest, &bytes) {
                 set_sec_feedback(&ui, &tr_fmt("Keyfile write failed: {}", &[&e]), true);
                 return;
             }
-            let effective_label = if label.trim().is_empty() {
-                dest.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Keyfile")
-                    .to_string()
-            } else {
-                label
-            };
-            match vault.add_keyfile_slot(effective_label, &bytes) {
-                Ok(_) => {
-                    ui.global::<SecurityState>()
-                        .set_keyfile_label_input("".into());
-                    refresh_key_slots_ui(&ui, &vault);
-                    set_sec_feedback(
-                        &ui,
-                        tr("Keyfile generated and enrolled (Header v2)."),
-                        false,
-                    );
-                }
-                Err(e) => set_sec_feedback(&ui, &tr_fmt("Keyfile enroll failed: {}", &[&e]), true),
-            }
+            enroll_keyfile_slot(
+                &ui,
+                &vault,
+                &dest,
+                &bytes,
+                tr("Keyfile generated and enrolled (Header v2)."),
+            );
         });
     }
 
@@ -419,28 +437,44 @@ fn wire_enroll_keyfile_callbacks(ui: &MainWindow, state: Rc<AppState>) {
                     return;
                 }
             };
-            let label = ui
-                .global::<SecurityState>()
-                .get_keyfile_label_input()
-                .to_string();
-            let effective_label = if label.trim().is_empty() {
-                src.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Keyfile")
-                    .to_string()
-            } else {
-                label
-            };
-            match vault.add_keyfile_slot(effective_label, &bytes) {
-                Ok(_) => {
-                    ui.global::<SecurityState>()
-                        .set_keyfile_label_input("".into());
-                    refresh_key_slots_ui(&ui, &vault);
-                    set_sec_feedback(&ui, tr("Keyfile enrolled (Header v2)."), false);
-                }
-                Err(e) => set_sec_feedback(&ui, &tr_fmt("Keyfile enroll failed: {}", &[&e]), true),
-            }
+            enroll_keyfile_slot(
+                &ui,
+                &vault,
+                &src,
+                &bytes,
+                tr("Keyfile enrolled (Header v2)."),
+            );
         });
+    }
+}
+
+fn enroll_keyfile_slot(
+    ui: &MainWindow,
+    vault: &Vault,
+    path: &std::path::Path,
+    bytes: &[u8],
+    ok_msg: &str,
+) {
+    let label = ui
+        .global::<SecurityState>()
+        .get_keyfile_label_input()
+        .to_string();
+    let effective_label = if label.trim().is_empty() {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Keyfile")
+            .to_string()
+    } else {
+        label
+    };
+    match vault.add_keyfile_slot(effective_label, bytes) {
+        Ok(_) => {
+            ui.global::<SecurityState>()
+                .set_keyfile_label_input("".into());
+            refresh_key_slots_ui(ui, vault);
+            set_sec_feedback(ui, ok_msg, false);
+        }
+        Err(e) => set_sec_feedback(ui, &tr_fmt("Keyfile enroll failed: {}", &[&e]), true),
     }
 }
 
@@ -452,7 +486,7 @@ fn wire_remove_slot_callback(ui: &MainWindow, state: Rc<AppState>) {
         let Some(vault) = state.vault.lock().ok().and_then(|g| g.clone()) else {
             return;
         };
-        let Some(slot_id) = parse_hex_16(&slot_hex) else {
+        let Ok(slot_id) = uuid::Uuid::parse_str(slot_hex.trim()).map(|u| *u.as_bytes()) else {
             return;
         };
         match vault.remove_extra_slot(&slot_id) {
@@ -561,17 +595,4 @@ fn set_sec_feedback(ui: &MainWindow, msg: &str, is_err: bool) {
     let s = ui.global::<SecurityState>();
     s.set_security_feedback(msg.into());
     s.set_security_feedback_error(is_err);
-}
-
-fn parse_hex_16(hex: &str) -> Option<[u8; 16]> {
-    let trimmed = hex.trim();
-    if trimmed.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 16];
-    for (i, chunk) in trimmed.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        let s = std::str::from_utf8(chunk).ok()?;
-        out[i] = u8::from_str_radix(s, 16).ok()?;
-    }
-    Some(out)
 }

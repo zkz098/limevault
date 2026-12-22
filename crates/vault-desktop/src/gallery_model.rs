@@ -277,42 +277,74 @@ impl GalleryRowModel {
         let flush_scheduled = Arc::clone(&self.flush_scheduled);
         let generation_arc = Arc::clone(&self.generation);
         let expected_gen = generation_arc.load(Ordering::SeqCst);
+        let cache_gen = cache.generation();
         let rec_arc = Arc::clone(rec);
 
         workers::spawn_decode(move || {
-            if generation_arc.load(Ordering::SeqCst) != expected_gen {
-                if let Ok(mut set) = in_flight.lock() {
-                    set.remove(&file_id);
-                }
-                return;
-            }
-
-            let decoded = decrypt_and_decode_thumb(&vault_arc, &rec_arc);
-            if let Ok(mut set) = in_flight.lock() {
-                set.remove(&file_id);
-            }
-
-            if generation_arc.load(Ordering::SeqCst) != expected_gen {
-                return;
-            }
-
-            if let Ok(rgba) = decoded {
-                let pixel_buf = rgba_buf_to_pixel_buffer(&rgba);
-                cache.insert(
-                    CacheKey {
-                        file_id,
-                        tier: ImageTier::Thumbnail,
-                    },
-                    pixel_buf,
-                );
-                if let Ok(mut queue) = pending_ready.lock() {
-                    queue.push(file_id);
-                }
-                if !flush_scheduled.swap(true, Ordering::SeqCst) {
-                    let _ = slint::invoke_from_event_loop(flush_active_gallery_model);
-                }
-            }
+            run_thumb_decode(ThumbDecodeJob {
+                file_id,
+                vault: vault_arc,
+                rec: rec_arc,
+                cache,
+                in_flight,
+                pending_ready,
+                flush_scheduled,
+                generation: generation_arc,
+                expected_gen,
+                cache_gen,
+            });
         });
+    }
+}
+
+struct ThumbDecodeJob {
+    file_id: Uuid,
+    vault: Arc<Vault>,
+    rec: Arc<FileRecord>,
+    cache: Arc<RgbaCache>,
+    in_flight: Arc<Mutex<HashSet<Uuid>>>,
+    pending_ready: Arc<Mutex<Vec<Uuid>>>,
+    flush_scheduled: Arc<AtomicBool>,
+    generation: Arc<AtomicU64>,
+    expected_gen: u64,
+    cache_gen: u64,
+}
+
+fn run_thumb_decode(job: ThumbDecodeJob) {
+    if job.generation.load(Ordering::SeqCst) != job.expected_gen {
+        if let Ok(mut set) = job.in_flight.lock() {
+            set.remove(&job.file_id);
+        }
+        return;
+    }
+
+    let decoded = decrypt_and_decode_thumb(&job.vault, &job.rec);
+    if let Ok(mut set) = job.in_flight.lock() {
+        set.remove(&job.file_id);
+    }
+
+    if job.generation.load(Ordering::SeqCst) != job.expected_gen {
+        return;
+    }
+
+    if let Ok(rgba) = decoded {
+        let pixel_buf = rgba_buf_to_pixel_buffer(&rgba);
+        if !job.cache.insert_if_gen(
+            job.cache_gen,
+            CacheKey {
+                file_id: job.file_id,
+                tier: ImageTier::Thumbnail,
+            },
+            pixel_buf,
+        ) {
+            return;
+        }
+        if let Ok(mut queue) = job.pending_ready.lock() {
+            queue.push(job.file_id);
+        }
+        if !job.flush_scheduled.swap(true, Ordering::SeqCst) {
+            let _ = slint::invoke_from_event_loop(flush_active_gallery_model);
+        }
     }
 }
 

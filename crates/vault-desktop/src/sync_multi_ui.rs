@@ -433,15 +433,27 @@ fn set_oauth_feedback(ui: &MainWindow, msg: &str, is_err: bool) {
     ss.set_oauth_error(is_err);
 }
 
+fn is_safe_oauth_browser_url(raw: &str) -> bool {
+    if raw.chars().any(|c| c.is_control() || c == '"') {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    parsed.scheme() == "https" && parsed.host_str().is_some_and(|h| !h.is_empty())
+}
+
 fn open_url_in_browser(url: &str) {
+    if !is_safe_oauth_browser_url(url) {
+        return;
+    }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        if let Ok(rundll) = vault_store::resolve_trusted_executable("rundll32.exe") {
+            let _ = Command::new(rundll)
+                .args(["url.dll,FileProtocolHandler", url])
+                .spawn();
+        }
     }
     #[cfg(target_os = "macos")]
     {

@@ -22,6 +22,7 @@ vault-media = { path = "../vault-media" }
 vault-mount = { path = "../vault-mount" }
 vault-store = { path = "../vault-store" }
 vault-sync = { path = "../vault-sync" }
+zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

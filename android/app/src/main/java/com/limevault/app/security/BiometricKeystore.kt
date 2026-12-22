@@ -2,6 +2,7 @@ package com.limevault.app.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.biometric.BiometricManager
@@ -82,7 +83,14 @@ class BiometricKeystore(private val context: Context) {
                 }
             )
             prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
-        }.onFailure { onError(it.message ?: "初始化硬件密钥库失败") }
+        }.onFailure { err ->
+            if (err is KeyPermanentlyInvalidatedException) {
+                clear()
+                onError("系统生物识别信息已变更，密钥已重置，请重新启用")
+            } else {
+                onError(err.message ?: "初始化硬件密钥库失败")
+            }
+        }
     }
 
     fun unlockVmk(
@@ -129,7 +137,14 @@ class BiometricKeystore(private val context: Context) {
                 }
             )
             prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
-        }.onFailure { onError(it.message ?: "生物识别密钥已失效，请使用密码解锁") }
+        }.onFailure { err ->
+            if (err is KeyPermanentlyInvalidatedException) {
+                clear()
+                onError("系统生物识别已变更，请使用密码解锁后重新开启生物识别")
+            } else {
+                onError(err.message ?: "生物识别密钥已失效，请使用密码解锁")
+            }
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {

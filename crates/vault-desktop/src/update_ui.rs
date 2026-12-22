@@ -119,13 +119,46 @@ fn wire_apply_update_callback(ui: &MainWindow, pending: Arc<Mutex<Option<UpdateI
     });
 }
 
+fn private_update_download_dir() -> Result<std::path::PathBuf, vault_sync::UpdateError> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .or_else(|| std::env::var_os("LOCALAPPDATA"))
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|h| std::path::PathBuf::from(h).join(".cache"))
+        });
+    let dir = match base {
+        Some(b) => b.join("limevault").join("updates"),
+        None => std::env::temp_dir().join(format!("limevault-updates-{}", std::process::id())),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        let meta = std::fs::symlink_metadata(&dir)?;
+        if meta.file_type().is_symlink() {
+            return Err(vault_sync::UpdateError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "update staging directory must not be a symlink",
+            )));
+        }
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
 async fn run_download_and_apply(
     cfg: &UpdateConfig,
     info: &UpdateInfo,
 ) -> Result<ApplyUpdateOutcome, vault_sync::UpdateError> {
     let staging = tempfile::tempdir()?;
     let download_dir = if info.kind == "installer" {
-        std::env::temp_dir().join("limevault-updates")
+        private_update_download_dir()?
     } else {
         staging.path().to_path_buf()
     };

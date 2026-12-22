@@ -13,18 +13,27 @@ function setInputValue(el, value) {
 
 function isVisible(el) {
   if (!el || el.disabled || el.readOnly) return false;
+  const style = window.getComputedStyle(el);
+  if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) {
+    return false;
+  }
   const rect = el.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
 }
 
+const OTP_ATTR_RE = /\b(totp|otp|2fa|mfa|one[-_ ]?time)\b|auth.*code|verif.*code/i;
+
 function findLoginFields() {
-  const inputs = Array.from(document.querySelectorAll("input")).filter(isVisible);
-  const password = inputs.find((i) => i.type === "password") || null;
+  const allVisible = Array.from(document.querySelectorAll("input")).filter(isVisible);
+  const password = allVisible.find((i) => i.type === "password") || null;
+  const inputs = password?.form
+    ? Array.from(password.form.querySelectorAll("input")).filter(isVisible)
+    : allVisible;
   const otp =
     inputs.find(
       (i) =>
         i.autocomplete === "one-time-code" ||
-        /(totp|otp|2fa|mfa|verify|code)/i.test(`${i.name} ${i.id} ${i.placeholder}`)
+        OTP_ATTR_RE.test(`${i.name} ${i.id} ${i.placeholder}`)
     ) || null;
   let username = null;
   if (password) {
@@ -50,6 +59,10 @@ function findLoginFields() {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type !== "PV_FILL") return false;
+  if (!msg.expectedOrigin || window.location.origin !== msg.expectedOrigin) {
+    sendResponse({ ok: false, filled: 0 });
+    return true;
+  }
   const { username, password, otp } = findLoginFields();
   let filled = 0;
   if (username && msg.username) {

@@ -145,6 +145,13 @@ impl Vault {
     ) -> Result<Self, StoreError> {
         let vault = Self::finish_open(root, header, keys)?;
         let prior_fails = clear_lockout_on_success(&vault.root);
+        if !vault.is_decoy
+            && let Ok(Some(bytes)) =
+                vault.load_sync_meta_blob(crate::bruteforce::BRUTE_FORCE_META_KEY)
+            && let Ok(policy) = postcard::from_bytes::<crate::bruteforce::BruteForcePolicy>(&bytes)
+        {
+            crate::bruteforce::sync_policy_to_state(&vault.root, policy);
+        }
         if prior_fails > 0 {
             let _ = record_audit_in_db(
                 &vault.db,

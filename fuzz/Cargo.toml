@@ -10,9 +10,12 @@ cargo-fuzz = true
 [dependencies]
 arbitrary = { version = "1", features = ["derive"] }
 libfuzzer-sys = "0.4"
+redb = "5.0"
+tempfile = "3.19"
 uuid = "1"
 vault-crypto = { path = "../crates/vault-crypto" }
 vault-media = { path = "../crates/vault-media" }
+vault-mobile-ffi = { path = "../crates/vault-mobile-ffi" }
 vault-mount = { path = "../crates/vault-mount" }
 vault-store = { path = "../crates/vault-store" }
 vault-sync = { path = "../crates/vault-sync" }
@@ -76,6 +79,27 @@ bench = false
 [[bin]]
 name = "audit_and_bruteforce_state"
 path = "fuzz_targets/audit_and_bruteforce_state.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secrets_match_origin"
+path = "fuzz_targets/secrets_match_origin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oauth_and_lan_drop"
+path = "fuzz_targets/oauth_and_lan_drop.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encrypted_backend_recovery"
+path = "fuzz_targets/encrypted_backend_recovery.rs"
 test = false
 doc = false
 bench = false

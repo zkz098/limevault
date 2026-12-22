@@ -7,6 +7,7 @@
 pub mod android_tls;
 pub mod error;
 pub mod import;
+pub mod lan_drop_client;
 pub mod media_ops;
 pub mod remote_ops;
 pub mod secrets_ops;
@@ -25,6 +26,7 @@ use vault_crypto::{
     split_recovery_key,
 };
 use vault_store::Vault;
+use zeroize::Zeroizing;
 
 pub use crate::error::MobileError;
 pub use crate::import::ImportStreamWriter;
@@ -69,12 +71,13 @@ fn create_vault_with_params(
     password: String,
     params: Argon2Params,
 ) -> Result<CreatedVault, MobileError> {
-    if password.is_empty() {
+    let pw = Zeroizing::new(password);
+    if pw.is_empty() {
         return Err(MobileError::InvalidArgument {
             reason: "password cannot be empty".into(),
         });
     }
-    let (vault, recovery) = Vault::init(&vault_dir, password.as_bytes(), params)?;
+    let (vault, recovery) = Vault::init(&vault_dir, pw.as_bytes(), params)?;
     let session = Arc::new(VaultSession::new(Arc::new(vault))?);
     let vault_id = session.vault_id();
     Ok(CreatedVault {
@@ -87,7 +90,8 @@ fn create_vault_with_params(
 /// Unlock an existing vault using the master password.
 #[uniffi::export]
 pub fn open_vault(vault_dir: String, password: String) -> Result<Arc<VaultSession>, MobileError> {
-    let vault = Vault::open_with_password(&vault_dir, password.as_bytes())?;
+    let pw = Zeroizing::new(password);
+    let vault = Vault::open_with_password(&vault_dir, pw.as_bytes())?;
     Ok(Arc::new(VaultSession::new(Arc::new(vault))?))
 }
 
@@ -97,7 +101,8 @@ pub fn open_vault_with_recovery(
     vault_dir: String,
     recovery_key: String,
 ) -> Result<Arc<VaultSession>, MobileError> {
-    let parsed = RecoveryKey::from_display_string(&recovery_key)?;
+    let rk = Zeroizing::new(recovery_key);
+    let parsed = RecoveryKey::from_display_string(&rk)?;
     let vault = Vault::open_with_recovery_key(&vault_dir, &parsed)?;
     Ok(Arc::new(VaultSession::new(Arc::new(vault))?))
 }
@@ -108,7 +113,9 @@ pub fn open_vault_with_vmk(
     vault_dir: String,
     vmk_bytes: Vec<u8>,
 ) -> Result<Arc<VaultSession>, MobileError> {
-    let arr: [u8; 32] = vmk_bytes
+    let vmk = Zeroizing::new(vmk_bytes);
+    let arr: [u8; 32] = vmk
+        .as_slice()
         .try_into()
         .map_err(|_| MobileError::InvalidArgument {
             reason: "VMK must be exactly 32 bytes".into(),
@@ -124,8 +131,9 @@ pub fn clone_vault_from_remote(
     password: String,
     config: RemoteSyncConfig,
 ) -> Result<Arc<VaultSession>, MobileError> {
+    let pw = Zeroizing::new(password);
     let rt = sync_ops::shared_runtime()?;
-    let (vault, _report) = rt.block_on(clone_remote_vault(&local_dir, &password, config))?;
+    let (vault, _report) = rt.block_on(clone_remote_vault(&local_dir, &pw, config))?;
     Ok(Arc::new(VaultSession::new(vault)?))
 }
 
@@ -144,7 +152,8 @@ pub fn open_vault_with_keyfile_bytes(
     vault_dir: String,
     keyfile_bytes: Vec<u8>,
 ) -> Result<Arc<VaultSession>, MobileError> {
-    let vault = Vault::open_with_keyfile_bytes(&vault_dir, &keyfile_bytes)?;
+    let kf = Zeroizing::new(keyfile_bytes);
+    let vault = Vault::open_with_keyfile_bytes(&vault_dir, &kf)?;
     Ok(Arc::new(VaultSession::new(Arc::new(vault))?))
 }
 

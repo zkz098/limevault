@@ -11,11 +11,13 @@ use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 use vault_crypto::{ExtraSlotKind, random_bytes_32};
+use zeroize::Zeroizing;
 
 use crate::{
     audit::AuditEvent,
     bruteforce::{check_lockout, record_failed_attempt},
     error::StoreError,
+    util::resolve_trusted_executable,
     vault::{Vault, load_header},
 };
 
@@ -94,11 +96,19 @@ impl Fido2Driver for Libfido2CliDriver {
         salt: &[u8; 32],
         pin: Option<&str>,
     ) -> Result<(Vec<u8>, [u8; 32]), StoreError> {
+        validate_fido2_arg(device, true)?;
+        validate_fido2_arg(rp_id, false)?;
+        validate_fido2_arg(user_name, false)?;
+        if let Some(p) = pin {
+            validate_fido2_arg(p, false)?;
+        }
         let client_data_hash = b64_encode(blake3::hash(b"limevault-fido2-enroll").as_bytes());
         let user_id = b64_encode(&random_bytes_32()[..16]);
-        let input = format!("{client_data_hash}\n{rp_id}\n{user_name}\n{user_id}\n");
+        let input = Zeroizing::new(format!(
+            "{client_data_hash}\n{rp_id}\n{user_name}\n{user_id}\n"
+        ));
         let cred_out =
-            run_fido2_with_optional_pin("fido2-cred", &["-M", "-h", device], &input, pin)?;
+            run_fido2_with_optional_pin("fido2-cred", &["-M", "-h", "--", device], &input, pin)?;
         let cred_id_b64 = extract_credential_id_b64(&cred_out)?;
         let cred_id = b64_decode(cred_id_b64.trim())?;
         let secret = self.assert_hmac_secret(device, rp_id, &cred_id, salt, pin)?;
@@ -113,18 +123,32 @@ impl Fido2Driver for Libfido2CliDriver {
         salt: &[u8; 32],
         pin: Option<&str>,
     ) -> Result<[u8; 32], StoreError> {
+        validate_fido2_arg(device, true)?;
+        validate_fido2_arg(rp_id, false)?;
+        if let Some(p) = pin {
+            validate_fido2_arg(p, false)?;
+        }
         let client_data_hash = b64_encode(blake3::hash(b"limevault-fido2-assert").as_bytes());
         let cred_b64 = b64_encode(credential_id);
         let salt_b64 = b64_encode(salt);
-        let input = format!("{client_data_hash}\n{rp_id}\n{cred_b64}\n{salt_b64}\n");
-        let out = run_fido2_with_optional_pin("fido2-assert", &["-G", "-h", device], &input, pin)?;
-        let secret_b64 = out
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .ok_or_else(|| StoreError::HardwareKey("missing hmac-secret output line".into()))?;
-        let bytes = b64_decode(secret_b64.trim())?;
-        bytes.try_into().map_err(|_| {
+        let input = Zeroizing::new(format!(
+            "{client_data_hash}\n{rp_id}\n{cred_b64}\n{salt_b64}\n"
+        ));
+        let out = run_fido2_with_optional_pin(
+            "fido2-assert",
+            &["-G", "-h", "-t", "up=true", "--", device],
+            &input,
+            pin,
+        )?;
+        let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+        if lines.len() < 5 {
+            return Err(StoreError::HardwareKey(
+                "fido2-assert output missing expected hmac-secret line".into(),
+            ));
+        }
+        let secret_b64 = lines[lines.len() - 1];
+        let bytes = Zeroizing::new(b64_decode(secret_b64.trim())?);
+        bytes.as_slice().try_into().map_err(|_| {
             StoreError::HardwareKey("fido2-assert returned hmac-secret with invalid length".into())
         })
     }
@@ -312,12 +336,16 @@ impl Vault {
                 pin,
             ) {
                 Ok(secret) => {
+                    let secret = Zeroizing::new(secret);
                     match Self::open_with_fido2_secret(root, &slot.credential_id, &secret) {
                         Ok(vault) => return Ok(vault),
                         Err(e) => last_err = Some(e),
                     }
                 }
-                Err(e) => last_err = Some(e),
+                Err(e) => {
+                    let _ = record_failed_attempt(root);
+                    last_err = Some(e);
+                }
             }
         }
         Err(last_err.unwrap_or_else(|| {
@@ -336,22 +364,42 @@ fn extract_credential_id_b64(cred_out: &str) -> Result<String, StoreError> {
     Ok(lines[3].to_string())
 }
 
+fn validate_fido2_arg(val: &str, reject_leading_dash: bool) -> Result<(), StoreError> {
+    if val.is_empty() || val.chars().any(|c| c == '\0' || c == '\n' || c == '\r') {
+        return Err(StoreError::HardwareKey(
+            "FIDO2 parameter contains invalid control characters".into(),
+        ));
+    }
+    if reject_leading_dash && val.starts_with('-') {
+        return Err(StoreError::HardwareKey(
+            "FIDO2 device path cannot start with '-'".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn run_fido2_with_optional_pin(
     bin: &str,
     args: &[&str],
     stdin_data: &str,
     pin: Option<&str>,
 ) -> Result<String, StoreError> {
-    let full = match pin.filter(|p| !p.is_empty()) {
+    let full = Zeroizing::new(match pin.filter(|p| !p.is_empty()) {
         Some(p) => format!("{stdin_data}{p}\n"),
         None => stdin_data.to_string(),
-    };
+    });
     run_fido2_cmd(bin, args, Some(&full))
 }
 
 fn run_fido2_cmd(bin: &str, args: &[&str], stdin_data: Option<&str>) -> Result<String, StoreError> {
-    let mut cmd = Command::new(bin);
+    let exe = resolve_trusted_executable(bin).map_err(|e| {
+        StoreError::HardwareKey(format!(
+            "failed to locate '{bin}' in trusted paths (install libfido2 tools): {e}"
+        ))
+    })?;
+    let mut cmd = Command::new(exe);
     cmd.args(args)
+        .env_remove("VAULT_PASSWORD")
         .stdin(if stdin_data.is_some() {
             Stdio::piped()
         } else {

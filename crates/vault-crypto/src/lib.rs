@@ -455,4 +455,62 @@ mod tests {
             assert_eq!(stream.cache_capacity(), expected_cap);
         }
     }
+
+    #[test]
+    fn header_rejects_unbounded_argon2_and_malformed_fido2() {
+        let bad_high = Argon2Params {
+            m_cost_kib: u32::MAX,
+            t_cost: 3,
+            p_cost: 4,
+        };
+        assert!(VaultHeader::create(b"pw", bad_high).is_err());
+
+        let bad_low = Argon2Params {
+            m_cost_kib: 64,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        assert!(VaultHeader::create(b"pw", bad_low).is_err());
+
+        let bad_t = Argon2Params {
+            m_cost_kib: 4096,
+            t_cost: 999,
+            p_cost: 1,
+        };
+        assert!(VaultHeader::create(b"pw", bad_t).is_err());
+
+        // Valid header tampered on wire with extreme Argon2 cost must fail from_bytes
+        let (mut hdr, keys, _) =
+            VaultHeader::create(b"pw", Argon2Params::fast_for_tests()).unwrap();
+        hdr.argon2.m_cost_kib = 2 * 1024 * 1024;
+        let bytes = hdr.to_bytes().unwrap();
+        assert!(VaultHeader::from_bytes(&bytes).is_err());
+
+        // Tampered extra password slot must also fail from_bytes
+        let (mut hdr2, _, _) = VaultHeader::create(b"pw", Argon2Params::fast_for_tests()).unwrap();
+        hdr2.add_password_slot(keys.vmk(), "extra", b"pw2", Argon2Params::fast_for_tests())
+            .unwrap();
+        if let ExtraSlotKind::Password { argon2, .. } = &mut hdr2.extra_slots[0].kind {
+            argon2.t_cost = 999;
+        }
+        let bytes2 = hdr2.to_bytes().unwrap();
+        assert!(VaultHeader::from_bytes(&bytes2).is_err());
+
+        // Tampered FIDO2 rp_id with newline must be rejected on parse
+        let (mut hdr3, _, _) = VaultHeader::create(b"pw", Argon2Params::fast_for_tests()).unwrap();
+        hdr3.add_fido2_slot(
+            keys.vmk(),
+            "key",
+            "limevault.local",
+            vec![1, 2, 3],
+            [7u8; 32],
+            &[8u8; 32],
+        )
+        .unwrap();
+        if let ExtraSlotKind::Fido2HmacSecret { rp_id, .. } = &mut hdr3.extra_slots[0].kind {
+            *rp_id = "limevault.local\ninjected".into();
+        }
+        let bytes3 = hdr3.to_bytes().unwrap();
+        assert!(VaultHeader::from_bytes(&bytes3).is_err());
+    }
 }

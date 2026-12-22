@@ -1,6 +1,7 @@
 //! Ephemeral LAN Encrypted Drop modal controller & auto-expiry timer.
 
 use std::net::SocketAddr;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -8,10 +9,11 @@ use slint::{ComponentHandle, Image, Timer, TimerMode};
 use vault_store::Vault;
 
 use crate::{
-    LanDropState, MainWindow, clipboard,
+    LanDropState, MainWindow,
     gallery_model::rgba_to_slint_image,
     i18n::{tr, tr_fmt},
     lan_drop_server::{LanDropHandle, render_qr_rgba, start_lan_drop_server},
+    security_ui::{SecurityRuntime, copy_secret_with_auto_clear},
     state::trigger_refresh_on_ui,
     workers,
 };
@@ -28,6 +30,7 @@ pub struct LanDropRuntime {
 pub fn wire_lan_drop_callbacks(
     ui: &MainWindow,
     vault_slot: Arc<Mutex<Option<Arc<Vault>>>>,
+    security_runtime: Rc<SecurityRuntime>,
 ) -> LanDropRuntime {
     let handle_slot: Arc<Mutex<Option<LanDropHandle>>> = Arc::new(Mutex::new(None));
     let last_activity: Arc<Mutex<Instant>> = Arc::new(Mutex::new(Instant::now()));
@@ -73,15 +76,19 @@ pub fn wire_lan_drop_callbacks(
 
     {
         let ui_weak = ui.as_weak();
+        let sec_rt = Rc::clone(&security_runtime);
         ui.global::<LanDropState>().on_copy_url(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_is_unlocked() {
+                return;
+            }
             let st = ui.global::<LanDropState>();
             let url = st.get_url().to_string();
             if url.is_empty() {
                 return;
             }
-            match clipboard::copy_text(&url) {
-                Ok(()) => {
+            match copy_secret_with_auto_clear(&sec_rt, &ui, &url) {
+                Ok(_) => {
                     st.set_feedback_error(false);
                     st.set_feedback_text(tr("LAN Drop URL copied to clipboard.").into());
                 }

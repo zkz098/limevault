@@ -1,6 +1,6 @@
 //! Storage analytics, local hydration inspection, and safe cold-chunk cache eviction.
 
-use foldhash::HashSet;
+use foldhash::{HashSet, HashSetExt};
 use uuid::Uuid;
 
 use crate::{error::StoreError, model::FileRecord, vault::Vault};
@@ -78,12 +78,29 @@ impl Vault {
         Ok(self.is_record_hydrated(&rec))
     }
 
+    fn measure_local_cas_usage(
+        &self,
+        all_files: &[FileRecord],
+    ) -> Result<(HashSet<[u8; 32]>, u64), StoreError> {
+        if !self.is_decoy {
+            return self.chunks.local_chunk_inventory();
+        }
+        let mut ids = HashSet::new();
+        let mut bytes = 0u64;
+        for cid in all_files.iter().flat_map(FileRecord::all_chunk_ids) {
+            if self.chunks.has_chunk(&cid) && ids.insert(cid) {
+                bytes = bytes.saturating_add(self.chunks.chunk_size_bytes(&cid));
+            }
+        }
+        Ok((ids, bytes))
+    }
+
     /// Compute a full storage breakdown across categories, Trash, derivatives, and local CAS disk usage.
     pub fn analyze_storage(&self) -> Result<StorageBreakdown, StoreError> {
         let all_files = self.list_all_files_including_trashed()?;
         let trashed = self.trashed_file_map()?;
         let unique_chunk_count = self.unique_chunk_count()?;
-        let (local_chunks, local_cas_bytes) = self.chunks.local_chunk_inventory()?;
+        let (local_chunks, local_cas_bytes) = self.measure_local_cas_usage(&all_files)?;
         let local_cas_chunks = local_chunks.len() as u64;
 
         let mut report = StorageBreakdown {

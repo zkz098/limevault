@@ -83,6 +83,8 @@ import com.limevault.app.media.VaultPdfProxy
 import com.limevault.app.security.SensitiveClipboard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.vault_mobile_ffi.AlbumItem
 import uniffi.vault_mobile_ffi.ExifDetailsDto
@@ -385,7 +387,7 @@ fun ViewerScreen(
     }
 
     if (showLanDropDialog) {
-        var dropUrl by remember { mutableStateOf("http://") }
+        var dropUrl by remember { mutableStateOf("https://") }
         var scanStatus by remember { mutableStateOf<String?>(null) }
         val qrCameraLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.TakePicturePreview(),
@@ -400,8 +402,9 @@ fun ViewerScreen(
                         }
                         runCatching { decodeQrFromImage(bytes) }.getOrDefault(emptyList())
                     }
-                    val found = decoded.firstOrNull { it.startsWith("http://") && it.contains('#') }
-                        ?: decoded.firstOrNull()
+                    val found = decoded.firstOrNull {
+                        it.startsWith("https://") && it.contains('#') && it.contains("&fp=")
+                    } ?: decoded.firstOrNull { it.startsWith("https://") && it.contains('#') }
                     if (found != null) {
                         dropUrl = found
                         scanStatus = "已识别 LAN Drop 链接"
@@ -498,37 +501,57 @@ private fun ZeroDiskMediaPlayer(item: FileItem, session: VaultSession) {
 @Composable
 private fun ZeroDiskPdfViewer(item: FileItem, session: VaultSession) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var pageIndex by remember(item.id) { mutableIntStateOf(0) }
     var pageCount by remember(item.id) { mutableIntStateOf(0) }
     var renderedBitmap by remember(item.id) { mutableStateOf<Bitmap?>(null) }
 
+    val renderMutex = remember(item.id) { Mutex() }
+    var closed = remember(item.id) { false }
     val pdfHolder = remember(item.id) {
+        var proxy: VaultPdfProxy? = null
         runCatching {
-            val proxy = VaultPdfProxy.open(context, session, item.id)
-            val renderer = PdfRenderer(proxy.pfd)
+            proxy = VaultPdfProxy.open(context, session, item.id)
+            val renderer = PdfRenderer(proxy!!.pfd)
             pageCount = renderer.pageCount
-            proxy to renderer
+            proxy!! to renderer
+        }.onFailure {
+            runCatching { proxy?.close() }
         }.getOrNull()
     }
     DisposableEffect(item.id) {
         onDispose {
             renderedBitmap?.recycle()
-            pdfHolder?.second?.close()
-            pdfHolder?.first?.close()
+            renderedBitmap = null
+            scope.launch(Dispatchers.IO) {
+                renderMutex.withLock {
+                    closed = true
+                    runCatching { pdfHolder?.second?.close() }
+                    runCatching { pdfHolder?.first?.close() }
+                }
+            }
         }
     }
     LaunchedEffect(item.id, pageIndex, pdfHolder) {
         val renderer = pdfHolder?.second ?: return@LaunchedEffect
-        if (renderer.pageCount <= 0) return@LaunchedEffect
-        val safePage = pageIndex.coerceIn(0, renderer.pageCount - 1)
         val bmp = withContext(Dispatchers.IO) {
-            renderer.openPage(safePage).use { page ->
-                val out = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
-                out.eraseColor(android.graphics.Color.WHITE)
-                page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                out
+            renderMutex.withLock {
+                if (closed || renderer.pageCount <= 0) return@withLock null
+                val safePage = pageIndex.coerceIn(0, renderer.pageCount - 1)
+                renderer.openPage(safePage).use { page ->
+                    val maxEdge = 2048f
+                    val rawW = (page.width * 2).coerceAtLeast(1)
+                    val rawH = (page.height * 2).coerceAtLeast(1)
+                    val scale = minOf(1f, maxEdge / maxOf(rawW, rawH).toFloat())
+                    val dstW = (rawW * scale).toInt().coerceAtLeast(1)
+                    val dstH = (rawH * scale).toInt().coerceAtLeast(1)
+                    val out = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+                    out.eraseColor(android.graphics.Color.WHITE)
+                    page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    out
+                }
             }
-        }
+        } ?: return@LaunchedEffect
         renderedBitmap?.recycle()
         renderedBitmap = bmp
     }

@@ -481,7 +481,7 @@ export component MainWindow inherits Window {
         }
 
         // Animated Recovery key modal
-        RecoveryKeyModal {
+        if root.is-unlocked : RecoveryKeyModal {
             recovery-key: root.created-recovery-key;
             dismiss => { root.dismiss-recovery-modal(); }
         }
@@ -580,8 +580,8 @@ export component MainWindow inherits Window {
         CloneRemoteModal {}
         DedupeModal {}
         LanDropModal {}
-        SecretsModal {}
-        NewNoteModal {}
+        if root.is-unlocked : SecretsModal {}
+        if root.is-unlocked : NewNoteModal {}
         DragDropOverlay { active: root.is-unlocked && VaultExtras.drag-hovering; }
 
         PrivacyShieldOverlay {

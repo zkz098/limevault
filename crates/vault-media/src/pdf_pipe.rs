@@ -2,12 +2,14 @@
 //! stdin-piped `pdftoppm` graphical page rendering (never writes plaintext PDF to disk).
 
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use crate::{
     MediaError,
     image_pipe::{RgbaImageBuf, decode_rgba_no_exif},
+    proc_util::trusted_cmd,
 };
 
 /// Basic metadata extracted from an encrypted PDF decrypted in RAM.
@@ -23,12 +25,13 @@ pub struct PdfInfo {
 pub fn has_pdftoppm() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| {
-        let mut cmd = Command::new("pdftoppm");
+        let Ok(mut cmd) = trusted_cmd("pdftoppm") else {
+            return false;
+        };
         cmd.arg("-v")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        crate::no_window(&mut cmd);
         cmd.status().is_ok()
     })
 }
@@ -57,7 +60,7 @@ pub fn render_pdf_page_rgba(
     let page = page_one_based.max(1);
     let dpi_clamped = dpi.clamp(72, 240);
 
-    let mut cmd = Command::new("pdftoppm");
+    let mut cmd = trusted_cmd("pdftoppm")?;
     cmd.args([
         "-png",
         "-r",
@@ -71,7 +74,6 @@ pub fn render_pdf_page_rgba(
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
-    crate::no_window(&mut cmd);
 
     let mut child = cmd
         .spawn()
@@ -101,7 +103,18 @@ pub fn render_pdf_page_rgba(
         let _ = child.wait();
         return Err(MediaError::Video("pdftoppm output exceeds size cap".into()));
     }
-    let status = child.wait()?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        match child.try_wait()? {
+            Some(st) => break st,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(MediaError::Video("pdftoppm timed out".into()));
+            }
+            None => std::thread::sleep(Duration::from_millis(15)),
+        }
+    };
     if !status.success() || png_bytes.is_empty() {
         return Err(MediaError::Video(
             "pdftoppm failed to render PDF page".into(),

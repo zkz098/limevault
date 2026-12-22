@@ -184,3 +184,72 @@ async fn quic_p2p_sync_handles_multi_chunk_streams_and_sparse_mode() {
     assert!(vault_sparse.verify_all().unwrap().is_ok());
     server_full2.stop();
 }
+
+#[tokio::test]
+async fn p2p_sync_still_pushes_to_cloud_and_protects_local_cache_from_eviction() {
+    let tmp = tempdir().unwrap();
+    let (vault_a, _) = Vault::init(
+        tmp.path().join("a"),
+        b"p2p-cloud-pw",
+        Argon2Params::fast_for_tests(),
+    )
+    .unwrap();
+    let vault_a = Arc::new(vault_a);
+    let header_bytes = vault_a.header_bytes().unwrap();
+
+    let vault_b = Arc::new(
+        Vault::open_from_remote_header(tmp.path().join("b"), &header_bytes, b"p2p-cloud-pw")
+            .unwrap(),
+    );
+    vault_sync::save_sync_preferences(
+        &vault_b,
+        &vault_sync::SyncPreferences {
+            mode: vault_sync::SyncMode::OnDemand,
+            auto_sync_interval_secs: 0,
+            local_cache_limit_mb: 0,
+        },
+    )
+    .unwrap();
+
+    let f = vault_a
+        .import_reader(
+            "/keep_me.bin",
+            "application/octet-stream",
+            &b"only-copy-on-a"[..],
+        )
+        .unwrap();
+
+    let srv = P2pServerHandle::start(Arc::clone(&vault_a), 0, false)
+        .await
+        .unwrap();
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), srv.local_addr().port());
+    sync_with_p2p_peer(Arc::clone(&vault_b), addr)
+        .await
+        .unwrap();
+    srv.stop();
+
+    // Eviction on A must NOT delete chunks because no cloud remote has confirmed them
+    let evict = vault_sync::evict_synced_local_cache(&vault_a, 0).unwrap();
+    assert_eq!(evict.evicted_chunks, 0);
+    assert!(vault_a.is_file_hydrated(f.uuid()).unwrap());
+
+    // Subsequent single-remote SyncEngine::from_config on A must still upload f to cloud!
+    let cloud_cfg = vault_sync::RemoteConfig::Fs {
+        root: tmp.path().join("cloud"),
+    };
+    let rep = vault_sync::SyncEngine::from_config(Arc::clone(&vault_a), &cloud_cfg)
+        .unwrap()
+        .sync()
+        .await
+        .unwrap();
+    assert_eq!(rep.uploaded_chunks, 1);
+
+    let (cloned, _) =
+        vault_sync::clone_from_remote(tmp.path().join("c"), b"p2p-cloud-pw", &cloud_cfg)
+            .await
+            .unwrap();
+    assert_eq!(
+        &*cloned.read_file_bytes(f.uuid()).unwrap(),
+        b"only-copy-on-a"
+    );
+}

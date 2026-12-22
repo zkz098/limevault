@@ -49,7 +49,11 @@ pub fn normalize_dav_path(raw_target: &str) -> Result<String, MountError> {
         if seg.is_empty() || seg == "." {
             continue;
         }
-        if seg == ".." || seg.contains('\0') {
+        if seg == ".."
+            || seg.contains('\0')
+            || seg.contains('\\')
+            || seg.chars().any(char::is_control)
+        {
             return Err(MountError::Config("invalid path traversal segment".into()));
         }
         parts.push(seg);

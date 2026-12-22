@@ -110,6 +110,13 @@ pub fn cancel_sync_on_lock(runtime: &SyncRuntime, ui: &MainWindow) {
     ss.set_progress_ratio(0.0);
     ss.set_progress_percent(0);
     ss.set_maintenance_feedback("".into());
+    ss.set_cloud_access_token("".into());
+    ss.set_oauth_client_secret("".into());
+    ss.set_oauth_client_id("".into());
+    ss.set_oauth_status("".into());
+    ss.set_oauth_busy(false);
+    ss.set_oauth_error(false);
+    ui.set_sync_s3_secret_key("".into());
 }
 
 fn wire_open_sync_modal(

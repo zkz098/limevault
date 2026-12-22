@@ -1,6 +1,7 @@
 package com.limevault.app.autofill
 
 import android.app.assist.AssistStructure
+import android.os.Build
 import android.text.InputType
 import android.view.View
 import android.view.autofill.AutofillId
@@ -8,6 +9,7 @@ import android.view.autofill.AutofillId
 data class ParsedAutofillFields(
     val packageName: String,
     val webDomain: String?,
+    val webScheme: String?,
     val usernameId: AutofillId?,
     val passwordId: AutofillId?,
     val otpId: AutofillId?,
@@ -35,6 +37,7 @@ object AutofillStructureParser {
         return ParsedAutofillFields(
             packageName = pkg,
             webDomain = acc.webDomain,
+            webScheme = acc.webScheme,
             usernameId = acc.usernameId,
             passwordId = acc.passwordId,
             otpId = acc.otpId,
@@ -45,6 +48,7 @@ object AutofillStructureParser {
 
     private class FieldAccumulator {
         var webDomain: String? = null
+        var webScheme: String? = null
         var usernameId: AutofillId? = null
         var passwordId: AutofillId? = null
         var otpId: AutofillId? = null
@@ -53,8 +57,14 @@ object AutofillStructureParser {
     }
 
     private fun traverse(node: AssistStructure.ViewNode, acc: FieldAccumulator) {
+        if (node.visibility != View.VISIBLE) {
+            return
+        }
         if (acc.webDomain == null && !node.webDomain.isNullOrBlank()) {
             acc.webDomain = node.webDomain
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                acc.webScheme = node.webScheme
+            }
         }
         val autofillId = node.autofillId
         if (autofillId != null && node.autofillType != View.AUTOFILL_TYPE_NONE) {

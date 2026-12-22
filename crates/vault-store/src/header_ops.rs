@@ -120,7 +120,12 @@ impl Vault {
             ));
         }
         let new_recovery = self.update_header(|header| {
-            let _ = header.unlock_with_password(current_password)?;
+            let verified = header.unlock_with_password(current_password)?;
+            if verified.vmk().as_bytes() != self.keys.vmk().as_bytes() {
+                return Err(StoreError::Crypto(
+                    vault_crypto::CryptoError::AuthenticationFailed,
+                ));
+            }
             Ok(header.rotate_recovery_key(self.keys.vmk())?)
         })?;
         let _ = self.record_audit(AuditEvent::RecoveryRotated, "user", "Recovery key rotated");
@@ -232,7 +237,12 @@ impl Vault {
             ));
         }
         self.update_header(|header| {
-            let _ = header.unlock_with_password(current_password)?;
+            let verified = header.unlock_with_password(current_password)?;
+            if verified.vmk().as_bytes() != self.keys.vmk().as_bytes() {
+                return Err(StoreError::Crypto(
+                    vault_crypto::CryptoError::AuthenticationFailed,
+                ));
+            }
             header.rewrap_password(self.keys.vmk(), new_password, new_argon2)?;
             Ok(())
         })?;

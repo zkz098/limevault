@@ -1,7 +1,7 @@
 //! CLI subcommands for Password Manager & MFA (TOTP/HOTP/Recovery Codes) management.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use uuid::Uuid;
@@ -419,9 +419,9 @@ fn cmd_delete(
 }
 
 fn cmd_export(
-    vault_dir: &PathBuf,
+    vault_dir: &Path,
     format: &str,
-    out: &PathBuf,
+    out: &Path,
     password: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let vault = Vault::open_with_password(vault_dir, password.as_bytes())?;
@@ -429,7 +429,7 @@ fn cmd_export(
         "csv" => vault.export_secrets_csv()?,
         _ => vault.export_secrets_json()?,
     };
-    fs::write(out, data)?;
+    vault_store::write_private_file(out, data.as_bytes())?;
     println!("Exported secrets to {}", out.display());
     Ok(())
 }
@@ -480,8 +480,8 @@ fn cmd_scan_qr(
 }
 
 fn cmd_export_pdf(
-    vault_dir: &PathBuf,
-    out: &PathBuf,
+    vault_dir: &Path,
+    out: &Path,
     recovery_key: Option<String>,
     include_mfa: bool,
     password: Option<&str>,
@@ -519,7 +519,7 @@ fn cmd_export_pdf(
         }
         vault_media::generate_mfa_backup_pdf(&label, &date, &mfa_items)?
     };
-    fs::write(out, pdf_bytes)?;
+    vault_store::write_private_file(out, &pdf_bytes)?;
     println!(
         "Exported printable backup PDF to {} ({} MFA item(s))",
         out.display(),
@@ -529,14 +529,14 @@ fn cmd_export_pdf(
 }
 
 fn cmd_export_shares_pdf(
-    out: &PathBuf,
+    out: &Path,
     threshold: u8,
     shares: &[String],
     label: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pdf_bytes =
         vault_media::generate_shamir_shares_pdf(label, &iso_today(), threshold, shares)?;
-    fs::write(out, pdf_bytes)?;
+    vault_store::write_private_file(out, &pdf_bytes)?;
     println!(
         "Exported {}-of-{} Shamir recovery share PDF to {}",
         threshold,

@@ -2,6 +2,7 @@
 
 use vault_crypto::{Argon2Params, ExtraSlotKind};
 use vault_store::{BruteForcePolicy, Vault, encode_hex};
+use zeroize::Zeroizing;
 
 use crate::error::MobileError;
 use crate::session::VaultSession;
@@ -22,22 +23,26 @@ impl VaultSession {
         current_real_password: String,
         duress_password: String,
     ) -> Result<(), MobileError> {
+        self.ensure_open()?;
+        let real_pw = Zeroizing::new(current_real_password);
+        let duress_pw = Zeroizing::new(duress_password);
         self.vault.set_duress_password(
-            current_real_password.as_bytes(),
-            duress_password.as_bytes(),
+            real_pw.as_bytes(),
+            duress_pw.as_bytes(),
             Argon2Params::default(),
         )?;
         Ok(())
     }
 
     pub fn clear_duress_password(&self) -> Result<bool, MobileError> {
+        self.ensure_open()?;
         Ok(self.vault.clear_duress_password()?)
     }
 
     pub fn rotate_recovery_key(&self, current_password: String) -> Result<String, MobileError> {
-        let new_key = self
-            .vault
-            .rotate_recovery_key_verified(current_password.as_bytes())?;
+        self.ensure_open()?;
+        let pw = Zeroizing::new(current_password);
+        let new_key = self.vault.rotate_recovery_key_verified(pw.as_bytes())?;
         Ok(new_key.to_display_string())
     }
 
@@ -65,11 +70,14 @@ impl VaultSession {
         label: String,
         keyfile_bytes: Vec<u8>,
     ) -> Result<String, MobileError> {
-        let slot_id = self.vault.add_keyfile_slot(label, &keyfile_bytes)?;
+        self.ensure_open()?;
+        let kf = Zeroizing::new(keyfile_bytes);
+        let slot_id = self.vault.add_keyfile_slot(label, &kf)?;
         Ok(encode_hex(&slot_id))
     }
 
     pub fn remove_extra_slot(&self, slot_id_hex: String) -> Result<bool, MobileError> {
+        self.ensure_open()?;
         let slot_id = parse_hex_16(&slot_id_hex)?;
         Ok(self.vault.remove_extra_slot(&slot_id)?)
     }

@@ -4,7 +4,7 @@
 use std::io::Cursor;
 
 use image::{
-    AnimationDecoder, Frame, ImageEncoder,
+    AnimationDecoder, Frame, ImageDecoder, ImageEncoder, Limits,
     codecs::{gif::GifDecoder, png::PngEncoder, webp::WebPDecoder},
 };
 
@@ -16,6 +16,15 @@ use crate::{
 const MIN_FRAME_DELAY_MS: u64 = 20;
 const DEFAULT_FRAME_DELAY_MS: u64 = 100;
 const MAX_ANIMATION_MEMORY_BYTES: usize = 128 * 1024 * 1024;
+const MAX_ANIMATION_EDGE: u32 = 16_384;
+
+fn animation_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_ANIMATION_EDGE);
+    limits.max_image_height = Some(MAX_ANIMATION_EDGE);
+    limits.max_alloc = Some(MAX_ANIMATION_MEMORY_BYTES as u64);
+    limits
+}
 
 /// A single decoded frame of an animated GIF or animated WebP image.
 #[derive(Debug, Clone)]
@@ -34,13 +43,16 @@ pub fn decode_animation_frames(
     max_frames: usize,
 ) -> Result<Option<Vec<AnimatedFrame>>, MediaError> {
     let cap = max_frames.clamp(2, 240);
+    let limits = animation_limits();
     match mime {
         "image/gif" => {
-            let decoder = GifDecoder::new(Cursor::new(bytes))?;
+            let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(limits)?;
             collect_frames(decoder.into_frames(), max_edge, cap)
         }
         "image/webp" => {
-            let decoder = WebPDecoder::new(Cursor::new(bytes))?;
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(limits)?;
             if !decoder.has_animation() {
                 return Ok(None);
             }
@@ -61,7 +73,7 @@ fn collect_frames(
         let frame = frame_res?;
         let converted = convert_frame(frame, max_edge)?;
         let next_bytes = total_bytes.saturating_add(converted.rgba.pixels.len());
-        if !out.is_empty() && next_bytes > MAX_ANIMATION_MEMORY_BYTES {
+        if next_bytes > MAX_ANIMATION_MEMORY_BYTES {
             break;
         }
         total_bytes = next_bytes;
@@ -121,8 +133,14 @@ pub fn rotate_rgba_cw(buf: &RgbaImageBuf, quarter_turns: u8) -> RgbaImageBuf {
     }
     let w = buf.width as usize;
     let h = buf.height as usize;
+    let Some(expected_len) = w.checked_mul(h).and_then(|n| n.checked_mul(4)) else {
+        return buf.clone();
+    };
+    if buf.pixels.len() < expected_len {
+        return buf.clone();
+    }
     let (out_w, out_h) = if turns == 2 { (w, h) } else { (h, w) };
-    let mut pixels = vec![0u8; out_w * out_h * 4];
+    let mut pixels = vec![0u8; expected_len];
 
     for y in 0..h {
         for x in 0..w {
@@ -150,7 +168,13 @@ pub fn flip_rgba_horizontal(buf: &RgbaImageBuf) -> RgbaImageBuf {
     }
     let w = buf.width as usize;
     let h = buf.height as usize;
-    let mut pixels = vec![0u8; w * h * 4];
+    let Some(expected_len) = w.checked_mul(h).and_then(|n| n.checked_mul(4)) else {
+        return buf.clone();
+    };
+    if buf.pixels.len() < expected_len {
+        return buf.clone();
+    }
+    let mut pixels = vec![0u8; expected_len];
     for y in 0..h {
         for x in 0..w {
             let src = (y * w + x) * 4;

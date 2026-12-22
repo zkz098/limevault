@@ -52,6 +52,11 @@ impl Vault {
 
     /// Update the brute-force protection policy (persisted in encrypted DB and `.lockout.state`).
     pub fn set_brute_force_policy(&self, policy: BruteForcePolicy) -> Result<(), StoreError> {
+        if self.is_decoy {
+            return Err(StoreError::Crypto(
+                vault_crypto::CryptoError::AuthenticationFailed,
+            ));
+        }
         let normalized = policy.normalized();
         let bytes = postcard::to_allocvec(&normalized)
             .map_err(|e| StoreError::Serialization(e.to_string()))?;

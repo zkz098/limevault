@@ -1,22 +1,23 @@
 //! OAuth2 PKCE interactive loopback authorization & automatic token refresh
 //! for Google Drive, OneDrive, and Dropbox cloud sync backends.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 use vault_crypto::{random_bytes_16, random_bytes_32};
 
-use crate::error::SyncError;
+use crate::{
+    error::SyncError,
+    oauth_http::{
+        accept_callback_code, format_callback_html, parse_callback_query, truncate_error,
+    },
+};
 
 /// Default leeway (in seconds) before `expires_at_unix` when an access token is proactively refreshed.
 pub const DEFAULT_REFRESH_LEEWAY_SECS: i64 = 120;
@@ -276,7 +277,8 @@ pub async fn exchange_authorization_code(
     let token_resp = post_token_request(endpoint, &form).await?;
     let expires_at_unix = token_resp
         .expires_in
-        .map(|secs| Utc::now().timestamp() + secs as i64);
+        .and_then(|secs| i64::try_from(secs).ok())
+        .map(|secs| Utc::now().timestamp().saturating_add(secs));
 
     Ok(OAuthTokenBundle {
         provider,
@@ -325,14 +327,17 @@ pub async fn refresh_access_token(
     let token_resp = post_token_request(bundle.effective_token_endpoint(), &form).await?;
     let expires_at_unix = token_resp
         .expires_in
-        .map(|secs| Utc::now().timestamp() + secs as i64);
+        .and_then(|secs| i64::try_from(secs).ok())
+        .map(|secs| Utc::now().timestamp().saturating_add(secs));
 
     let mut updated = bundle.clone();
     updated.access_token = token_resp.access_token;
     if let Some(new_rt) = token_resp.refresh_token.filter(|s| !s.trim().is_empty()) {
         updated.refresh_token = Some(new_rt);
     }
-    updated.expires_at_unix = expires_at_unix;
+    if expires_at_unix.is_some() {
+        updated.expires_at_unix = expires_at_unix;
+    }
     Ok(updated)
 }
 
@@ -345,12 +350,26 @@ struct TokenEndpointResponse {
     expires_in: Option<u64>,
 }
 
+fn validate_token_endpoint(endpoint: &str) -> Result<(), SyncError> {
+    let url = Url::parse(endpoint)
+        .map_err(|e| SyncError::OAuth(format!("invalid token endpoint URL: {e}")))?;
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "::1")) => Ok(()),
+        other => Err(SyncError::OAuth(format!(
+            "token endpoint scheme '{other}' rejected; https required"
+        ))),
+    }
+}
+
 async fn post_token_request(
     endpoint: &str,
     form: &[(&str, &str)],
 ) -> Result<TokenEndpointResponse, SyncError> {
+    validate_token_endpoint(endpoint)?;
     let client = crate::http_client::build_http_client_builder()
         .map_err(SyncError::OAuth)?
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| SyncError::OAuth(format!("failed to build HTTP client: {e}")))?;
@@ -390,125 +409,28 @@ async fn post_token_request(
     Ok(parsed)
 }
 
-async fn accept_callback_code(
-    listener: &TcpListener,
+/// Fuzzing helper: parse an OAuth2 callback query string and enforce CSRF state first.
+pub fn parse_callback_query_for_fuzz(
+    target: &str,
     expected_state: &str,
-    timeout: Duration,
-    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<String, SyncError> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-            return Err(SyncError::Cancelled);
-        }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Err(SyncError::OAuth(
-                "timed out waiting for OAuth2 browser callback".into(),
-            ));
-        }
-        let step = remaining.min(Duration::from_millis(250));
-        let Ok(accepted) = tokio::time::timeout(step, listener.accept()).await else {
-            continue;
-        };
-        let (mut stream, _) =
-            accepted.map_err(|e| SyncError::OAuth(format!("callback accept failed: {e}")))?;
-        let mut buf = [0u8; 8192];
-        let n = stream
-            .read(&mut buf)
-            .await
-            .map_err(|e| SyncError::OAuth(format!("callback read failed: {e}")))?;
-        let req_line = String::from_utf8_lossy(&buf[..n])
-            .lines()
-            .next()
-            .unwrap_or("")
-            .to_string();
-        let Some(target) = req_line.split_whitespace().nth(1) else {
-            let _ = write_http_response(&mut stream, 400, "Invalid OAuth2 callback request.").await;
-            continue;
-        };
-        if !target.starts_with("/callback") {
-            let _ = write_http_response(&mut stream, 404, "Not found.").await;
-            continue;
-        }
-        match parse_callback_query(target, expected_state) {
-            Ok(code) => {
-                let _ = write_http_response(
-                    &mut stream,
-                    200,
-                    "Authorization complete! You may close this tab and return to LimeVault.",
-                )
-                .await;
-                return Ok(code);
-            }
-            Err(err) => {
-                let _ = write_http_response(&mut stream, 400, &err.to_string()).await;
-                return Err(err);
-            }
-        }
-    }
+    parse_callback_query(target, expected_state)
 }
 
-fn parse_callback_query(target: &str, expected_state: &str) -> Result<String, SyncError> {
-    let url = Url::parse(&format!("http://127.0.0.1{target}"))
-        .map_err(|e| SyncError::OAuth(format!("malformed callback URL: {e}")))?;
-    let mut code: Option<String> = None;
-    let mut state: Option<String> = None;
-    let mut oauth_err: Option<String> = None;
-    for (k, v) in url.query_pairs() {
-        match k.as_ref() {
-            "code" => code = Some(v.into_owned()),
-            "state" => state = Some(v.into_owned()),
-            "error" => oauth_err = Some(v.into_owned()),
-            _ => {}
-        }
-    }
-    if let Some(err) = oauth_err {
-        return Err(SyncError::OAuth(format!(
-            "provider denied authorization: {err}"
-        )));
-    }
-    if state.as_deref() != Some(expected_state) {
-        return Err(SyncError::OAuth(
-            "OAuth2 callback state mismatch (possible CSRF)".into(),
-        ));
-    }
-    code.filter(|c| !c.trim().is_empty())
-        .ok_or_else(|| SyncError::OAuth("OAuth2 callback missing authorization code".into()))
+/// Fuzzing helper: render an escaped OAuth2 callback HTML response.
+pub fn format_callback_html_for_fuzz(message: &str) -> String {
+    format_callback_html(message)
 }
 
-async fn write_http_response(
-    stream: &mut tokio::net::TcpStream,
-    status: u16,
-    message: &str,
-) -> std::io::Result<()> {
-    let reason = match status {
-        200 => "OK",
-        404 => "Not Found",
-        _ => "Bad Request",
-    };
-    let html = format!(
-        "<!doctype html><html><body style=\"font-family:sans-serif;padding:24px\"><h3>LimeVault OAuth2</h3><p>{message}</p></body></html>"
-    );
-    let resp = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
-        html.len()
-    );
-    stream.write_all(resp.as_bytes()).await?;
-    stream.flush().await
-}
-
-fn truncate_error(body: &str) -> String {
-    let trimmed = body.trim();
-    if trimmed.len() <= 240 {
-        trimmed.to_string()
-    } else {
-        format!("{}...", &trimmed[..240])
-    }
+/// Fuzzing helper: UTF-8 safe error truncation.
+pub fn truncate_error_for_fuzz(body: &str) -> String {
+    truncate_error(body)
 }
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
 
     async fn spawn_mock_token_server(response_json: &'static str) -> String {

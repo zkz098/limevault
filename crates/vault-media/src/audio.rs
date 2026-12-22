@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -12,7 +12,7 @@ use ringbuf::{
     traits::{Producer, Split},
 };
 
-use crate::MediaError;
+use crate::{MediaError, proc_util::trusted_cmd};
 
 /// Standard stereo f32 PCM output format used across the audio pipeline.
 pub const AUDIO_SAMPLE_RATE: u32 = 48_000;
@@ -169,7 +169,7 @@ impl PcmAudioFeeder {
     ) -> Result<(Self, HeapCons<f32>), MediaError> {
         let start_secs = (start_ms as f64) / 1000.0;
         let speed_clamped = speed.clamp(0.5, 2.0);
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = trusted_cmd("ffmpeg")?;
         cmd.args([
             "-hide_banner",
             "-loglevel",
@@ -198,7 +198,6 @@ impl PcmAudioFeeder {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-        crate::no_window(&mut cmd);
         let mut child = cmd
             .spawn()
             .map_err(|e| MediaError::Video(format!("failed to spawn ffmpeg audio pipe: {e}")))?;

@@ -346,6 +346,18 @@ fn execute_dedup_image_item(
     mime: String,
     dedup: &DedupState,
 ) -> WorkerOutcome {
+    if fs::metadata(&item.path)
+        .map(|m| m.len() > 256 * 1024 * 1024)
+        .unwrap_or(false)
+    {
+        return WorkerOutcome::Failed {
+            idx,
+            error: format!(
+                "{}: image exceeds 256 MiB memory limit",
+                item.path.display()
+            ),
+        };
+    }
     let bytes = match fs::read(&item.path) {
         Ok(b) => b,
         Err(e) => {

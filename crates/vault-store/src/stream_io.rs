@@ -1,6 +1,6 @@
 //! Streaming decryption and verified export helpers for [`Vault`].
 
-use std::fs::{self, File};
+use std::fs::{self};
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -15,7 +15,7 @@ use crate::{
     cas::{CasFileChunkSource, encode_hex},
     error::StoreError,
     model::{DerivativeInput, EncryptedAssetRef, FileRecord},
-    util::{read_chunk_into, sync_dir},
+    util::{create_private_file, read_chunk_into, sync_dir},
     vault::Vault,
 };
 
@@ -113,7 +113,7 @@ impl Vault {
         let tmp_path = dest.with_extension(format!("tmp.{tmp_suffix}"));
 
         let write_result = (|| -> Result<u64, StoreError> {
-            let mut out = File::create(&tmp_path)?;
+            let mut out = create_private_file(&tmp_path)?;
             let mut hasher = blake3::Hasher::new();
             let mut buf = Zeroizing::new(vec![0u8; 64 * 1024]);
             let mut total = 0u64;

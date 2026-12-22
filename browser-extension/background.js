@@ -20,20 +20,23 @@ function ensurePort() {
   return port;
 }
 
+const ALLOWED_OPS = new Set(["status", "unlock", "lock", "match"]);
+
 function sendNative(request) {
   return new Promise((resolve, reject) => {
     try {
       const p = ensurePort();
-      pending.push({ resolve, reject });
       p.postMessage(request);
+      pending.push({ resolve, reject });
     } catch (e) {
       reject(e);
     }
   });
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (!msg || !msg.op) return false;
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id || sender.tab) return false;
+  if (!msg || typeof msg.op !== "string" || !ALLOWED_OPS.has(msg.op)) return false;
   sendNative(msg)
     .then((resp) => sendResponse(resp))
     .catch((err) => sendResponse({ ok: false, error: String(err.message || err) }));

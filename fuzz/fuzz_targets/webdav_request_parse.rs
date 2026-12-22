@@ -2,8 +2,8 @@
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use vault_mount::vfs::{VfsNode, normalize_dav_path};
-use vault_mount::webdav_xml::{build_lock_response, build_multistatus};
+use vault_mount::vfs::{normalize_dav_path, VfsNode};
+use vault_mount::webdav_xml::{build_lock_response, build_multistatus, percent_encode_path};
 
 #[derive(Debug, Arbitrary)]
 enum WebDavFuzzInput {
@@ -22,8 +22,13 @@ fuzz_target!(|input: WebDavFuzzInput| match input {
         let raw = String::from_utf8_lossy(&data);
         if let Ok(norm) = normalize_dav_path(&raw) {
             assert!(norm.starts_with('/'));
+            assert!(!norm.contains('\\'));
+            assert!(!norm.chars().any(char::is_control));
             assert!(!norm.split('/').any(|seg| seg == ".."));
-            assert_eq!(normalize_dav_path(&norm).unwrap(), norm);
+            assert_eq!(
+                normalize_dav_path(&percent_encode_path(&norm)).unwrap(),
+                norm
+            );
             let nodes = vec![VfsNode::Directory {
                 href_path: norm,
                 display_name: raw.to_string(),
@@ -48,8 +53,13 @@ fuzz_target!(|input: WebDavFuzzInput| match input {
         if let Ok(norm) = normalize_dav_path(&target) {
             assert!(norm.starts_with('/'));
             assert!(!norm.contains('\0'));
+            assert!(!norm.contains('\\'));
+            assert!(!norm.chars().any(char::is_control));
             assert!(!norm.split('/').any(|seg| seg == ".."));
-            assert_eq!(normalize_dav_path(&norm).unwrap(), norm);
+            assert_eq!(
+                normalize_dav_path(&percent_encode_path(&norm)).unwrap(),
+                norm
+            );
             let nodes = vec![VfsNode::Directory {
                 href_path: norm,
                 display_name,

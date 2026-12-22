@@ -712,3 +712,50 @@ fn dynamic_chunk_size_and_mixed_chunk_coexistence() {
     assert_eq!(report.files_checked, 4);
     assert_eq!(report.chunks_checked, 3 + 1 + 2 + 3);
 }
+
+#[test]
+fn encrypted_backend_concurrent_rw_and_partial_slot_crash_recovery() {
+    use redb::StorageBackend;
+    use std::sync::Arc;
+    use std::thread;
+    use vault_crypto::LocalDbKey;
+    use vault_store::EncryptedPageBackend;
+
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("concurrent.redb.enc");
+    let key = LocalDbKey::from_bytes([0x33u8; 32]);
+
+    {
+        let backend =
+            Arc::new(EncryptedPageBackend::open_or_create(&db_path, key.clone()).unwrap());
+        backend.set_len(16 * 1024).unwrap();
+        let mut handles = Vec::new();
+        for tid in 0..4u8 {
+            let b = Arc::clone(&backend);
+            handles.push(thread::spawn(move || {
+                for iter in 0..30u64 {
+                    let off = (u64::from(tid) * 512) + (iter % 4) * 100;
+                    let data = vec![tid.wrapping_add(1); 128];
+                    b.write(off, &data).unwrap();
+                    let mut buf = vec![0u8; 128];
+                    b.read(0, &mut buf).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+    }
+
+    // Simulate power loss mid-write_zero_pages leaving a non-slot-aligned trailing fragment
+    let before_len = fs::metadata(&db_path).unwrap().len();
+    {
+        let mut f = OpenOptions::new().append(true).open(&db_path).unwrap();
+        f.write_all(&[0xAA; 137]).unwrap();
+    }
+    let reopened = EncryptedPageBackend::open_or_create(&db_path, key).unwrap();
+    let mut check = vec![0u8; 128];
+    reopened.read(0, &mut check).unwrap();
+    drop(reopened);
+    assert_eq!(fs::metadata(&db_path).unwrap().len(), before_len);
+}

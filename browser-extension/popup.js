@@ -46,11 +46,22 @@ async function refreshMatches() {
       totp.textContent = `MFA: ${item.totp_code} (${item.totp_remaining}s)`;
       left.appendChild(totp);
     }
+    const expectedOrigin = new URL(tab.url).origin;
     const btn = document.createElement("button");
     btn.textContent = "Fill";
     btn.onclick = async () => {
-      const res = await chrome.tabs.sendMessage(tab.id, {
+      const curTab = await activeTab();
+      let curOrigin = "";
+      try {
+        curOrigin = curTab?.url ? new URL(curTab.url).origin : "";
+      } catch (_) {}
+      if (!curTab || curTab.id !== tab.id || curOrigin !== expectedOrigin) {
+        setStatus("Active tab origin changed; refresh popup before filling.");
+        return;
+      }
+      const res = await chrome.tabs.sendMessage(curTab.id, {
         type: "PV_FILL",
+        expectedOrigin,
         username: item.username,
         password: item.password,
         totp_code: item.totp_code,

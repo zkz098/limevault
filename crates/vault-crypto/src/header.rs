@@ -1,20 +1,18 @@
-use argon2::{Algorithm, Argon2, Params, Version};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
 
 use crate::{
     error::CryptoError,
     header_aead::{
         HEADER_MAGIC_V1, HEADER_MAGIC_V2, derive_fido2_kek, derive_keyfile_kek, sanitize_label,
-        unwrap_extra_vmk, unwrap_primary_vmk, wrap_extra_vmk, wrap_primary_vmk,
+        unwrap_extra_vmk, unwrap_primary_vmk, validate_extra_slots, validate_fido2_fields,
+        wrap_extra_vmk, wrap_primary_vmk,
     },
-    keys::{
-        KeyEncryptionKey, RecoveryKey, VaultKeys, VaultMasterKey, random_bytes_16, random_bytes_32,
-    },
+    keys::{RecoveryKey, VaultKeys, VaultMasterKey, random_bytes_16, random_bytes_32},
 };
 
 pub use crate::header_aead::{
-    HEADER_VERSION_V1, HEADER_VERSION_V2, KeySlot, generate_keyfile_bytes,
+    Argon2Params, ExtraKeySlot, ExtraSlotKind, HEADER_VERSION_V1, HEADER_VERSION_V2, KeySlot,
+    generate_keyfile_bytes,
 };
 
 const SLOT_PASSWORD: u8 = 1;
@@ -25,90 +23,6 @@ const SLOT_FIDO2_HMAC: u8 = 5;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_EXTRA_SLOTS: usize = 32;
-
-/// Argon2id parameters persisted inside `vault.header`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Argon2Params {
-    /// Memory cost in KiB (default: 65536 = 64 MiB).
-    pub m_cost_kib: u32,
-    /// Time cost (iterations, default: 3).
-    pub t_cost: u32,
-    /// Parallelism lanes (default: 4).
-    pub p_cost: u32,
-}
-
-impl Default for Argon2Params {
-    fn default() -> Self {
-        Self {
-            m_cost_kib: 64 * 1024,
-            t_cost: 3,
-            p_cost: 4,
-        }
-    }
-}
-
-impl Argon2Params {
-    /// Lightweight parameters strictly for automated unit tests.
-    pub const fn fast_for_tests() -> Self {
-        Self {
-            m_cost_kib: 4 * 1024,
-            t_cost: 1,
-            p_cost: 1,
-        }
-    }
-
-    fn derive_kek(
-        &self,
-        password: &[u8],
-        salt: &[u8; 32],
-    ) -> Result<KeyEncryptionKey, CryptoError> {
-        let params = Params::new(self.m_cost_kib, self.t_cost, self.p_cost, Some(32))
-            .map_err(|e| CryptoError::Kdf(e.to_string()))?;
-        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-        let mut out = Zeroizing::new([0u8; 32]);
-        argon2
-            .hash_password_into(password, salt, &mut *out)
-            .map_err(|e| CryptoError::Kdf(e.to_string()))?;
-        Ok(KeyEncryptionKey::from_bytes(*out))
-    }
-}
-
-/// Type and KDF parameters of a v2 dynamic key slot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ExtraSlotKind {
-    /// Unlock using an arbitrary keyfile (its BLAKE3 digest combined with a 32-byte random salt).
-    Keyfile { salt: [u8; 32] },
-    /// Additional password slot with independent salt and Argon2id parameters.
-    Password {
-        salt: [u8; 32],
-        argon2: Argon2Params,
-    },
-    /// Hardware security key (FIDO2 / WebAuthn `hmac-secret` extension).
-    Fido2HmacSecret {
-        rp_id: String,
-        credential_id: Vec<u8>,
-        salt: [u8; 32],
-    },
-}
-
-/// A v2 dynamic key slot wrapping the same Vault Master Key (`VMK`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtraKeySlot {
-    pub slot_id: [u8; 16],
-    pub label: String,
-    pub kind: ExtraSlotKind,
-    pub wrapped: KeySlot,
-}
-
-impl ExtraKeySlot {
-    pub fn is_keyfile(&self) -> bool {
-        matches!(self.kind, ExtraSlotKind::Keyfile { .. })
-    }
-
-    pub fn is_fido2(&self) -> bool {
-        matches!(self.kind, ExtraSlotKind::Fido2HmacSecret { .. })
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 struct VaultHeaderV1Wire {
@@ -389,6 +303,7 @@ impl VaultHeader {
             ));
         }
         let rp_id = sanitize_label(rp_id.into(), "limevault.local");
+        validate_fido2_fields(&rp_id, &credential_id)?;
         self.ensure_slot_capacity()?;
         let slot_id = random_bytes_16();
         let kek = derive_fido2_kek(&salt, hmac_secret);
@@ -519,6 +434,7 @@ impl VaultHeader {
                     wire.version
                 )));
             }
+            wire.argon2.validate()?;
             return Ok(Self {
                 version: wire.version,
                 vault_id: wire.vault_id,
@@ -544,6 +460,8 @@ impl VaultHeader {
                     "header exceeds maximum allowed extra key slots".into(),
                 ));
             }
+            wire.argon2.validate()?;
+            validate_extra_slots(&wire.extra_slots)?;
             return Ok(Self {
                 version: wire.version,
                 vault_id: wire.vault_id,

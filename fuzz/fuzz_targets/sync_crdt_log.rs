@@ -102,6 +102,7 @@ fn apply_ops(ops: &[FuzzCrdtOp]) -> LocalVaultState {
         album_members: Vec::new(),
         annotations,
         trashed,
+        secrets: Vec::new(),
     }
 }
 
@@ -122,9 +123,10 @@ fuzz_target!(|input: CrdtFuzzInput| {
             let _ = decrypt_log_blob(&key, &vault_id, &device_id, 1, &data);
             if let Ok(crdt) = VaultCrdt::open(&device_id, Some(&data)) {
                 let _ = crdt.extract_state();
+                let _ = crdt.export_snapshot();
             }
             if let Ok(crdt) = VaultCrdt::open(&device_id, None)
-                && crdt.import_delta(&data).is_ok()
+                && crdt.import_delta_checked(&data).is_ok()
             {
                 let _ = crdt.extract_state();
             }
@@ -166,15 +168,21 @@ fuzz_target!(|input: CrdtFuzzInput| {
                     let _ = decrypt_log_blob(&key, &vault_id, &dev_a, 1, &blob);
                 } else {
                     let dec = decrypt_log_blob(&key, &vault_id, &dev_a, 1, &blob).unwrap();
-                    let _ = crdt_b.import_delta(&dec);
+                    let _ = crdt_b.import_delta_checked(&dec);
                 }
             }
             if corrupt_delta.is_none() {
                 if let Some(raw_b) = db.as_deref() {
-                    let _ = crdt_a.import_delta(raw_b);
+                    let _ = crdt_a.import_delta_checked(raw_b);
                 }
                 if let (Ok(ca), Ok(cb)) = (crdt_a.extract_state(), crdt_b.extract_state()) {
                     assert!(states_match(&ca, &cb));
+                }
+                if let Ok(snap) = crdt_a.export_snapshot() {
+                    let reopened = VaultCrdt::open(&dev_a, Some(&snap)).expect("snapshot roundtrip");
+                    if let (Ok(c1), Ok(c2)) = (crdt_a.extract_state(), reopened.extract_state()) {
+                        assert!(states_match(&c1, &c2));
+                    }
                 }
             }
         }
