@@ -19,6 +19,7 @@ futures.workspace = true
 loro.workspace = true
 mdns-sd.workspace = true
 opendal.workspace = true
+opendal-http-transport-reqwest.workspace = true
 postcard.workspace = true
 quinn.workspace = true
 rcgen.workspace = true
@@ -34,6 +35,7 @@ url.workspace = true
 uuid.workspace = true
 vault-crypto = { path = "../vault-crypto" }
 vault-store = { path = "../vault-store" }
+webpki-roots.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

@@ -265,9 +265,27 @@ fun LockScreen(
                 Button(
                     onClick = {
                         val cfg = when (cloneBackend) {
-                            "s3" -> RemoteSyncConfig.S3(endpoint, s3Region, s3Bucket, accessKey, secretKey, remoteRoot)
-                            "oss" -> RemoteSyncConfig.Oss(endpoint, s3Bucket, accessKey, secretKey, remoteRoot)
-                            else -> RemoteSyncConfig.WebDav(endpoint, username, remotePassword, remoteRoot)
+                            "s3" -> RemoteSyncConfig.S3(
+                                endpoint.trim(),
+                                s3Region.trim(),
+                                s3Bucket.trim(),
+                                accessKey.trim(),
+                                secretKey.trim(),
+                                remoteRoot.trim(),
+                            )
+                            "oss" -> RemoteSyncConfig.Oss(
+                                endpoint.trim(),
+                                s3Bucket.trim(),
+                                accessKey.trim(),
+                                secretKey.trim(),
+                                remoteRoot.trim(),
+                            )
+                            else -> RemoteSyncConfig.WebDav(
+                                endpoint.trim(),
+                                username,
+                                remotePassword,
+                                remoteRoot.trim(),
+                            )
                         }
                         onCloneRemote(password, cfg)
                     },

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.AndroidViewModel
@@ -379,6 +380,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 onSessionUnlocked(cloned)
                 _uiState.update { it.copy(statusMessage = "已从远端克隆保管库") }
             }.onFailure { err ->
+                Log.e("LimeVaultSync", "cloneFromRemote failed", err)
                 _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "克隆失败") }
             }
         }
@@ -1166,6 +1168,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 refreshLibrary()
             }.onFailure { err ->
+                Log.e("LimeVaultSync", "saveRemoteAndSync failed", err)
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -1201,6 +1204,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     refreshLibrary()
                 }
                 .onFailure { err ->
+                    Log.e("LimeVaultSync", "syncNow failed", err)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -1271,6 +1275,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     refreshLibrary()
                 }
                 .onFailure { err ->
+                    Log.e("LimeVaultSync", "hydrateFile failed", err)
                     _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "按需拉取失败") }
                 }
         }

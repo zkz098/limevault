@@ -408,13 +408,37 @@ fun SyncDialog(
                 enabled = syncProgress == null,
                 onClick = {
                     val cfg = when (kind) {
-                        RemoteKind.WEBDAV -> RemoteSyncConfig.WebDav(endpoint, username, password, root)
-                        RemoteKind.S3 -> RemoteSyncConfig.S3(endpoint, region, bucket, accessKey, secretKey, root)
-                        RemoteKind.GDRIVE -> RemoteSyncConfig.GDrive(accessToken, root)
-                        RemoteKind.ONEDRIVE -> RemoteSyncConfig.OneDrive(accessToken, root)
-                        RemoteKind.DROPBOX -> RemoteSyncConfig.Dropbox(accessToken, root)
-                        RemoteKind.B2 -> RemoteSyncConfig.B2(accessKey, secretKey, bucket, bucketId, root)
-                        RemoteKind.OSS -> RemoteSyncConfig.Oss(endpoint, bucket, accessKey, secretKey, root)
+                        RemoteKind.WEBDAV -> RemoteSyncConfig.WebDav(
+                            endpoint.trim(),
+                            username,
+                            password,
+                            root.trim(),
+                        )
+                        RemoteKind.S3 -> RemoteSyncConfig.S3(
+                            endpoint.trim(),
+                            region.trim(),
+                            bucket.trim(),
+                            accessKey.trim(),
+                            secretKey.trim(),
+                            root.trim(),
+                        )
+                        RemoteKind.GDRIVE -> RemoteSyncConfig.GDrive(accessToken.trim(), root.trim())
+                        RemoteKind.ONEDRIVE -> RemoteSyncConfig.OneDrive(accessToken.trim(), root.trim())
+                        RemoteKind.DROPBOX -> RemoteSyncConfig.Dropbox(accessToken.trim(), root.trim())
+                        RemoteKind.B2 -> RemoteSyncConfig.B2(
+                            accessKey.trim(),
+                            secretKey.trim(),
+                            bucket.trim(),
+                            bucketId.trim(),
+                            root.trim(),
+                        )
+                        RemoteKind.OSS -> RemoteSyncConfig.Oss(
+                            endpoint.trim(),
+                            bucket.trim(),
+                            accessKey.trim(),
+                            secretKey.trim(),
+                            root.trim(),
+                        )
                     }
                     val prefs = SyncPrefsDto(
                         onDemand = onDemand,

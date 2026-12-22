@@ -92,7 +92,7 @@ pub enum RemoteConfig {
 impl RemoteConfig {
     /// Build an OpenDAL `Operator` for this remote target.
     pub fn build_operator(&self) -> Result<Operator, SyncError> {
-        opendal::install_default();
+        crate::http_client::install_opendal_defaults()?;
         match self {
             Self::Fs { root } => {
                 std::fs::create_dir_all(root).map_err(|e| SyncError::Config(e.to_string()))?;
@@ -121,23 +121,26 @@ impl RemoteConfig {
                 root,
             ),
             Self::GDrive { access_token, root } => {
-                require_non_empty(access_token, "Google Drive access token")?;
+                let token = access_token.trim();
+                require_non_empty(token, "Google Drive access token")?;
                 let builder = services::Gdrive::default()
-                    .access_token(access_token)
+                    .access_token(token)
                     .root(normalize_remote_root(root));
                 Ok(apply_network_layers(Operator::new(builder)?))
             }
             Self::OneDrive { access_token, root } => {
-                require_non_empty(access_token, "OneDrive access token")?;
+                let token = access_token.trim();
+                require_non_empty(token, "OneDrive access token")?;
                 let builder = services::Onedrive::default()
-                    .access_token(access_token)
+                    .access_token(token)
                     .root(normalize_remote_root(root));
                 Ok(apply_network_layers(Operator::new(builder)?))
             }
             Self::Dropbox { access_token, root } => {
-                require_non_empty(access_token, "Dropbox access token")?;
+                let token = access_token.trim();
+                require_non_empty(token, "Dropbox access token")?;
                 let builder = services::Dropbox::default()
-                    .access_token(access_token)
+                    .access_token(token)
                     .root(normalize_remote_root(root));
                 Ok(apply_network_layers(Operator::new(builder)?))
             }
@@ -148,12 +151,13 @@ impl RemoteConfig {
                 bucket_id,
                 root,
             } => {
+                let bucket = bucket.trim();
                 require_non_empty(bucket, "B2 bucket")?;
                 let builder = services::B2::default()
-                    .application_key_id(application_key_id)
-                    .application_key(application_key)
+                    .application_key_id(application_key_id.trim())
+                    .application_key(application_key.trim())
                     .bucket(bucket)
-                    .bucket_id(bucket_id)
+                    .bucket_id(bucket_id.trim())
                     .root(normalize_remote_root(root));
                 Ok(apply_network_layers(Operator::new(builder)?))
             }
@@ -164,13 +168,14 @@ impl RemoteConfig {
                 access_key_secret,
                 root,
             } => {
+                let bucket = bucket.trim();
                 require_non_empty(bucket, "OSS bucket")?;
-                require_non_empty(endpoint, "OSS endpoint")?;
+                let endpoint = validate_http_endpoint(endpoint, "OSS endpoint")?;
                 let builder = services::Oss::default()
-                    .endpoint(endpoint)
+                    .endpoint(&endpoint)
                     .bucket(bucket)
-                    .access_key_id(access_key_id)
-                    .access_key_secret(access_key_secret)
+                    .access_key_id(access_key_id.trim())
+                    .access_key_secret(access_key_secret.trim())
                     .root(normalize_remote_root(root));
                 Ok(apply_network_layers(Operator::new(builder)?))
             }
@@ -326,6 +331,24 @@ fn require_non_empty(value: &str, field: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
+fn validate_http_endpoint(raw: &str, field: &str) -> Result<String, SyncError> {
+    let trimmed = raw.trim();
+    require_non_empty(trimmed, field)?;
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme)
+        .map_err(|e| SyncError::Config(format!("invalid {field}: {e}")))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none_or(str::is_empty) {
+        return Err(SyncError::Config(format!(
+            "{field} must be a valid http(s) URL with a host"
+        )));
+    }
+    Ok(with_scheme.trim_end_matches('/').to_string())
+}
+
 fn apply_network_layers(op: Operator) -> Operator {
     op.layer(
         TimeoutLayer::new()
@@ -347,9 +370,9 @@ fn build_webdav_operator(
     password: &str,
     root: &str,
 ) -> Result<Operator, SyncError> {
-    require_non_empty(endpoint, "WebDAV endpoint")?;
+    let endpoint = validate_http_endpoint(endpoint, "WebDAV endpoint")?;
     let mut builder = services::Webdav::default()
-        .endpoint(endpoint)
+        .endpoint(&endpoint)
         .root(normalize_remote_root(root));
     if !username.is_empty() {
         builder = builder.username(username);
@@ -368,23 +391,32 @@ fn build_s3_operator(
     secret_access_key: &str,
     root: &str,
 ) -> Result<Operator, SyncError> {
+    let bucket = bucket.trim();
+    let region = region.trim();
+    let access_key_id = access_key_id.trim();
+    let secret_access_key = secret_access_key.trim();
     require_non_empty(bucket, "S3 bucket")?;
+    require_non_empty(access_key_id, "S3 access key ID")?;
+    require_non_empty(secret_access_key, "S3 secret access key")?;
+
     let mut builder = services::S3::default()
+        .disable_config_load()
+        .disable_ec2_metadata()
         .bucket(bucket)
-        .region(if region.trim().is_empty() {
-            "auto"
-        } else {
-            region
-        })
+        .region(if region.is_empty() { "auto" } else { region })
+        .access_key_id(access_key_id)
+        .secret_access_key(secret_access_key)
         .root(normalize_remote_root(root));
+
     if !endpoint.trim().is_empty() {
-        builder = builder.endpoint(endpoint);
-    }
-    if !access_key_id.is_empty() {
-        builder = builder.access_key_id(access_key_id);
-    }
-    if !secret_access_key.is_empty() {
-        builder = builder.secret_access_key(secret_access_key);
+        let mut normalized = validate_http_endpoint(endpoint, "S3 endpoint")?;
+        if let Ok(parsed) = url::Url::parse(&normalized)
+            && parsed.path().trim_matches('/') == bucket
+            && let Some(stripped) = normalized.strip_suffix(&format!("/{bucket}"))
+        {
+            normalized = stripped.to_string();
+        }
+        builder = builder.endpoint(&normalized);
     }
     Ok(apply_network_layers(Operator::new(builder)?))
 }
@@ -498,14 +530,19 @@ mod tests {
                 )
                 .await
                 .unwrap();
+            String::from_utf8_lossy(&buf[..read_total])
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string()
         });
 
         let op = RemoteConfig::S3 {
-            endpoint: format!("http://{addr}"),
-            region: "us-east-1".into(),
-            bucket: "test-bucket".into(),
-            access_key_id: "test-ak".into(),
-            secret_access_key: "test-sk".into(),
+            endpoint: format!("http://{addr}/test-bucket/"),
+            region: " auto ".into(),
+            bucket: " test-bucket ".into(),
+            access_key_id: " test-ak ".into(),
+            secret_access_key: " test-sk ".into(),
             root: "/".into(),
         }
         .build_operator()
@@ -513,6 +550,30 @@ mod tests {
 
         let exists = op.exists("probe").await.unwrap();
         assert!(!exists);
-        server.await.unwrap();
+        let req_line = server.await.unwrap();
+        assert!(
+            req_line.starts_with("HEAD /test-bucket/probe "),
+            "unexpected request: {req_line}"
+        );
+
+        // Reject bare scheme-only endpoint and empty credentials
+        for bad in [
+            ("https://", "ak", "sk"),
+            ("https://r2.example.com", "", "sk"),
+            ("https://r2.example.com", "ak", "  "),
+        ] {
+            assert!(
+                RemoteConfig::S3 {
+                    endpoint: bad.0.into(),
+                    region: "auto".into(),
+                    bucket: "b".into(),
+                    access_key_id: bad.1.into(),
+                    secret_access_key: bad.2.into(),
+                    root: "/".into(),
+                }
+                .build_operator()
+                .is_err()
+            );
+        }
     }
 }

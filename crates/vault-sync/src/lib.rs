@@ -11,6 +11,7 @@ pub mod crypto_log;
 pub mod engine;
 mod engine_ops;
 pub mod error;
+mod http_client;
 pub mod maintenance;
 pub mod oauth;
 pub mod p2p_auth;

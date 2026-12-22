@@ -349,7 +349,8 @@ async fn post_token_request(
     endpoint: &str,
     form: &[(&str, &str)],
 ) -> Result<TokenEndpointResponse, SyncError> {
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::build_http_client_builder()
+        .map_err(SyncError::OAuth)?
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| SyncError::OAuth(format!("failed to build HTTP client: {e}")))?;
@@ -360,7 +361,12 @@ async fn post_token_request(
         .form(form)
         .send()
         .await
-        .map_err(|e| SyncError::OAuth(format!("token request failed: {e}")))?;
+        .map_err(|e| {
+            SyncError::OAuth(format!(
+                "token request failed: {}",
+                crate::error::format_error_chain(&e)
+            ))
+        })?;
 
     let status = resp.status();
     let body = resp

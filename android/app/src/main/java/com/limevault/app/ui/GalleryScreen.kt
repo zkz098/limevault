@@ -56,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -122,9 +123,14 @@ fun GalleryScreen(
     val inSelectionMode = selectedIds.isNotEmpty()
 
     LaunchedEffect(state.statusMessage, state.errorMessage) {
+        val isError = state.errorMessage != null
         val msg = state.errorMessage ?: state.statusMessage
         if (msg != null) {
-            snackbarHostState.showSnackbar(msg)
+            snackbarHostState.showSnackbar(
+                message = msg,
+                withDismissAction = isError,
+                duration = if (isError) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
             onClearBanner()
         }
     }

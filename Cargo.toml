@@ -67,6 +67,7 @@ opendal = { version = "0.60", default-features = false, features = [
     "services-b2",
     "services-oss",
 ] }
+opendal-http-transport-reqwest = { version = "0.60", default-features = false, features = ["rustls"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"] }
@@ -75,6 +76,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "signal"] }
 url = "2.5"
+webpki-roots = "1.0"
 
 # Desktop UI & Concurrency
 arboard = "3.7"

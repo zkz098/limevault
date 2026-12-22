@@ -299,7 +299,8 @@ pub fn default_epoch_store_path() -> PathBuf {
 }
 
 fn build_http_client() -> Result<reqwest::Client, UpdateError> {
-    reqwest::Client::builder()
+    crate::http_client::build_http_client_builder()
+        .map_err(UpdateError::Config)?
         .timeout(Duration::from_secs(60))
         .user_agent(concat!("LimeVault/", env!("CARGO_PKG_VERSION")))
         .build()
