@@ -8436,7 +8436,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vault-cli"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "mimalloc",
@@ -8454,7 +8454,7 @@ dependencies = [
 
 [[package]]
 name = "vault-crypto"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "argon2",
  "base32",
@@ -8474,7 +8474,7 @@ dependencies = [
 
 [[package]]
 name = "vault-desktop"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "arboard",
  "chacha20poly1305",
@@ -8508,7 +8508,7 @@ dependencies = [
 
 [[package]]
 name = "vault-media"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "blake3",
  "chrono",
@@ -8534,7 +8534,7 @@ dependencies = [
 
 [[package]]
 name = "vault-mobile-ffi"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chacha20poly1305",
  "jni",
@@ -8554,7 +8554,7 @@ dependencies = [
 
 [[package]]
 name = "vault-mount"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "proptest",
@@ -8568,7 +8568,7 @@ dependencies = [
 
 [[package]]
 name = "vault-store"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -8587,7 +8587,7 @@ dependencies = [
 
 [[package]]
 name = "vault-sync"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64",
  "blake3",
