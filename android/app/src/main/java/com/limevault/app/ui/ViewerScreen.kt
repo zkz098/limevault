@@ -36,11 +36,15 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,12 +66,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
@@ -126,6 +132,7 @@ fun ViewerScreen(
     var showAlbumDialog by remember { mutableStateOf(false) }
     var showLanDropDialog by remember { mutableStateOf(false) }
     var showExifDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember(item.id) { mutableStateOf(false) }
     var isEditingText by remember(item.id) { mutableStateOf(false) }
     val isHydrated = remember(item.id, item.plainSize) {
         runCatching { session.isFileHydrated(item.id) }.getOrDefault(true)
@@ -134,7 +141,13 @@ fun ViewerScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(item.name, maxLines = 1) },
+                title = {
+                    Text(
+                        text = item.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -159,29 +172,86 @@ fun ViewerScreen(
                                 tint = if (item.favorite) Color(0xFFFF5252) else MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                        IconButton(onClick = { showExifDialog = true }) {
-                            Icon(Icons.Default.Info, contentDescription = "详情与 EXIF")
-                        }
-                        IconButton(onClick = { onExportFile(item) }) {
-                            Icon(Icons.Default.Download, contentDescription = "安全导出")
-                        }
-                        IconButton(onClick = { showTagDialog = true }) {
-                            Icon(Icons.Default.Label, contentDescription = "标签")
-                        }
-                        IconButton(onClick = { showAlbumDialog = true }) {
-                            Icon(Icons.Default.FolderSpecial, contentDescription = "相册")
-                        }
-                        IconButton(onClick = { showNoteDialog = true }) {
-                            Icon(Icons.Default.EditNote, contentDescription = "备注")
-                        }
-                        IconButton(onClick = { showRenameDialog = true }) {
-                            Icon(Icons.Default.DriveFileRenameOutline, contentDescription = "重命名")
-                        }
-                        IconButton(onClick = { showLanDropDialog = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送到桌面")
-                        }
-                        IconButton(onClick = onTrash) {
-                            Icon(Icons.Default.Delete, contentDescription = "移入回收站")
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("详情与 EXIF") },
+                                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showExifDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("安全导出") },
+                                    leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onExportFile(item)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("管理标签") },
+                                    leadingIcon = { Icon(Icons.Default.Label, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showTagDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("虚拟相册") },
+                                    leadingIcon = { Icon(Icons.Default.FolderSpecial, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showAlbumDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("加密备注") },
+                                    leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showNoteDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("重命名") },
+                                    leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showRenameDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("发送到桌面") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showLanDropDialog = true
+                                    },
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("移入回收站", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onTrash()
+                                    },
+                                )
+                            }
                         }
                     } else {
                         IconButton(onClick = onRestore) {
@@ -199,7 +269,8 @@ fun ViewerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .padding(padding),
+                .padding(padding)
+                .clipToBounds(),
             contentAlignment = Alignment.Center,
         ) {
             when {
